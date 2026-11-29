@@ -162,12 +162,16 @@ python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-check-refs.py" --project . --stage
 
 # List what was extracted, including the § lines that were not (SKIP)
 python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-check-refs.py" --project . --list
+
+# After editing docs/: starting from what is not committed yet, list the references the edit broke or left behind
+python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py" --project .
 ```
 
 - References inside `knowledge/` are checked by the mechanical check of `/kaizen-audit-knowledge`, with the same extractor
 - Read the number of scanned files on the last line, `total: scanned N file(s) / ...`. **A run that scanned nothing and a run that found nothing broken are different results**
 - `MISS` means the target file or heading does not exist. `NUM` is a number-only reference (the `§ 3` form): rewrite it with the whole heading. `OK~` differs from the heading only in spaces or symbols
 - The check confirms **only that the heading exists**. Whether the referring sentence agrees with what the section says is for you to confirm by reading the section
+- The check looks at **the references written in the files it is given**. When a heading is renamed or removed, another file that mentions it in plain text does not show up. `kaizen-ref-grep.py` looks for those, starting from the headings, file names, and function names that the change removed (`/kaizen-update-docs` runs it after an update)
 - Requires python3 (standard library only). Without it, skip the check
 
 ---

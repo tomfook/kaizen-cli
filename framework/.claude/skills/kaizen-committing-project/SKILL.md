@@ -56,7 +56,15 @@ description: >-
   | `0` | `clean` | 同期済み。そのまま進む |
   | `1` | `drift` | `details=` / `learnings=` が `stale`・`missing`、`index=outdated`、または `uncommitted:` の行がある。`/kaizen-update-docs` を通してからコミットする。`note=` が出ていれば、同期の前に docs/ とミラーを `diff` する（ミラー側にだけある記述は、ミラーへ直接書かれたもので、同期で消える。先に docs/ へ移す） |
   | `3` | `error` | 判定できない（`docs/PROJECT_SUMMARY.md` が無い・frontmatter に `project.id` が無い等）。`error=` をユーザーに伝える。`knowledge/` の無いプロジェクトでは、この確認自体を省く |
-- [ ] **参照陳腐化スキャン**: ファイルのリネーム・移動・セクションの統合/圧縮を含む場合、参照側ドキュメントの更新漏れがないか **コミット前に必ず** `grep -rn` で横断スキャン:
+- [ ] **参照陳腐化スキャン**: `docs/`・`CLAUDE.md` の編集、ファイルのリネーム・移動・削除、セクションの統合/圧縮を含む場合、参照側ドキュメントの更新漏れがないか **コミット前に必ず** 確かめる。まず、次を 1 回実行する（まだコミットしていない変更を起点に、消えた見出し・ファイル・関数に言及している行、今回書いた参照の実在、行番号での参照を洗い出す）:
+
+  ```bash
+  python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py" --project .
+  ```
+
+  - `fired=` に方向（`d1`〜`d7`）が出たら、ヒットを分類してから直す。分類の規則は `.claude/commands/kaizen-update-docs.md § 参照チェックの読み方`（張り替える行と据え置く行、MISS の読み方）。`/kaizen-update-docs` の Step 4 でこの確認を済ませ、そのあと編集していないなら、ここでは省いてよい
+  - 走査するのは Markdown だけである。ソースコードのコメントや設定ファイルが旧い名前を指していないかは、下の表の `grep` で確かめる
+  - `python3` が無い環境と、git の管理外（`status=skipped`）では実行できない。その場合も下の表で確かめる
 
   | トリガー種別 | grep 確認パターン |
   |---|---|

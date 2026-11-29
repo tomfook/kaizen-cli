@@ -162,12 +162,16 @@ python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-check-refs.py" --project . --stage
 
 # 抽出されなかった § 行（SKIP）を含めて一覧する
 python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-check-refs.py" --project . --list
+
+# docs/ を編集したあと: まだコミットしていない変更を起点に、編集で壊れた参照・古くなった記述を洗い出す
+python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py" --project .
 ```
 
 - `knowledge/` 内の参照は `/kaizen-audit-knowledge` の機械チェックが同じ抽出器で照合する
 - 出力の最終行 `total: scanned N file(s) / ...` で走査したファイル数を確かめる。**0 件を走査した結果と、壊れ参照が 0 件だった結果は別物**である
 - `MISS` は参照先のファイルか見出しが無い。`NUM` は番号だけの参照（`§ 3` の形）で、見出し全体へ書き直す。`OK~` は空白・記号だけが違う
 - 照合が確かめるのは**見出しの実在だけ**である。参照文の主張がその節の内容と合っているかは、参照先の本文を読んで確かめる
+- 照合が見るのは、**渡したファイルに書かれた参照**である。見出しを改名・削除したとき、その見出しに地の文で言及している別のファイルは出ない。そちらは `kaizen-ref-grep.py` が、変更で消えた見出し・ファイル名・関数名を起点に探す（`/kaizen-update-docs` が更新のあとに実行する）
 - python3（標準ライブラリのみ）が必要。無い環境では照合を省略する
 
 ---
