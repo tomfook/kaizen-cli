@@ -1,0 +1,417 @@
+#!/bin/bash
+# kaizen-docs-inventory.sh — Measure what /kaizen-update-docs would otherwise
+# count by eye: how much there is to read, how large CLAUDE.md is, and whether
+# the auto memory directory and its index agree. Then print the inventory of
+# docs/LEARNINGS.md (kaizen-learnings-inventory.sh), so one call is enough.
+#
+# Usage:
+#   kaizen-docs-inventory.sh [--project <dir>] [--memory <dir>] [--knowledge <dir>]
+#
+#   --project <dir>      Project root. Default: the current directory
+#   --memory <dir>       The auto memory directory of this project. It lives
+#                        outside the project, and its path is given to each
+#                        session; pass that path. Without the option nothing
+#                        about memory is counted, and the block says so.
+#   --knowledge <dir>    Knowledge directory. Default: <project>/knowledge
+#
+# Read-only. It returns numbers and lists, never a judgment: whether a lesson
+# has graduated, whether a memory is worth keeping, whether two texts say the
+# same thing are for the reader to decide after reading.
+#
+# What is measured here, and what is not:
+#   - CLAUDE.md               lines and bytes, against the 200 / 300 line marks
+#                             of DOCUMENTATION_GUIDELINES.md
+#   - docs/*.md               lines and bytes of each file, and the total — the
+#                             denominator for "what was read". Subdirectories
+#                             are summed per directory, not listed per file.
+#   - the memory directory    number of files, MEMORY.md against the files
+#                             (not indexed / indexed but missing), [[links]]
+#                             that no memory answers to, and the references in
+#                             the files (kaizen-check-refs.py; needs python3)
+#   - docs/LEARNINGS.md       left to kaizen-learnings-inventory.sh, whose block
+#                             follows this one unchanged
+#   Not here: the search of knowledge/ (kaizen-search-knowledge.sh) and the
+#   state of the registry (kaizen-registry.sh status). They have their own
+#   scripts; a second count of the same thing would drift from the first.
+#
+# Output: a [kaizen-docs-inventory] block, then the [kaizen-learnings-inventory]
+# block.
+#   project=<absolute path>
+#   claude_md=<n> line(s), <b> byte(s); <ok | consider | over> (<detail>)
+#   claude_md=absent
+#   doc: <n> line(s), <b> byte(s) docs/<file>.md
+#   docs=<n> file(s), <m> line(s) directly under docs/ | absent
+#   docs_subdir: docs/<dir>/ <n> file(s), <m> line(s)
+#   docs_other=<n> file(s) directly under docs/ that are not .md
+#   read_all=<n> file(s), <m> line(s) (CLAUDE.md and the .md files directly under docs/)
+#   memory=<n> file(s) | not-given | no-dir (<path>)   neither of the last two is zero;
+#                                                      no-dir is a path to check (attention)
+#   memory_dir=<absolute path>
+#   memory: <n> line(s) <file>.md
+#   memory_index=present | absent
+#   memory_unindexed=<n>          files that MEMORY.md does not point to
+#   memory_unindexed: <file>.md
+#   memory_missing=<n>            files that MEMORY.md points to and that are not there
+#   memory_missing: <target>
+#   memory_links=<n> (unresolved <m>)   [[name]] links; unresolved is information, not a defect
+#   memory_unresolved: [[<name>]] in <file>.md
+#   memory_refs=<the totals line of kaizen-check-refs.py> | skipped (<why>) | not-checked (<why>)
+#   memory_ref: <a MISS or UNREAD line>
+#   unread: <path>                a file that could not be read
+#   note=<text>
+#   status=ok | attention | incomplete | error
+#
+# Exit codes (the higher of this block and the learnings block):
+#   0 = measured; nothing needs a decision
+#   1 = measured; something needs a decision (status=attention in either block)
+#   2 = usage error
+#   3 = cannot determine. status=incomplete: a file could not be read or a
+#       check did not finish, so the numbers are a lower bound. status=error:
+#       nothing was measured. Neither is a result to copy.
+#
+# Portability: bash 3.2, POSIX awk (no interval expressions), find without
+# GNU-only options. python3 is optional (the reference check is skipped
+# without it, and the block says so). The script runs in the C locale.
+
+set -uo pipefail
+export LC_ALL=C
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LEARNINGS_INV="$SCRIPT_DIR/kaizen-learnings-inventory.sh"
+CHECK_REFS="$SCRIPT_DIR/kaizen-check-refs.py"
+
+CLAUDE_CONSIDER=200
+CLAUDE_MUST=300
+
+usage() {
+    cat >&2 <<'EOF'
+Usage:
+  kaizen-docs-inventory.sh [--project <dir>] [--memory <dir>] [--knowledge <dir>]
+Exit codes: 0 = nothing to decide, 1 = something needs a decision,
+            2 = usage error, 3 = cannot determine (the numbers are a lower bound, or missing)
+EOF
+}
+
+PROJECT="."
+MEMORY=""
+MEMORY_GIVEN=0
+KDIR=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --project)
+            [ $# -ge 2 ] || { echo "Error: --project needs a directory" >&2; usage; exit 2; }
+            PROJECT="$2"; shift 2 ;;
+        --memory)
+            [ $# -ge 2 ] || { echo "Error: --memory needs a directory" >&2; usage; exit 2; }
+            MEMORY="$2"; MEMORY_GIVEN=1; shift 2 ;;
+        --knowledge)
+            [ $# -ge 2 ] || { echo "Error: --knowledge needs a directory" >&2; usage; exit 2; }
+            KDIR="$2"; shift 2 ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "Error: unexpected argument: $1" >&2; usage; exit 2 ;;
+    esac
+done
+if [ "$MEMORY_GIVEN" -eq 1 ] && [ -z "$MEMORY" ]; then
+    echo "Error: --memory needs a directory (an empty path was given)" >&2; usage; exit 2
+fi
+
+# Paths given by the caller are relative to where the caller stands; the rest of
+# the script stands in the project.
+abs_path() {
+    case "$1" in
+        /*) printf '%s\n' "$1" ;;
+        *) printf '%s/%s\n' "$(pwd -P)" "$1" ;;
+    esac
+}
+[ -n "$MEMORY" ] && MEMORY="$(abs_path "$MEMORY")"
+[ -n "$KDIR" ] && KDIR="$(abs_path "$KDIR")"
+
+echo "[kaizen-docs-inventory]"
+if [ ! -d "$PROJECT" ] || ! cd "$PROJECT" 2>/dev/null; then
+    echo "error=the project directory was not found: $PROJECT"
+    echo "status=error"
+    exit 3
+fi
+ROOT="$(pwd -P)"
+echo "project=$ROOT"
+[ -n "$KDIR" ] || KDIR="knowledge"
+
+ATTENTION=0
+INCOMPLETE=0
+NOTES=""
+add_note() { NOTES="${NOTES}note=$1"$'\n'; }
+
+# count_lines <file> — lines as awk counts them (a last line without a newline
+# is a line). Prints nothing and fails when the file cannot be read.
+count_lines() {
+    [ -f "$1" ] && [ -r "$1" ] || return 1
+    awk 'END { print NR + 0 }' "$1" 2>/dev/null
+}
+count_bytes() { wc -c < "$1" 2>/dev/null | tr -d ' \t'; }
+
+# --- CLAUDE.md ----------------------------------------------------------------
+
+READ_FILES=0
+READ_LINES=0
+if [ ! -e "CLAUDE.md" ]; then
+    echo "claude_md=absent"
+elif ! n="$(count_lines "CLAUDE.md")" || [ -z "$n" ]; then
+    echo "unread: CLAUDE.md"
+    INCOMPLETE=1
+else
+    b="$(count_bytes "CLAUDE.md")"
+    if [ "$n" -gt "$CLAUDE_MUST" ]; then
+        detail="over ($((n - CLAUDE_MUST)) line(s) past $CLAUDE_MUST — move details to docs/ and keep references here)"
+        ATTENTION=1
+    elif [ "$n" -ge "$CLAUDE_CONSIDER" ]; then
+        detail="consider ($CLAUDE_CONSIDER or more — consider moving details to docs/; $((CLAUDE_MUST - n)) line(s) left before $CLAUDE_MUST)"
+    else
+        detail="ok ($((CLAUDE_CONSIDER - n)) line(s) below $CLAUDE_CONSIDER)"
+    fi
+    echo "claude_md=$n line(s), ${b:-?} byte(s); $detail"
+    READ_FILES=$((READ_FILES + 1))
+    READ_LINES=$((READ_LINES + n))
+fi
+
+# --- docs/ --------------------------------------------------------------------
+
+if [ ! -d "docs" ]; then
+    echo "docs=absent"
+else
+    DOC_FILES=0
+    DOC_LINES=0
+    OTHER=0
+    for f in docs/*; do
+        # A link that points nowhere fails -e; it is still a file somebody expected to read.
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        [ -d "$f" ] && continue
+        case "$f" in
+            *.md)
+                if n="$(count_lines "$f")" && [ -n "$n" ]; then
+                    echo "doc: $n line(s), $(count_bytes "$f") byte(s) $f"
+                    DOC_FILES=$((DOC_FILES + 1))
+                    DOC_LINES=$((DOC_LINES + n))
+                else
+                    echo "unread: $f"
+                    INCOMPLETE=1
+                fi ;;
+            *) OTHER=$((OTHER + 1)) ;;
+        esac
+    done
+    echo "docs=$DOC_FILES file(s), $DOC_LINES line(s) directly under docs/"
+    for d in docs/*/; do
+        [ -d "$d" ] || continue
+        SUB_FILES=0
+        SUB_LINES=0
+        SUB_LIST="$(find "$d" -type f -name '*.md' 2>/dev/null | sort)"
+        while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            if n="$(count_lines "$f")" && [ -n "$n" ]; then
+                SUB_FILES=$((SUB_FILES + 1))
+                SUB_LINES=$((SUB_LINES + n))
+            else
+                echo "unread: $f"
+                INCOMPLETE=1
+            fi
+        done <<EOF
+$SUB_LIST
+EOF
+        [ "$SUB_FILES" -gt 0 ] && echo "docs_subdir: $d $SUB_FILES file(s), $SUB_LINES line(s)"
+    done
+    [ "$OTHER" -gt 0 ] && echo "docs_other=$OTHER file(s) directly under docs/ that are not .md"
+    READ_FILES=$((READ_FILES + DOC_FILES))
+    READ_LINES=$((READ_LINES + DOC_LINES))
+fi
+echo "read_all=$READ_FILES file(s), $READ_LINES line(s) (CLAUDE.md and the .md files directly under docs/)"
+
+# --- The auto memory directory --------------------------------------------------
+
+# in_list <newline-separated list> <item> — exact, whole-line match
+in_list() { printf '%s\n' "$1" | grep -qxF -- "$2"; }
+
+if [ "$MEMORY_GIVEN" -eq 0 ]; then
+    echo "memory=not-given"
+    add_note "no memory directory was passed (--memory <dir>), so nothing about memory was counted — this is not zero files"
+elif [ ! -d "$MEMORY" ]; then
+    echo "memory=no-dir ($MEMORY)"
+    add_note "the memory directory does not exist — check the path given to this session before reading it as zero files"
+    ATTENTION=1
+else
+    MROOT="$(cd "$MEMORY" 2>/dev/null && pwd -P)" || MROOT="$MEMORY"
+    MFILES=""
+    MCOUNT=0
+    for f in "$MROOT"/*.md; do
+        [ -f "$f" ] || continue
+        name="$(basename "$f")"
+        [ "$name" = "MEMORY.md" ] && continue
+        MFILES="${MFILES}${name}"$'\n'
+        MCOUNT=$((MCOUNT + 1))
+    done
+    echo "memory=$MCOUNT file(s)"
+    echo "memory_dir=$MROOT"
+    MNAMES=""
+    MLINKS=""
+    while IFS= read -r name; do
+        [ -n "$name" ] || continue
+        f="$MROOT/$name"
+        if n="$(count_lines "$f")" && [ -n "$n" ]; then
+            echo "memory: $n line(s) $name"
+        else
+            echo "unread: $f"
+            INCOMPLETE=1
+            continue
+        fi
+        # What a [[link]] can answer to: the name in the frontmatter, and the file name.
+        fm="$(awk '
+            NR == 1 { sub(/\r$/, ""); if ($0 != "---") exit; next }
+            { sub(/\r$/, "") }
+            $0 == "---" { exit }
+            /^name:/ {
+                v = $0; sub(/^name:[ \t]*/, "", v); sub(/[ \t]+$/, "", v)
+                if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
+                print v; exit
+            }' "$f" 2>/dev/null)"
+        [ -n "$fm" ] && MNAMES="${MNAMES}${fm}"$'\n'
+        MNAMES="${MNAMES}${name%.md}"$'\n'
+        links="$(awk -v file="$name" '
+            {
+                s = $0
+                while (match(s, /\[\[[^]]+\]\]/)) {
+                    print substr(s, RSTART + 2, RLENGTH - 4) "\t" file
+                    s = substr(s, RSTART + RLENGTH)
+                }
+            }' "$f" 2>/dev/null)"
+        [ -n "$links" ] && MLINKS="${MLINKS}${links}"$'\n'
+    done <<EOF
+$MFILES
+EOF
+
+    # MEMORY.md against the files. Without an index, every file is unindexed.
+    INDEXED=""
+    if [ -f "$MROOT/MEMORY.md" ]; then
+        echo "memory_index=present"
+        INDEXED="$(awk '
+            {
+                s = $0
+                while (match(s, /\]\([^)]*\.md\)/)) {
+                    t = substr(s, RSTART + 2, RLENGTH - 3)
+                    s = substr(s, RSTART + RLENGTH)
+                    if (index(t, "://") > 0) continue
+                    sub(/^\.\//, "", t)
+                    print t
+                }
+            }' "$MROOT/MEMORY.md" 2>/dev/null | sort -u)"
+    else
+        echo "memory_index=absent"
+    fi
+    UNINDEXED=""
+    NUNINDEXED=0
+    while IFS= read -r name; do
+        [ -n "$name" ] || continue
+        if ! in_list "$INDEXED" "$name"; then
+            UNINDEXED="${UNINDEXED}memory_unindexed: ${name}"$'\n'
+            NUNINDEXED=$((NUNINDEXED + 1))
+        fi
+    done <<EOF
+$MFILES
+EOF
+    MISSING=""
+    NMISSING=0
+    while IFS= read -r target; do
+        [ -n "$target" ] || continue
+        if [ ! -e "$MROOT/$target" ]; then
+            MISSING="${MISSING}memory_missing: ${target}"$'\n'
+            NMISSING=$((NMISSING + 1))
+        fi
+    done <<EOF
+$INDEXED
+EOF
+    echo "memory_unindexed=$NUNINDEXED"
+    [ -n "$UNINDEXED" ] && printf '%s' "$UNINDEXED"
+    echo "memory_missing=$NMISSING"
+    [ -n "$MISSING" ] && printf '%s' "$MISSING"
+    if [ "$NUNINDEXED" -gt 0 ] || [ "$NMISSING" -gt 0 ]; then
+        ATTENTION=1
+        add_note "MEMORY.md and the memory files disagree — the index is what each session loads, so a file it does not point to is not found, and a pointer to a missing file leads nowhere"
+    fi
+
+    # [[links]] between memories. A link to a memory that is not written yet is
+    # allowed, so an unresolved link is listed and does not change the status.
+    NLINKS=0
+    NUNRES=0
+    UNRES=""
+    TAB="$(printf '\t')"
+    while IFS= read -r row; do
+        [ -n "$row" ] || continue
+        NLINKS=$((NLINKS + 1))
+        target="${row%%"$TAB"*}"
+        from="${row#*"$TAB"}"
+        if ! in_list "$MNAMES" "$target"; then
+            UNRES="${UNRES}memory_unresolved: [[${target}]] in ${from}"$'\n'
+            NUNRES=$((NUNRES + 1))
+        fi
+    done <<EOF
+$MLINKS
+EOF
+    echo "memory_links=$NLINKS (unresolved $NUNRES)"
+    [ -n "$UNRES" ] && printf '%s' "$UNRES"
+
+    # References in the memory files (a path and a heading that are no longer
+    # there). The extractor is kaizen-check-refs.py; no second one is written here.
+    if [ "$MCOUNT" -eq 0 ]; then
+        echo "memory_refs=skipped (no memory file)"
+    elif ! command -v python3 >/dev/null 2>&1; then
+        echo "memory_refs=skipped (python3 not found — check by hand the paths and headings the memory files point to)"
+    elif [ ! -f "$CHECK_REFS" ]; then
+        echo "memory_refs=skipped (kaizen-check-refs.py not found next to this script)"
+    else
+        refs_rc=0
+        if [ -d "$KDIR" ]; then
+            refs_out="$(python3 "$CHECK_REFS" --project "$ROOT" --knowledge "$KDIR" "$MROOT" 2>&1)" || refs_rc=$?
+        else
+            refs_out="$(python3 "$CHECK_REFS" --project "$ROOT" "$MROOT" 2>&1)" || refs_rc=$?
+        fi
+        totals="$(printf '%s\n' "$refs_out" | sed -n 's/^total: //p' | tail -n 1)"
+        if [ "$refs_rc" -ge 2 ] || [ -z "$totals" ]; then
+            echo "memory_refs=not-checked (kaizen-check-refs.py exited $refs_rc)"
+            printf '%s\n' "$refs_out" | grep -E '^(UNREAD|====) ' | sed 's/^/memory_ref: /' || true
+            INCOMPLETE=1
+        else
+            echo "memory_refs=$totals"
+            printf '%s\n' "$refs_out" | grep -E '^(MISS|NUM|UNREAD) ' | sed 's/^/memory_ref: /' || true
+            [ "$refs_rc" -eq 1 ] && ATTENTION=1
+        fi
+    fi
+fi
+
+[ -n "$NOTES" ] && printf '%s' "$NOTES"
+OWN_RC=0
+if [ "$INCOMPLETE" -eq 1 ]; then
+    echo "note=a file could not be read or a check did not finish: the numbers above are a lower bound"
+    echo "status=incomplete"
+    OWN_RC=3
+elif [ "$ATTENTION" -eq 1 ]; then
+    echo "status=attention"
+    OWN_RC=1
+else
+    echo "status=ok"
+fi
+
+# --- docs/LEARNINGS.md: the block of kaizen-learnings-inventory.sh, unchanged ---
+
+echo ""
+if [ ! -f "$LEARNINGS_INV" ]; then
+    echo "[kaizen-learnings-inventory]"
+    echo "error=kaizen-learnings-inventory.sh not found next to this script"
+    echo "status=error"
+    exit 3
+fi
+INV_RC=0
+bash "$LEARNINGS_INV" --file "docs/LEARNINGS.md" --knowledge "$KDIR" || INV_RC=$?
+
+if [ "$OWN_RC" -eq 3 ] || [ "$INV_RC" -ge 2 ]; then
+    exit 3
+elif [ "$OWN_RC" -eq 1 ] || [ "$INV_RC" -eq 1 ]; then
+    exit 1
+fi
+exit 0

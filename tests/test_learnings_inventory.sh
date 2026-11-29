@@ -148,7 +148,7 @@ EOF
 
   run_inv --file "$doc" --knowledge "$TEST_HOME/none"
   rc_is 1 || ok=1
-  has "entries=7" "the heading inside the fence is not an entry" || ok=1
+  has "entries=7 (real 6, struck 0, promoted 1)" "the heading inside the fence is not an entry" || ok=1
   has "candidates=7 (open 5, deferred 2)" || ok=1
   has "candidate: L7 [open] (§ 棚卸しの記録): - **昇格候補**: memory deploy-notes" \
     "a candidate without an entry is reported with its section" || ok=1
@@ -456,6 +456,225 @@ test_documented_markers() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 11: real entries and the bloat trigger ---
+# What a count of `### ` lines gets wrong: the example in the entry format is
+# one more, and an entry that is struck through or promoted is still counted.
+test_real_entries_and_bloat() {
+  local test_name="inventory: real entries leave out struck and promoted entries, and the trigger is read from them"
+  setup_test_env "$test_name"
+  local ok=0 doc="$TEST_HOME/LEARNINGS.md" i
+
+  cat > "$doc" <<'EOF'
+# Demo - プロジェクト固有の教訓
+
+## 記入フォーマット
+
+```markdown
+### [短いタイトル] (YYYY-MM-DD)
+
+- **教訓**: 次回どうすべきか
+- **昇格先**: → knowledge/path.md § セクション名
+```
+
+## 教訓一覧
+
+### ~~Moved away (2026-01-01)~~
+
+- 別ファイルへ移した
+
+### Promoted ja (2026-01-02)
+
+- **教訓**: x
+- **昇格先**: → knowledge/aws/s3.md § Listing
+
+### Promoted en (2026-01-03)
+
+- **Lesson**: x
+* **promoted**： → knowledge/aws/s3.md § Listing
+
+### ~~Struck and promoted (2026-01-04)~~
+
+- **昇格先**: → knowledge/aws/s3.md § Listing
+
+### Label with no target (2026-01-05)
+
+- **教訓**: y
+- **昇格先**:
+
+### Only mentions the label (2026-01-06)
+
+- この教訓の 昇格先 はまだ決めていない（- **昇格先**: と書く）
+- 昇格先: knowledge/aws/s3.md
+
+### Marker under a deeper heading (2026-01-07)
+
+#### 詳細
+
+- **昇格先**: → knowledge/aws/lambda.md § Timeouts
+
+### Real one (2026-01-08)
+
+- **教訓**: z
+
+## 別の節
+
+- **昇格先**: → knowledge/aws/s3.md § Listing
+EOF
+
+  # The line count is taken with another tool than the script uses.
+  local n
+  n="$(wc -l < "$doc" | tr -d ' \t')"
+  run_inv --file "$doc" --knowledge "$TEST_HOME/none"
+  rc_is 0 || ok=1
+  has "lines=$n" || ok=1
+  has "entries=8 (real 3, struck 2, promoted 3)" \
+    "struck: 2 (one of them also promoted, counted once); promoted: ja, en, and the one under a deeper heading" || ok=1
+  has "bloat=no (lines $n of 300, real entries 3 of 15)" || ok=1
+  hasnt "warning:" || ok=1
+  has "status=ok" || ok=1
+
+  # CRLF line ends: the same counts.
+  awk '{ printf "%s\r\n", $0 }' "$doc" > "$TEST_HOME/crlf.md"
+  run_inv --file "$TEST_HOME/crlf.md" --knowledge "$TEST_HOME/none"
+  has "entries=8 (real 3, struck 2, promoted 3)" "CRLF line ends are tolerated" || ok=1
+
+  # 15 real entries is not over 15; 16 is. Promoted entries do not count toward it.
+  {
+    echo "# T"; echo
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+      echo "### Lesson $i (2026-02-01)"; echo; echo "- **Lesson**: n"; echo
+    done
+    for i in 1 2 3; do
+      echo "### Done $i (2026-02-02)"; echo; echo "- **Promoted**: → knowledge/a.md § B"; echo
+    done
+  } > "$doc"
+  run_inv --file "$doc" --knowledge "$TEST_HOME/none"
+  rc_is 0 || ok=1
+  has "entries=18 (real 15, struck 0, promoted 3)" || ok=1
+  has "bloat=no (lines 74 of 300, real entries 15 of 15)" || ok=1
+  printf '%s\n' "### One more (2026-02-03)" "" "- **Lesson**: n" >> "$doc"
+  run_inv --file "$doc" --knowledge "$TEST_HOME/none"
+  rc_is 0 "the trigger asks for a closer look; it is not a defect of the markers" || ok=1
+  has "bloat=yes (lines 77 of 300, real entries 16 of 15)" || ok=1
+  has "status=ok" || ok=1
+
+  # 300 lines is not over 300; 301 is.
+  { echo "### Long one (2026-03-01)"; awk 'BEGIN { for (i = 2; i <= 300; i++) print "text " i }'; } > "$doc"
+  run_inv --file "$doc" --knowledge "$TEST_HOME/none"
+  has "bloat=no (lines 300 of 300, real entries 1 of 15)" || ok=1
+  echo "one more line" >> "$doc"
+  run_inv --file "$doc" --knowledge "$TEST_HOME/none"
+  has "bloat=yes (lines 301 of 300, real entries 1 of 15)" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 12: entries written since the last commit ---
+test_new_entries() {
+  local test_name="inventory: the headings that are not in the last commit are listed, and unknown is not zero"
+  setup_test_env "$test_name"
+  local ok=0 p="$TEST_HOME/proj" doc
+
+  mkdir -p "$p/docs"
+  doc="$p/docs/LEARNINGS.md"
+  cat > "$doc" <<'EOF'
+# Demo - Lessons
+
+## Entry Format
+
+```markdown
+### [Short title] (YYYY-MM-DD)
+```
+
+## Lessons
+
+### Alpha (2026-05-01)
+
+- **Lesson**: a
+
+### Beta (2026-05-02)
+
+- **Lesson**: b
+EOF
+
+  # Not a git repository: cannot be listed, and that is not "no new entry".
+  run_inv --file "$doc" --knowledge "$TEST_HOME/none"
+  rc_is 0 || ok=1
+  has "new_entries=unknown (the lessons file is not in a git repository" || ok=1
+  hasnt "new_entry:" || ok=1
+  hasnt "new_entries=0" "unknown must not be printed as zero" || ok=1
+
+  # A repository where the file was never committed: every entry is new.
+  git -C "$p" init -q
+  run_inv --file "$doc" --knowledge "$TEST_HOME/none"
+  has "new_entries=2 (the file has never been committed" "no commit at all" || ok=1
+  has "new_entry: L11 (§ Alpha (2026-05-01))" || ok=1
+  has "new_entry: L15 (§ Beta (2026-05-02))" || ok=1
+  echo "readme" > "$p/README.md"
+  git -C "$p" add README.md
+  git -C "$p" commit -q -m "init"
+  run_inv --file "$doc" --knowledge "$TEST_HOME/none"
+  has "new_entries=2 (the file has never been committed" "commits exist, the file is untracked" || ok=1
+  hasnt "(§ [Short title]" "the example in the fence is not an entry" || ok=1
+
+  # Committed: nothing is new.
+  git -C "$p" add docs/LEARNINGS.md
+  git -C "$p" commit -q -m "lessons"
+  run_inv --file "$doc" --knowledge "$TEST_HOME/none"
+  rc_is 0 || ok=1
+  has "new_entries=0 (headings that are not in the last commit; a lower bound)" || ok=1
+  hasnt "new_entry:" || ok=1
+
+  # A changed body is not a new entry; a new heading is; a second copy of a
+  # heading is; a heading added inside a fence is not.
+  cat > "$doc" <<'EOF'
+# Demo - Lessons
+
+## Entry Format
+
+```markdown
+### [Short title] (YYYY-MM-DD)
+### Another example (2026-01-01)
+```
+
+## Lessons
+
+### Alpha (2026-05-01)
+
+- **Lesson**: a
+
+### Beta (2026-05-02)
+
+- **Lesson**: b, with more detail
+
+### Gamma (2026-05-03)
+
+- **Lesson**: c
+
+### Alpha (2026-05-01)
+
+- **Lesson**: the same heading again
+EOF
+  run_inv --file "$doc" --knowledge "$TEST_HOME/none"
+  rc_is 0 "new entries are information for the duplicate check, not a defect" || ok=1
+  has "new_entries=2 (headings that are not in the last commit; a lower bound)" || ok=1
+  has "new_entry: L20 (§ Gamma (2026-05-03))" || ok=1
+  has "new_entry: L24 (§ Alpha (2026-05-01))" "the second copy of a heading is new" || ok=1
+  hasnt "new_entry: L12" "the first copy was already committed" || ok=1
+  hasnt "(§ Beta" || ok=1
+  hasnt "(§ Another example" || ok=1
+  has "status=ok" || ok=1
+
+  # The default --file, called from inside the project.
+  INV_RC=0
+  INV_OUT=$(cd "$p" && bash "$INVENTORY" --knowledge "$TEST_HOME/none" 2>&1) || INV_RC=$?
+  has "new_entries=2 (headings that are not in the last commit" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Run ---
 test_no_file
 test_templates_are_clean
@@ -467,5 +686,7 @@ test_scope_narrowed
 test_scope_registry_subdir
 test_usage_and_errors
 test_documented_markers
+test_real_entries_and_bloat
+test_new_entries
 
 print_results

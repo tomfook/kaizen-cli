@@ -44,9 +44,24 @@
 # projects/ at the top of the knowledge directory is left out: it holds the
 # mirrors of each project's own docs.
 #
+# Size of the file. An entry is a `### ` heading outside code fences. The real
+# entries are the entries that still carry a lesson of their own: an entry whose
+# title is struck through (`### ~~...~~`) and an entry that has a promoted marker
+# (`- **Promoted**: → ...` / `- **昇格先**: → ...`) are left out. `bloat=yes`
+# when the file has more than 300 lines or more than 15 real entries — the
+# trigger for a closer look, not a verdict.
+#
+# New entries. The headings that are in the file and not in the last commit of
+# the project are listed: lessons written before /kaizen-update-docs ran have
+# not been compared with knowledge/ yet. It is a lower bound (an entry that was
+# committed in the same session is not listed), and `unknown` when the file is
+# not in a git repository.
+#
 # Output: a [kaizen-learnings-inventory] block.
 #   file=<path>
-#   entries=<n>                                 `### ` headings outside code fences
+#   lines=<n>
+#   entries=<n> (real <n>, struck <n>, promoted <n>)
+#   bloat=yes | no (lines <n> of 300, real entries <n> of 15)
 #   candidates=<n> (open <n>, deferred <n>)
 #   candidate: L<line> [open|deferred] (§ <heading>): <the line>
 #   inventories=<n> (limit 3)                   distinct days
@@ -57,6 +72,8 @@
 #   scope_reason=<text>
 #   changed=<n> of <m> file(s) since <baseline>   (scope=narrowed, or full because too many changed)
 #   changed: <path inside the knowledge directory>
+#   new_entries=<n> (<how it was counted>) | unknown (<why>)
+#   new_entry: L<line> (§ <heading>)
 #   record=<YYYY-MM-DD> (knowledge@<commit>)    what follows the label on the line to write
 #   warning: <text>                             a marker that is not in the expected form
 #   status=ok | attention | no-file | error
@@ -76,6 +93,8 @@ export LC_ALL=C
 
 GEN_LIMIT=3
 OLD_LINE_BYTES=240
+BLOAT_LINES=300
+BLOAT_ENTRIES=15
 
 usage() {
     cat >&2 <<'EOF'
@@ -116,8 +135,10 @@ if [ ! -f "$FILE" ] || [ ! -r "$FILE" ]; then
 fi
 
 # One pass over the file. Lines for the reader are printed as they are; lines
-# that start with `@` are values for the rest of this script.
-SCAN=$(awk -v BINMODE=3 -v limit="$GEN_LIMIT" -v oldmax="$OLD_LINE_BYTES" '
+# that start with `@` are values for the rest of this script. The program is
+# kept in a variable because it runs twice: on the file, and on the copy in the
+# last commit (for the new entries).
+SCAN_PROG='
     function hlevel(line) {
         if (match(line, /^#+ /) && RLENGTH <= 7) return RLENGTH - 1
         return 0
@@ -182,9 +203,9 @@ SCAN=$(awk -v BINMODE=3 -v limit="$GEN_LIMIT" -v oldmax="$OLD_LINE_BYTES" '
     }
     BEGIN {
         FWCOLON = "："; FWCLOSE = "）"; JA_DEFER = "先送り"
-        JA_CAND = "昇格候補"; JA_INV = "棚卸し"
+        JA_CAND = "昇格候補"; JA_INV = "棚卸し"; JA_PROMOTED = "昇格先"
         heading = "(before the first heading)"
-        entries = 0; ncand = 0; nopen = 0; ndefer = 0; ninv = 0; nwarn = 0; ndates = 0
+        entries = 0; cur = 0; ncand = 0; nopen = 0; ndefer = 0; ninv = 0; nwarn = 0; ndates = 0
     }
     {
         sub(/\r$/, "")
@@ -193,11 +214,22 @@ SCAN=$(awk -v BINMODE=3 -v limit="$GEN_LIMIT" -v oldmax="$OLD_LINE_BYTES" '
         lvl = hlevel($0)
         if (lvl > 0) {
             heading = heading_title($0)
-            if (lvl == 3) entries++
+            # A deeper heading stays inside its entry; a higher one ends it.
+            if (lvl == 3) {
+                entries++
+                cur = entries
+                etitle[cur] = heading; eline[cur] = NR
+                if (substr(heading, 1, 2) == "~~") struck[cur] = 1
+            } else if (lvl < 3) cur = 0
             next
         }
         s = item_text($0)
         if (s == "") next
+        if (after_label(s, JA_PROMOTED) || after_label(s, "Promoted")) {
+            # A label with nothing after it names no target: the entry stays a real entry.
+            if (cur && trim(REST) != "") promoted[cur] = 1
+            next
+        }
         if (after_label(s, JA_CAND) || after_label(s, "Promotion candidate")) {
             ncand++
             state = "open"
@@ -234,7 +266,15 @@ SCAN=$(awk -v BINMODE=3 -v limit="$GEN_LIMIT" -v oldmax="$OLD_LINE_BYTES" '
         }
         if (ndates > limit)
             warn(ndates " inventory lines (limit " limit ") — remove the oldest; the history is in git")
-        print "entries=" entries
+        nstruck = 0; nprom = 0
+        for (i = 1; i <= entries; i++) {
+            if (i in struck) nstruck++
+            else if (i in promoted) nprom++
+        }
+        real = entries - nstruck - nprom
+        print "lines=" NR
+        print "entries=" entries " (real " real ", struck " nstruck ", promoted " nprom ")"
+        print "bloat=" ((NR > maxlines || real > maxreal) ? "yes" : "no") " (lines " NR " of " maxlines ", real entries " real " of " maxreal ")"
         print "candidates=" ncand " (open " nopen ", deferred " ndefer ")"
         for (i = 1; i <= ncand; i++) print cand[i]
         print "inventories=" ndates " (limit " limit ")"
@@ -243,9 +283,16 @@ SCAN=$(awk -v BINMODE=3 -v limit="$GEN_LIMIT" -v oldmax="$OLD_LINE_BYTES" '
         print "@hash=" (latest ? invhash[latest] : "")
         print "@open=" nopen
         print "@nwarn=" nwarn
+        print "@entries=" entries
+        for (i = 1; i <= entries; i++) print "@entry: " eline[i] "\t" etitle[i]
         for (i = 1; i <= nwarn; i++) print "@warning: " warns[i]
     }
-' "$FILE" 2>&1)
+'
+run_scan() {
+    awk -v BINMODE=3 -v limit="$GEN_LIMIT" -v oldmax="$OLD_LINE_BYTES" \
+        -v maxlines="$BLOAT_LINES" -v maxreal="$BLOAT_ENTRIES" "$SCAN_PROG" "$@"
+}
+SCAN=$(run_scan "$FILE" 2>&1)
 rc=$?
 if [ "$rc" -ne 0 ]; then
     echo "error=awk failed (exit code $rc) on $FILE"
@@ -339,6 +386,44 @@ if [ -n "$NCHANGED" ]; then
     echo "changed=$NCHANGED of $NTOTAL file(s) since knowledge@$BASE_HASH"
     if [ "$SCOPE" = "narrowed" ] && [ -n "$CHANGED" ]; then
         printf '%s\n' "$CHANGED" | sed 's/^/changed: /'
+    fi
+fi
+
+# --- Entries that are not in the last commit of the project -------------------
+# Compared by heading, with the same scan on the committed copy. A heading that
+# appears twice is matched once per copy.
+
+NENTRIES="$(value_of entries)"
+CUR_ENTRIES="$(printf '%s\n' "$SCAN" | sed -n 's/^@entry: //p')"
+FDIR="$(cd "$(dirname "$FILE")" 2>/dev/null && pwd -P)" || FDIR=""
+FBASE="$(basename "$FILE")"
+if [ -z "$FDIR" ] || ! git -C "$FDIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    echo "new_entries=unknown (the lessons file is not in a git repository — which entries were written since the last commit cannot be listed)"
+elif ! git -C "$FDIR" cat-file -e "HEAD:./$FBASE" 2>/dev/null; then
+    echo "new_entries=${NENTRIES:-0} (the file has never been committed — every entry is new)"
+    printf '%s\n' "$CUR_ENTRIES" | awk '
+        $0 == "" { next }
+        { i = index($0, "\t"); print "new_entry: L" substr($0, 1, i - 1) " (§ " substr($0, i + 1) ")" }'
+else
+    OLD_OK=1
+    OLD_SCAN="$(git -C "$FDIR" show "HEAD:./$FBASE" 2>/dev/null | run_scan 2>/dev/null)" || OLD_OK=0
+    case "$(printf '%s\n' "$OLD_SCAN" | sed -n 's/^@entries=//p' | head -n 1)" in
+        ''|*[!0-9]*) OLD_OK=0 ;;
+    esac
+    if [ "$OLD_OK" -eq 0 ]; then
+        echo "new_entries=unknown (the committed copy of the file could not be read)"
+        add_warning "git could not show the last committed copy of $FILE — the new entries are not listed"
+    else
+        NEW="$( { printf '%s\n' "$OLD_SCAN" | sed -n 's/^@entry: //p'; echo "@@"; printf '%s\n' "$CUR_ENTRIES"; } | awk '
+            $0 == "@@" { now = 1; next }
+            $0 == "" { next }
+            { i = index($0, "\t"); t = substr($0, i + 1) }
+            !now { old[t]++; next }
+            (t in old) && old[t] > 0 { old[t]--; next }
+            { print "new_entry: L" substr($0, 1, i - 1) " (§ " t ")" }')"
+        NNEW="$(printf '%s\n' "$NEW" | grep -c -v '^$' || true)"
+        echo "new_entries=$NNEW (headings that are not in the last commit; a lower bound)"
+        [ -n "$NEW" ] && printf '%s\n' "$NEW"
     fi
 fi
 
