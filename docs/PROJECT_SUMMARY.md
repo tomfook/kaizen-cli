@@ -39,6 +39,7 @@ See [DESIGN_PRINCIPLES.md](./DESIGN_PRINCIPLES.md) for architecture decisions an
 
 - `PROJECT_SUMMARY.md` - Project overview (this file)
 - [LEARNINGS.md](./LEARNINGS.md) - Project-specific lessons
+- [NEXT_STEPS.md](./NEXT_STEPS.md) - Open items and deferred work
 - [CONCEPT.md](./CONCEPT.md) - Methodology concept
 - [CONCEPT.ja.md](./CONCEPT.ja.md) - Methodology concept (Japanese)
 - [CUSTOMIZATION.md](./CUSTOMIZATION.md) - Customization guide
