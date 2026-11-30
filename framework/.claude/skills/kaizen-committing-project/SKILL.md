@@ -44,7 +44,7 @@ description: >-
 - [ ] `git diff` で意図しない変更がないか確認
 - [ ] 機密情報（`.env`、認証情報、APIキー等）がステージングに含まれていないか確認
 - [ ] **symlink ガード**: `knowledge/` および `.claude/skills/` `.claude/commands/` `.claude/agents/` 配下のパスを `git add` していないか確認。これらは kaizen 側リポジトリの管理対象であり、symlink 先へステージしようとすると `fatal: ... is beyond a symbolic link` エラーになる
-- [ ] 変更に `docs/PROJECT_SUMMARY.md` `docs/LEARNINGS.md` その他 `docs/` 配下が含まれる場合は、コミット前に `/kaizen-update-docs` を実行してレジストリ（`knowledge/projects/`）を同期させる。`/kaizen-update-docs` の Step 5 で同期、Step 6 で knowledge/ 側を自動コミットするため、先に通しておくこと
+- [ ] 変更に `docs/PROJECT_SUMMARY.md` `docs/LEARNINGS.md` その他 `docs/` 配下が含まれる場合は、コミット前に `/kaizen-update-docs` を実行してレジストリ（`knowledge/projects/`）を同期させる。`/kaizen-update-docs` の Step 5 で同期、Step 6 で knowledge/ 側を自動コミットするため、先に通しておくこと。同コマンドの Step 7 から来たときは、この項目は済んでいる（次の「レジストリのずれ確認」で確かめる）
 - [ ] **レジストリのずれ確認**: `docs/PROJECT_SUMMARY.md` か `docs/LEARNINGS.md` を含むコミットでは、同期済みかを機械的に確かめる（同期のあとに docs/ を編集し直すと、ミラーは古いまま残る。エラーは出ない）:
 
   ```bash
@@ -54,7 +54,7 @@ description: >-
   | 終了コード | `status` | 対応 |
   |---|---|---|
   | `0` | `clean` | 同期済み。そのまま進む |
-  | `1` | `drift` | `details=` / `learnings=` が `stale`・`missing`、`index=outdated`、または `uncommitted:` の行がある。`/kaizen-update-docs` を通してからコミットする。`note=` が出ていれば、同期の前に docs/ とミラーを `diff` する（ミラー側にだけある記述は、ミラーへ直接書かれたもので、同期で消える。先に docs/ へ移す） |
+  | `1` | `drift` | `details=` / `learnings=` が `stale`・`missing`、`index=outdated`、または `uncommitted:` の行がある。`/kaizen-update-docs` を通してからコミットする（同コマンドの Step 7 から来たときは、Step 5〜6 をやり直す）。`note=` が出ていれば、同期の前に docs/ とミラーを `diff` する（ミラー側にだけある記述は、ミラーへ直接書かれたもので、同期で消える。先に docs/ へ移す） |
   | `3` | `error` | 判定できない（`docs/PROJECT_SUMMARY.md` が無い・frontmatter に `project.id` が無い等）。`error=` をユーザーに伝える。`knowledge/` の無いプロジェクトでは、この確認自体を省く |
 - [ ] **参照陳腐化スキャン**: `docs/`・`CLAUDE.md` の編集、ファイルのリネーム・移動・削除、セクションの統合/圧縮を含む場合、参照側ドキュメントの更新漏れがないか **コミット前に必ず** 確かめる。まず、次を 1 回実行する（まだコミットしていない変更を起点に、消えた見出し・ファイル・関数に言及している行、今回書いた参照の実在、行番号での参照を洗い出す）:
 
@@ -90,6 +90,15 @@ description: >-
 - [ ] `git add` は個別ファイル指定（`git add -A` / `git add .` は使わない）
 - [ ] HEREDOC 形式でコミットメッセージを渡す
 - [ ] コミット後に `git status` で確認
+- [ ] **push しない**: コミットの依頼・承認は、push を含まない。push は、ユーザーが求めたときだけ行う
+
+### `/kaizen-update-docs` の Step 7 から来たとき
+
+コミットの範囲は、同コマンドの Step 3 で承認されている（`.claude/commands/kaizen-update-docs.md § Step 3: 更新提案を一括表示` の「この承認に含まれる実行範囲」）。ここで決め直さない。
+
+- ステージするのは、Step 3 に列挙したファイルだけ。ほかの未コミットの変更が見えても、足さない
+- コミットの分け方は、Step 3 で決めたとおりにする
+- 「コミットは見送り」が選ばれた回は、コミットしない
 
 ### HEREDOC形式の例
 
@@ -132,4 +141,4 @@ EOF
 | スキル/コマンド | 用途 |
 |---------------|------|
 | `kaizen-editing-knowledge` | `knowledge/` や `.claude/skills/` 編集時のガードレール（symlink 環境の git 操作は同スキルの `FILE_OPERATIONS.md`） |
-| `/kaizen-update-docs` | プロジェクトドキュメント更新時に発動。Step 5 でレジストリ同期、Step 6 で knowledge/ を自動コミット（コミット前に通すこと） |
+| `/kaizen-update-docs` | プロジェクトドキュメント更新時に発動。Step 5 でレジストリ同期、Step 6 で knowledge/ を自動コミット（コミット前に通すこと）。承認の範囲にコミットがあれば、Step 7 がこのスキルを発動して、プロジェクト内の変更をコミットする |
