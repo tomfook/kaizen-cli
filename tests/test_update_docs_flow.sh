@@ -1,0 +1,579 @@
+#!/bin/bash
+# Tests for what an approval of /kaizen-update-docs covers, for the commit step
+# that follows the registry sync, and for the completion checklist.
+# Usage: bash tests/test_update_docs_flow.sh
+#
+# Most of what is fixed here is wording: the command is read by a model, and a
+# rule that is dropped from it fails silently. Two tests run the scripts the
+# wording relies on, in isolated temp repositories: the order "sync, then
+# commit" (the commit checklist asks the registry whether what is committed
+# has been mirrored), and the search for an old word before anything is edited.
+
+source "$(cd "$(dirname "$0")" && pwd)/helper.sh"
+
+UPDATE_DOCS="$KAIZEN_CLI_DIR/framework/.claude/commands/kaizen-update-docs.md"
+COMMITTING="$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-committing-project/SKILL.md"
+EXTRACT="$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh"
+REGISTRY="$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh"
+KC="$KAIZEN_CLI_DIR/framework/bin/kaizen-knowledge-commit.sh"
+REF_GREP="$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py"
+
+export GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_NOSYSTEM=1
+
+# --- Helpers ---
+
+# section <heading> — the body of one section of the command (fence-aware)
+section() { bash "$EXTRACT" "$UPDATE_DOCS" "$1"; }
+
+# template — the proposal template of Step 3 (the first fenced block of the step)
+template() {
+  section 'Step 3: 更新提案を一括表示' \
+    | awk '$0 == "```markdown" && !seen { seen = 1; inside = 1; next } inside && $0 == "```" { exit } inside { print }'
+}
+
+# after_template — what Step 3 says after the template is closed
+after_template() {
+  section 'Step 3: 更新提案を一括表示' \
+    | awk '$0 == "```markdown" && !seen { seen = 1; inside = 1; next } inside && $0 == "```" { inside = 0; past = 1; next } past { print }'
+}
+
+# line_of <text> <fixed string> — the number of the first line that contains it (empty when none)
+line_of() { printf '%s\n' "$1" | grep -nF -- "$2" | head -1 | cut -d: -f1; }
+
+# in_order <text> <first> <second> [message]
+in_order() {
+  local a b
+  a="$(line_of "$1" "$2")"
+  b="$(line_of "$1" "$3")"
+  if [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; then return 0; fi
+  echo "  FAIL: ${4:-'$2' should come before '$3'} (lines: '${a:-none}', '${b:-none}')"
+  return 1
+}
+
+# run_in <cwd> <command...> — sets OUT (stdout + stderr) and RC
+run_in() {
+  local dir="$1"
+  shift
+  RC=0
+  OUT=$(cd "$dir" && "$@" 2>&1) || RC=$?
+}
+
+has() { assert_output_contains "$OUT" "$1" "${2:-output should contain '$1'}"; }
+rc_is() {
+  if [ "$RC" -eq "$1" ]; then return 0; fi
+  echo "  FAIL: exit code $RC (want $1)"
+  printf '%s\n' "$OUT" | sed 's/^/    | /'
+  return 1
+}
+
+# --- Test 1: the proposal ends with the range of the approval ---
+test_scope_in_template() {
+  local test_name="Step 3: the template ends with the range of the approval, and the answers include one that leaves the commit out"
+  setup_test_env "$test_name"
+  local ok=0 tpl item
+  tpl="$(template)"
+
+  assert_output_contains "$tpl" "### この承認に含まれる実行範囲" || ok=1
+  for item in \
+    "- **更新（Step 4）**: 上の提案（別枠の項目を除く）と、作業中に出た残件の \`docs/NEXT_STEPS.md\` への起票" \
+    "- **レジストリ同期（Step 5〜6）**: [あり — 自分のプロジェクトのミラーと INDEX を、\`knowledge/\` のリポジトリにコミットする / なし（理由: " \
+    "- **プロジェクト内のコミット（Step 7）**: [あり — ファイル名を列挙、N コミット / なし（理由: git の管理外、変更なし）]" \
+    "- **含まないもの**: push（どのリポジトリにも行わない）、別枠の項目、上に列挙していないファイルのコミット" \
+    "- **省く Step**: [なし / Step N（理由）]"; do
+    assert_output_contains "$tpl" "$item" "the range should have the line '$item'" || ok=1
+  done
+  assert_output_contains "$tpl" \
+    "承認しますか？（はい / はい（コミットは見送り） / はい + 別枠の記号 / いいえ / ステップバイステップで確認）" || ok=1
+  assert_output_not_contains "$tpl" "承認しますか？（はい / いいえ / ステップバイステップで確認）" \
+    "the three-answer question should be gone" || ok=1
+
+  # The range is the last thing before the question, after the evidence and the separate items.
+  in_order "$tpl" "### 実施の証跡" "### 別枠の項目" || ok=1
+  in_order "$tpl" "### 別枠の項目" "### この承認に含まれる実行範囲" || ok=1
+  in_order "$tpl" "### この承認に含まれる実行範囲" "承認しますか？" || ok=1
+  in_order "$tpl" "- **省く Step**" "承認しますか？" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 2: what a bare "yes" does not cover is listed apart ---
+test_separate_items_in_template() {
+  local test_name="Step 3: memory deletions and bulk rewrites are listed apart, each with where it goes when it is not chosen"
+  setup_test_env "$test_name"
+  local ok=0 tpl
+  tpl="$(template)"
+
+  assert_output_contains "$tpl" "### 別枠の項目（「はい」に含めない。無ければ「なし」と書く）" || ok=1
+  assert_output_contains "$tpl" "| 記号 | 項目 | 別枠にした理由 | 選ばれなかったときの行き先 |" || ok=1
+  assert_output_contains "$tpl" "| A | memory の削除: [ファイル名] | 消すと戻せない | memory を残す |" || ok=1
+  assert_output_contains "$tpl" \
+    "| \`docs/NEXT_STEPS.md\` に起票（既定） / 記録せずに破棄 |" "filing is the default destination" || ok=1
+
+  # The evidence carries the two checks that used to have no slot.
+  assert_output_contains "$tpl" "- **旧い語の残り**: この提案で消える・書き換わる語（状態・名称・値）は [語 / なし]。" || ok=1
+  assert_output_contains "$tpl" "承認を求める前に \`--term\` で探した結果: 上の提案に無いファイルのヒット [ファイル / なし]" || ok=1
+  assert_output_contains "$tpl" \
+    "- **完了時チェックリスト**: [項目ごとの結果 / 対象外（\`status\` を \`completed\` に変えない回）]" || ok=1
+
+  # The inventory of the memory files points at the separate items.
+  assert_output_contains "$(section 'Step 2: 作業履歴から更新候補を抽出')" \
+    "memory の削除（削除漏れ・陳腐化・昇格後）は、Step 3 の別枠の項目に並べ、承認されたものだけを消す。" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 3: the rules of the range ---
+test_scope_rules() {
+  local test_name="Step 3: the rules say what a yes covers, and none of them lets a push in"
+  setup_test_env "$test_name"
+  local ok=0 rules item
+  rules="$(after_template)"
+
+  assert_output_contains "$rules" "**承認範囲のルール**: 承認が何を覆うかは、承認の前に書く。" || ok=1
+  for item in \
+    "- **覆うのは「この承認に含まれる実行範囲」に書いたものだけ**" \
+    "- **コミットするファイルは、名前で列挙する**" \
+    "- **コミットを分けるなら、ここで決める**（Step 4 の編集を始める前）" \
+    "- **memory の削除は「はい」に含めない**" \
+    "- **件数の多い機械的な書き換えと、今回の作業から直接は出てこない更新は、別枠の項目にする**" \
+    "- **提案の本文で触れた未処理の項目は、すべて提案か別枠の項目に載せる**" \
+    "- **旧い語は、承認の前に探す**" \
+    "- **方針を質問で先に決めた回も、Step 3 を省かない**"; do
+    assert_output_contains "$rules" "$item" "the rules should include '$item'" || ok=1
+  done
+
+  assert_output_contains "$rules" "push は、どの承認にも含めない（行わない）。" || ok=1
+  assert_output_contains "$rules" "コミットを範囲に入れた回は、「はい（コミットは見送り）」の選択肢を必ず並べる" \
+    "a commit is in the range only next to the answer that leaves it out" || ok=1
+  assert_output_contains "$rules" "提案を書く前に \`git status --short\` で確かめる。列挙しなかった未コミットの変更は、コミットしない" || ok=1
+  assert_output_contains "$rules" "同じファイルが 2 つの意図に現れたら、分けずに 1 コミットにし、メッセージに両方を書く" || ok=1
+  assert_output_contains "$rules" "コミットが 1 件も無いリポジトリ（\`git log --oneline -1\` が何も返さない）でも、1 コミットにする" || ok=1
+  assert_output_contains "$rules" "memory は git の管理外にあり、消すと戻せない。" || ok=1
+  assert_output_contains "$rules" "docs に転記してから消す昇格も、消す部分は別枠である" || ok=1
+  assert_output_contains "$rules" "既定は \`docs/NEXT_STEPS.md\` への起票で、破棄は、ユーザーがそう言ったときだけにする" || ok=1
+  assert_output_contains "$rules" "「別件」「参考までに」「今回は含めない」と前置きした観察も同じである。" || ok=1
+  assert_output_contains "$rules" "書き終えたら提案を 1 回読み返し、載っていない言及が無いかを確かめる" || ok=1
+  assert_output_contains "$rules" \
+    'python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py" --project . --term <語>' || ok=1
+  assert_output_contains "$rules" "提案に無いファイルのヒットは、提案に足す。" || ok=1
+  assert_output_contains "$rules" "方針の合意と、実行範囲の承認は別である" || ok=1
+
+  # Nothing in the command tells its reader to push.
+  if grep -nF 'git push' "$UPDATE_DOCS" "$COMMITTING" >/dev/null 2>&1; then
+    echo "  FAIL: neither the command nor the commit skill should carry a 'git push' line"
+    ok=1
+  fi
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 4: a session that cannot ask ---
+test_noninteractive() {
+  local test_name="Step 3: a session that cannot ask writes the direct record only, and skips nothing but the wait"
+  setup_test_env "$test_name"
+  local ok=0 rules
+  rules="$(after_template)"
+
+  assert_output_contains "$rules" \
+    "**ユーザーに確認できないセッション**（\`claude -p\`、スケジュール実行、ほかのエージェントからの起動）" || ok=1
+  assert_output_contains "$rules" \
+    "| 作業の直接の成果物（今回の作業内容の記録、完了マーク、作業で作ったファイルへのポインタ） | 承認を待たずに Step 4 で書く。Step 5〜6 も実行する |" || ok=1
+  assert_output_contains "$rules" \
+    "| それ以外（既存の記述の書き直し・削除、構成の変更、棚卸しによる削除、別枠の項目） | 実行しない。提案として最後の報告に残す |" || ok=1
+  assert_output_contains "$rules" \
+    "| プロジェクト内のコミット（Step 7） | 起動した指示がコミットを求めている回だけ行う。求めていなければ行わず、未コミットのファイルを報告に並べる |" || ok=1
+  assert_output_contains "$rules" "省けるのは、承認を待つことだけである。" || ok=1
+  assert_output_contains "$rules" \
+    "Step 1 の計測、重複チェック（セッション中に書いた教訓への遡及を含む）、Step 4 の参照の確認は省かない。" || ok=1
+
+  # In a session that can ask, a completion mark waits for the approval like everything else.
+  assert_output_contains "$(section 'Step 2: 作業履歴から更新候補を抽出')" \
+    "完了マークのように、作業の直接の成果物に見える更新も同じである（承認を待たずに書いてよいのは、Step 3 の「ユーザーに確認できないセッション」の場合だけ）。" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 5: Step 4 runs the range, and leftovers are filed before they are reported ---
+test_step4_follows_range() {
+  local test_name="Step 4: only the approved range runs, an item that was not chosen goes where the proposal said, leftovers are filed"
+  setup_test_env "$test_name"
+  local ok=0 step4
+  step4="$(section 'Step 4: 承認後に更新実行')"
+
+  assert_output_contains "$step4" \
+    "実行するのは、Step 3 の「この承認に含まれる実行範囲」に書いて承認された範囲だけである。" || ok=1
+  assert_output_contains "$step4" "別枠の項目は、記号を挙げて選ばれたものだけを実行する。" || ok=1
+  assert_output_contains "$step4" \
+    "選ばれなかった項目は、書いた行き先に従う（起票が行き先なら、\`docs/NEXT_STEPS.md\` の \`## Open items\` に足す）。" || ok=1
+  assert_output_contains "$step4" "**残件を、報告だけに書かない**" || ok=1
+  assert_output_contains "$step4" \
+    "最後の報告に「残件」「今回の範囲外」「別件」「次回」として挙げる項目は、報告を書く前に \`docs/NEXT_STEPS.md\` に起票する" || ok=1
+  assert_output_contains "$step4" "報告にだけ書いた残件は、会話が終わると消える。" || ok=1
+  assert_output_contains "$step4" "Step 3 で承認の前に探した語は、ここでも渡す（編集のあとに残った行を見る）" || ok=1
+  # Filing is an edit: it comes before the reference check and the last measurement.
+  in_order "$step4" "**残件を、報告だけに書かない**" "**参照の確認（必須）**" || ok=1
+
+  # The skeleton the filing falls back on is described where the command says it is.
+  assert_output_contains "$(section 'Step 2: 作業履歴から更新候補を抽出')" "**NEXT_STEPS の棚卸し**" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 6: the commit step ---
+test_commit_step() {
+  local test_name="Step 7: the commit comes after the sync, only when approved, through the commit skill, with the listed files, without a push"
+  setup_test_env "$test_name"
+  local ok=0 step7 step5 list
+  step7="$(section 'Step 7: プロジェクト内変更のコミット')" || ok=1
+  step5="$(section 'Step 5: プロジェクトレジストリ同期')" || ok=1
+  list="$(bash "$EXTRACT" --list "$UPDATE_DOCS")"
+
+  in_order "$list" "### Step 4: 承認後に更新実行" "### Step 5: プロジェクトレジストリ同期" || ok=1
+  in_order "$list" "### Step 5: プロジェクトレジストリ同期" "### Step 6: knowledge/ の自動コミット" || ok=1
+  in_order "$list" "### Step 6: knowledge/ の自動コミット" "### Step 7: プロジェクト内変更のコミット" \
+    "the commit should be the last step (the registry gate of the commit checklist needs the sync first)" || ok=1
+  in_order "$list" "### Step 7: プロジェクト内変更のコミット" "## プロジェクト完了時チェックリスト" || ok=1
+
+  assert_output_contains "$step7" "Step 3 の範囲に「プロジェクト内のコミット: あり」と書き、それが承認された回だけ行う。" || ok=1
+  assert_output_contains "$step7" \
+    "「コミットは見送り」が選ばれた回、git の管理外、変更が無い回は行わず、未コミットのまま残るファイルを最後の報告に並べる。" || ok=1
+  assert_output_contains "$step7" "編集と git の操作を並行させない（書き終えていない内容がコミットに入る）。" || ok=1
+  assert_output_contains "$step7" "順序は、更新 → レジストリ同期 → コミットである。" || ok=1
+  assert_output_contains "$step7" "1. \`kaizen-committing-project\` スキルを発動する（Skill ツール）。" || ok=1
+  assert_output_contains "$step7" "チェックリストを、覚えている内容で済ませない" || ok=1
+  assert_output_contains "$step7" "\`git add\` するのは、Step 3 に列挙したファイルだけである。" || ok=1
+  assert_output_contains "$step7" "ほかの未コミットの変更が見えても、足さない（足すなら、ユーザーに確認する）" || ok=1
+  assert_output_contains "$step7" "コミットの分け方は、Step 3 で決めたとおりにする。ここで分け直さない" || ok=1
+  assert_output_contains "$step7" \
+    "「レジストリのずれ確認」が \`drift\` を返したら、Step 5 のあとで \`docs/\` を編集し直している。Step 5〜6 をやり直してから、コミットする" || ok=1
+  assert_output_contains "$step7" "コミットのあとで \`git status --short\` を実行し、列挙したファイルが残っていないことを確かめる" || ok=1
+  assert_output_contains "$step7" "4. **push しない**（承認の範囲に無い）。" || ok=1
+  assert_output_contains "$step7" \
+    "最後の報告に書く: コミットのハッシュと件名（行わなかった回は、理由と、未コミットのファイル）、push していないこと、\`docs/NEXT_STEPS.md\` に起票した残件。" || ok=1
+
+  # The sync copies what is on disk at that moment; the step says what an edit after it means.
+  assert_output_contains "$step5" "**前提**: Step 4 の編集をすべて終えている。同期は、実行した時点のファイルを写すだけである。" || ok=1
+  assert_output_contains "$step5" \
+    "同期のあとで \`docs/PROJECT_SUMMARY.md\` か \`docs/LEARNINGS.md\` を 1 文字でも編集したら、Step 5〜6 をやり直す" || ok=1
+  assert_output_contains "$step5" "Step 5 と Step 6 をスキップする（Step 7 には進む）。" \
+    "a project without knowledge/ still commits" || ok=1
+
+  # The names Step 7 uses for the items of the checklist are the names the skill uses.
+  assert_file_contains "$COMMITTING" "- [ ] **レジストリのずれ確認**" || ok=1
+  assert_file_contains "$COMMITTING" "- [ ] **参照陳腐化スキャン**" || ok=1
+  assert_file_contains "$COMMITTING" "## コミット前チェックリスト" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 7: the command and the commit skill point at each other ---
+test_two_way_link() {
+  local test_name="links: the command names the commit skill, the skill names Step 7 and the range, and the section it points at exists"
+  setup_test_env "$test_name"
+  local ok=0 related ref heading
+
+  related="$(section '関連コマンド')" || ok=1
+  assert_output_contains "$related" \
+    "| \`kaizen-committing-project\`（スキル） | Step 7 のコミットで発動する。チェックリストは、同スキルの「コミット前チェックリスト」 |" || ok=1
+  assert_output_contains "$related" "| \`/kaizen-unregister-project\` | レジストリからの登録解除（プロジェクトを廃棄するとき） |" || ok=1
+
+  assert_file_contains "$COMMITTING" "### \`/kaizen-update-docs\` の Step 7 から来たとき" || ok=1
+  assert_file_contains "$COMMITTING" "ここで決め直さない。" || ok=1
+  assert_file_contains "$COMMITTING" "- ステージするのは、Step 3 に列挙したファイルだけ。ほかの未コミットの変更が見えても、足さない" || ok=1
+  assert_file_contains "$COMMITTING" "- コミットの分け方は、Step 3 で決めたとおりにする" || ok=1
+  assert_file_contains "$COMMITTING" "- 「コミットは見送り」が選ばれた回は、コミットしない" || ok=1
+  assert_file_contains "$COMMITTING" \
+    "- [ ] **push しない**: コミットの依頼・承認は、push を含まない。push は、ユーザーが求めたときだけ行う" || ok=1
+  assert_file_contains "$COMMITTING" \
+    "同コマンドの Step 7 から来たときは、この項目は済んでいる（次の「レジストリのずれ確認」で確かめる）" || ok=1
+  assert_file_contains "$COMMITTING" "（同コマンドの Step 7 から来たときは、Step 5〜6 をやり直す）" || ok=1
+  assert_file_contains "$COMMITTING" \
+    "承認の範囲にコミットがあれば、Step 7 がこのスキルを発動して、プロジェクト内の変更をコミットする |" || ok=1
+
+  # The reference of the skill resolves: that heading is in the command, and the words it quotes are under it.
+  ref='`.claude/commands/kaizen-update-docs.md § Step 3: 更新提案を一括表示`'
+  assert_file_contains "$COMMITTING" "$ref" || ok=1
+  heading="Step 3: 更新提案を一括表示"
+  assert_output_contains "$(bash "$EXTRACT" "$UPDATE_DOCS" "$heading" 2>&1)" "### この承認に含まれる実行範囲" \
+    "the section the skill points at should carry the range" || ok=1
+  assert_file_contains "$COMMITTING" "の「この承認に含まれる実行範囲」）" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 8: the completion checklist ---
+test_completion_checklist() {
+  local test_name="completion: the run that sets status to completed goes through a checklist, and its result is in the proposal"
+  setup_test_env "$test_name"
+  local ok=0 chk item lang
+
+  chk="$(section 'プロジェクト完了時チェックリスト')" || ok=1
+  assert_output_contains "$chk" "\`docs/PROJECT_SUMMARY.md\` の \`status\` を \`completed\` に変える回に実施する。" || ok=1
+  assert_output_contains "$chk" "結果は Step 3 の提案に載せる（その場で編集しない）。" || ok=1
+  for item in \
+    "- [ ] **教訓の昇格**" \
+    "- [ ] **先送り中の候補**" \
+    "- [ ] **判断の共有**" \
+    "- [ ] **一時ドキュメントの整理**" \
+    "- [ ] **\`CLAUDE.md\` の整理**" \
+    "- [ ] **レジストリ**"; do
+    assert_output_contains "$chk" "$item" "the checklist should have the item '$item'" || ok=1
+  done
+  [ "$(printf '%s\n' "$chk" | grep -c '^- \[ \] ')" = "6" ] \
+    || { echo "  FAIL: the checklist should have 6 items, has $(printf '%s\n' "$chk" | grep -c '^- \[ \] ')"; ok=1; }
+  assert_output_contains "$chk" "（\`scope=narrowed\` の回も、この判定は絞らない）" || ok=1
+  assert_output_contains "$chk" "\`[deferred]\` の候補は、今回、行き先を決める（処理か、取り下げ）。" || ok=1
+  assert_output_contains "$chk" "\`docs/PROJECT_SUMMARY.md § Design Decisions\`" || ok=1
+  assert_output_contains "$chk" "削除は別枠の項目にする。" || ok=1
+  assert_output_contains "$chk" "完了しただけなら、登録は解除しない" || ok=1
+  assert_output_contains "$chk" "\`/kaizen-unregister-project <project-id>\`" || ok=1
+
+  # The step that changes the status sends its reader here.
+  assert_output_contains "$(section 'Step 2: 作業履歴から更新候補を抽出')" \
+    "**\`completed\` に変える回は、下の「プロジェクト完了時チェックリスト」を実施する**" || ok=1
+
+  # `completed` is a status the templates know, and the command that removes a project exists.
+  for lang in en ja; do
+    assert_file_contains "$KAIZEN_CLI_DIR/framework/templates/$lang/docs/PROJECT_SUMMARY.md.template" "| completed |" \
+      "the $lang summary template should list 'completed' as a status" || ok=1
+  done
+  assert_file_exists "$KAIZEN_CLI_DIR/framework/.claude/commands/kaizen-unregister-project.md" || ok=1
+  # What the checklist calls things is what Step 2 calls them.
+  assert_output_contains "$(section 'Step 2: 作業履歴から更新候補を抽出')" "**昇格候補を書く**" || ok=1
+  assert_output_contains "$(section 'Step 2: 作業履歴から更新候補を抽出')" "| エントリを持たないもの（auto memory など） |" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 9: a second run, and numbers nobody measured ---
+test_rerun_and_numbers() {
+  local test_name="rules: an edit after a run is judged again, a step left out is written in the range, an unmeasured number is not offered"
+  setup_test_env "$test_name"
+  local ok=0 step2
+
+  assert_file_contains "$UPDATE_DOCS" \
+    "**同じセッションの 2 回目**: 一度通したあとで \`docs/\` や \`CLAUDE.md\` をもう一度編集したら、その編集はまだ判定されていない。もう一度実行する。" || ok=1
+  assert_file_contains "$UPDATE_DOCS" \
+    "一部の Step だけで済ませるなら、省く Step を Step 3 の「この承認に含まれる実行範囲」に書く（黙って省かない）。" || ok=1
+
+  step2="$(section 'Step 2: 作業履歴から更新候補を抽出')"
+  assert_output_contains "$step2" "提案に書く数値は、測った値か、「予想」と明記した値のどちらかにする。" || ok=1
+  assert_output_contains "$step2" \
+    "選択肢と別枠の項目には、測っていない件数・サイズ・削減量を書かない（「実測して報告する」と書く）" || ok=1
+  # The one estimate the template keeps is labeled as one.
+  assert_output_contains "$(template)" "**更新後の予想行数**: XXX行（予想。確定値は Step 4 の最後の実行で取る）" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 10: the documentation says it in both languages ---
+test_docs_both_languages() {
+  local test_name="docs: the design principles and the quickstart describe the range in English and Japanese"
+  setup_test_env "$test_name"
+  local ok=0 d="$KAIZEN_CLI_DIR/docs"
+
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "**What an approval covers is written before it is asked for.**" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "A push is in no approval." || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "The commit comes last, after the sync" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "**承認が何を覆うかは、承認を求める前に書く。**" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "push は、どの承認にも含まれない。" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "コミットは同期のあと、最後に行う。" || ok=1
+  assert_file_contains "$d/QUICKSTART.md" '- **What "yes" covers**:' || ok=1
+  assert_file_contains "$d/QUICKSTART.md" "A push is never part of it." || ok=1
+  assert_file_contains "$d/QUICKSTART.ja.md" "- **「はい」が覆う範囲**:" || ok=1
+  assert_file_contains "$d/QUICKSTART.ja.md" "push は含まれません。" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 11: the order the command gives is the order the registry gate accepts ---
+test_flow_order() {
+  local test_name="flow: the registry gate is drift before the sync, clean after it, still clean after the project commit, drift after a later edit"
+  setup_test_env "$test_name"
+  local ok=0 R P
+  R="$TEST_KNOWLEDGE_DIR/default"
+  P="$TEST_HOME/demo"
+  mkdir -p "$R/projects" "$R/meta" "$P/docs"
+  echo en > "$R/.lang"
+  cp "$KAIZEN_CLI_DIR/framework/templates/en/knowledge/projects/INDEX.md.template" "$R/projects/INDEX.md"
+  git -C "$TEST_KNOWLEDGE_DIR" init -q
+  git -C "$TEST_KNOWLEDGE_DIR" config commit.gpgsign false
+  git -C "$TEST_KNOWLEDGE_DIR" add -A
+  git -C "$TEST_KNOWLEDGE_DIR" commit -q -m "registry"
+
+  cat > "$P/docs/PROJECT_SUMMARY.md" <<'EOF'
+---
+project:
+  id: "demo"
+  name: "Demo Project"
+  status: developing
+  keywords: [alpha, beta]
+  created: "2026-03-01"
+  updated: "2026-03-02"
+---
+
+# Demo Project
+
+## Overview
+EOF
+  printf '# Learnings\n\n### First lesson\n\n- **Symptom**: it failed\n' > "$P/docs/LEARNINGS.md"
+  echo "knowledge" > "$P/.gitignore"
+  ln -s "$R" "$P/knowledge"
+  git -C "$P" init -q
+  git -C "$P" config commit.gpgsign false
+  git -C "$P" add .gitignore docs/PROJECT_SUMMARY.md docs/LEARNINGS.md
+  git -C "$P" commit -q -m "scaffold"
+
+  # The project as /kaizen-init-project leaves it: registered, and the mirror committed.
+  run_in "$P" bash "$REGISTRY" register knowledge;   rc_is 0 || ok=1
+  run_in "$P" bash "$REGISTRY" sync-index knowledge; rc_is 0 || ok=1
+  run_in "$P" bash "$KC" -m "kaizen sync: update project registry for demo" -- \
+    knowledge/projects/INDEX.md knowledge/projects/details/demo.md knowledge/projects/learnings/demo.md
+  rc_is 0 || ok=1
+  has "status=committed" || ok=1
+  run_in "$P" bash "$REGISTRY" status knowledge
+  rc_is 0 || ok=1
+  has "status=clean" || ok=1
+
+  # Step 4: the edits. A commit made now (before the sync) would be stopped by the gate of the checklist.
+  echo "A decision of this session." >> "$P/docs/PROJECT_SUMMARY.md"
+  printf '\n### Second lesson\n\n- **Symptom**: it failed again\n' >> "$P/docs/LEARNINGS.md"
+  run_in "$P" bash "$REGISTRY" status knowledge
+  rc_is 1 || ok=1
+  has "status=drift" "before the sync, the gate reports drift" || ok=1
+  has "details=stale" || ok=1
+  has "learnings=stale" || ok=1
+
+  # Step 5 and Step 6: the gate is clean while the project still has uncommitted changes.
+  run_in "$P" bash "$REGISTRY" register knowledge;   rc_is 0 || ok=1
+  run_in "$P" bash "$REGISTRY" sync-index knowledge; rc_is 0 || ok=1
+  run_in "$P" bash "$KC" -m "kaizen sync: update project registry for demo" -- \
+    knowledge/projects/INDEX.md knowledge/projects/details/demo.md knowledge/projects/learnings/demo.md
+  rc_is 0 || ok=1
+  has "status=committed" || ok=1
+  [ "$(git -C "$P" status --porcelain | wc -l | tr -d ' ')" = "2" ] \
+    || { echo "  FAIL: the project should still have its 2 uncommitted files: $(git -C "$P" status --porcelain)"; ok=1; }
+  run_in "$P" bash "$REGISTRY" status knowledge
+  rc_is 0 || ok=1
+  has "status=clean" "after the sync and its commit, the gate is clean" || ok=1
+
+  # Step 7: the project commit, with the files named. The gate does not move.
+  git -C "$P" add docs/PROJECT_SUMMARY.md docs/LEARNINGS.md
+  git -C "$P" commit -q -m "docs: record the session"
+  [ -z "$(git -C "$P" status --porcelain)" ] \
+    || { echo "  FAIL: the project should be clean after its commit: $(git -C "$P" status --porcelain)"; ok=1; }
+  run_in "$P" bash "$REGISTRY" status knowledge
+  rc_is 0 || ok=1
+  has "status=clean" || ok=1
+  # Neither repository has a remote: nothing in the flow could have pushed.
+  [ -z "$(git -C "$P" remote)" ] && [ -z "$(git -C "$TEST_KNOWLEDGE_DIR" remote)" ] \
+    || { echo "  FAIL: the fixture should have no remote"; ok=1; }
+
+  # An edit after the sync: the mirror is old, and only the gate says so.
+  echo "One more line." >> "$P/docs/LEARNINGS.md"
+  run_in "$P" bash "$REGISTRY" status knowledge
+  rc_is 1 || ok=1
+  has "status=drift" || ok=1
+  has "learnings=stale" || ok=1
+  has "details=match" || ok=1
+  # Step 5 and Step 6 again, as Step 7 says.
+  run_in "$P" bash "$REGISTRY" register knowledge;   rc_is 0 || ok=1
+  run_in "$P" bash "$REGISTRY" sync-index knowledge; rc_is 0 || ok=1
+  run_in "$P" bash "$KC" -m "kaizen sync: update project registry for demo" -- \
+    knowledge/projects/INDEX.md knowledge/projects/details/demo.md knowledge/projects/learnings/demo.md
+  rc_is 0 || ok=1
+  run_in "$P" bash "$REGISTRY" status knowledge
+  rc_is 0 || ok=1
+  has "status=clean" || ok=1
+
+  # The same for the summary alone: one old mirror is enough for drift.
+  echo "A late decision." >> "$P/docs/PROJECT_SUMMARY.md"
+  run_in "$P" bash "$REGISTRY" status knowledge
+  rc_is 1 || ok=1
+  has "status=drift" || ok=1
+  has "details=stale" || ok=1
+  has "learnings=match" || ok=1
+  run_in "$P" bash "$REGISTRY" register knowledge;   rc_is 0 || ok=1
+  run_in "$P" bash "$REGISTRY" sync-index knowledge; rc_is 0 || ok=1
+  run_in "$P" bash "$KC" -m "kaizen sync: update project registry for demo" -- \
+    knowledge/projects/INDEX.md knowledge/projects/details/demo.md knowledge/projects/learnings/demo.md
+  rc_is 0 || ok=1
+  run_in "$P" bash "$REGISTRY" status knowledge
+  rc_is 0 || ok=1
+  has "status=clean" || ok=1
+
+  # The commands above are the ones the command file gives.
+  assert_file_contains "$UPDATE_DOCS" 'bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" register knowledge' || ok=1
+  assert_file_contains "$UPDATE_DOCS" 'bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" sync-index knowledge' || ok=1
+  assert_file_contains "$COMMITTING" 'bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" status knowledge' || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 12: an old word can be searched for before anything is edited ---
+test_term_before_edit() {
+  local test_name="before the approval: with nothing edited yet, --term still lists the lines that carry the old word"
+  setup_test_env "$test_name"
+  local ok=0 P
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "  (skipped: python3 not available)"
+    teardown_test_env
+    record_result "$test_name" 0
+    return
+  fi
+  P="$TEST_HOME/proj"
+  mkdir -p "$P/docs"
+  printf '# Project\n\nThe queue is called tray-omega51.\n' > "$P/CLAUDE.md"
+  printf '# Guide\n\n## Setup\n\nStart tray-omega51 first.\n' > "$P/docs/GUIDE.md"
+  printf '# Notes\n\nNothing here.\n' > "$P/docs/NOTES.md"
+  git -C "$P" init -q
+  git -C "$P" config commit.gpgsign false
+  git -C "$P" add CLAUDE.md docs/GUIDE.md docs/NOTES.md
+  git -C "$P" commit -q -m "docs"
+
+  run_in "$TEST_HOME" python3 "$REF_GREP" --project "$P" --term tray-omega51
+  rc_is 1 || ok=1
+  has "changed=0 file(s)" "nothing has been edited yet" || ok=1
+  has "d5=2 hit(s)" || ok=1
+  has 'd5: CLAUDE.md:3: [term "tray-omega51"]' || ok=1
+  has 'd5: docs/GUIDE.md:5: [term "tray-omega51"]' || ok=1
+  has "fired=d5" || ok=1
+  assert_output_not_contains "$OUT" "docs/NOTES.md" "a file without the word is not listed" || ok=1
+
+  # A word that is nowhere: the direction ran and found nothing (not "not-run").
+  run_in "$TEST_HOME" python3 "$REF_GREP" --project "$P" --term tray-nowhere51
+  has "changed=0 file(s)" || ok=1
+  assert_output_not_contains "$OUT" "d5=not-run" "with a term, direction 5 runs even when nothing changed" || ok=1
+  assert_output_not_contains "$OUT" "d5: " || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Run ---
+echo "=== /kaizen-update-docs: approval range, commit step, completion checklist ==="
+test_scope_in_template
+test_separate_items_in_template
+test_scope_rules
+test_noninteractive
+test_step4_follows_range
+test_commit_step
+test_two_way_link
+test_completion_checklist
+test_rerun_and_numbers
+test_docs_both_languages
+test_flow_order
+test_term_before_edit
+print_results
