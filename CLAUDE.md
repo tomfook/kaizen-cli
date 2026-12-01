@@ -11,6 +11,7 @@ This is the Kaizen-CLI open source project — a knowledge-accumulating workflow
 
 - `docs/` — Methodology documentation (CONCEPT, DESIGN_PRINCIPLES, QUICKSTART, CUSTOMIZATION)
 - `docs/internal/` — Development-only documents (.gitignore, not published).
+- `docs/NEXT_STEPS.md` — Inbox for what is not decided yet (deliberate items from reflect, observations). Work that has been decided on is a GitHub issue (the backlog of planned improvements is tracking issue #42); once an item is filed there, `/kaizen-update-docs` removes it here.
 - `framework/` — Copy-and-use template set (templates/, .claude/commands/, .claude/skills/, .claude/agents/, bin/)
 - `examples/` — Domain-specific examples (data-analysis, web-development)
 - `tests/` — Shell tests and the static lint of distributed files (`bash tests/run_all.sh`; also run by CI on Ubuntu and macOS)
