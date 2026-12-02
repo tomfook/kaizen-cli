@@ -152,7 +152,7 @@ Kaizen-CLI ships four skills, symlinked into `.claude/skills/` by `/kaizen-init-
 | `kaizen-init-project` | `/kaizen-init-project` (manual) | Project initialization — see [QUICKSTART.md](./QUICKSTART.md) |
 | `kaizen-reflect-learning` | `/kaizen-reflect-learning` (manual) | Reflecting a session's learnings into `knowledge/` — a skill directory, so that its two subagents read the judgment criteria without the main flow |
 | `kaizen-editing-knowledge` | auto (when editing `knowledge/` or `.claude/skills/`) | Guardrails for editing in a symlinked environment (reference checks, SSOT) |
-| `kaizen-committing-project` | auto (on commit requests) | Commit quality checks — Conventional Commits, secret scanning, symlink-safe staging, registry sync and drift check |
+| `kaizen-committing-project` | auto (on commit requests) | Commit quality checks — Conventional Commits, secret scanning, symlink-safe staging, registry sync and drift check, a look at what was staged, and a commit that names its paths. Steps that only some changes need (renames, untracking, split commits, branch choice) are in its supporting file `COMMIT_CASES.md` |
 
 ---
 

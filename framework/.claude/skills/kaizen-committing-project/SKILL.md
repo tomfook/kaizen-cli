@@ -4,7 +4,8 @@ description: >-
   Applied when committing project code with git.
   Must auto-activate on commit-related requests ("commit", "git commit", "/commit", "コミットして").
   Ensures Conventional Commits messages, secret scanning, symlink-safe staging,
-  and registry sync before commit. Scope is the project's own repository — not knowledge/.
+  registry sync before commit, and a commit that names its paths.
+  Scope is the project's own repository — not knowledge/.
 ---
 
 # kaizen-committing-project
@@ -15,7 +16,12 @@ description: >-
 
 **含まれる情報**: コミットのたびに毎回チェックすべき項目（チェックリスト）
 
-**含まれない情報**: コミットメッセージの詳細フォーマット（必要時に [COMMIT_FORMAT.md](COMMIT_FORMAT.md) を読む）
+**含まれない情報**: 特定の変更のときだけ要る確認と手順、コミットメッセージの詳細フォーマット。次の分冊にあり、条件が成立したら読む:
+
+| 分冊 | 読む条件 |
+|---|---|
+| [COMMIT_CASES.md](COMMIT_CASES.md) | 「コミット前チェックリスト」の「条件つきの確認」の表の、どれかに当たる |
+| [COMMIT_FORMAT.md](COMMIT_FORMAT.md) | type の選択・メッセージの書式を確かめる |
 
 ### 情報追加の判断基準
 
@@ -23,7 +29,8 @@ description: >-
 
 → **「次回から毎回チェックすべきか？」**
 - Yes → このSkillに追加
-- No → [COMMIT_FORMAT.md](COMMIT_FORMAT.md) に追加
+- No（特定の変更のときだけ要る） → [COMMIT_CASES.md](COMMIT_CASES.md) に節を足し、読む条件を「条件つきの確認」の表に 1 行足す（条件がこのファイルに無い節は、読まれない）
+- メッセージの書式 → [COMMIT_FORMAT.md](COMMIT_FORMAT.md) に追加
 
 ---
 
@@ -40,9 +47,8 @@ description: >-
 
 ## コミット前チェックリスト
 
-- [ ] `git status` で変更対象を確認
-- [ ] `git diff` で意図しない変更がないか確認
-- [ ] 機密情報（`.env`、認証情報、APIキー等）がステージングに含まれていないか確認
+- [ ] `git status --short` で変更対象を確認。**1 列目に印のあるファイル（既にステージされている変更）が、自分でステージしたものかを見る**。覚えの無いものは、ほかのセッションがステージした変更である。触らない（ステージから外すこともしない）。「コミット実行」のとおりにパスを付けてコミットすれば、自分のコミットには入らない
+- [ ] 機密情報（`.env`、認証情報、APIキー等）が、コミットするファイルに含まれていないか確認（ステージしたあとの「ステージと確認」でも、差分の中を見る）
 - [ ] **symlink ガード**: `knowledge/` および `.claude/skills/` `.claude/commands/` `.claude/agents/` 配下のパスを `git add` していないか確認。これらは kaizen 側リポジトリの管理対象であり、symlink 先へステージしようとすると `fatal: ... is beyond a symbolic link` エラーになる
 - [ ] 変更に `docs/PROJECT_SUMMARY.md` `docs/LEARNINGS.md` その他 `docs/` 配下が含まれる場合は、コミット前に `/kaizen-update-docs` を実行してレジストリ（`knowledge/projects/`）を同期させる。`/kaizen-update-docs` の Step 5 で同期、Step 6 で knowledge/ 側を自動コミットするため、先に通しておくこと。同コマンドの Step 7 から来たときは、この項目は済んでいる（次の「レジストリのずれ確認」で確かめる）
 - [ ] **レジストリのずれ確認**: `docs/PROJECT_SUMMARY.md` か `docs/LEARNINGS.md` を含むコミットでは、同期済みかを機械的に確かめる（同期のあとに docs/ を編集し直すと、ミラーは古いまま残る。エラーは出ない）:
@@ -56,13 +62,16 @@ description: >-
   | `0` | `clean` | 同期済み。そのまま進む |
   | `1` | `drift` | `details=` / `learnings=` が `stale`・`missing`、`index=outdated`、または `uncommitted:` の行がある。`/kaizen-update-docs` を通してからコミットする（同コマンドの Step 7 から来たときは、Step 5〜6 をやり直す）。`note=` が出ていれば、同期の前に docs/ とミラーを `diff` する（ミラー側にだけある記述は、ミラーへ直接書かれたもので、同期で消える。先に docs/ へ移す） |
   | `3` | `error` | 判定できない（`docs/PROJECT_SUMMARY.md` が無い・frontmatter に `project.id` が無い等）。`error=` をユーザーに伝える。`knowledge/` の無いプロジェクトでは、この確認自体を省く |
-- [ ] **参照陳腐化スキャン**: `docs/`・`CLAUDE.md` の編集、ファイルのリネーム・移動・削除、セクションの統合/圧縮を含む場合、参照側ドキュメントの更新漏れがないか **コミット前に必ず** 確かめる。まず、次を 1 回実行する（まだコミットしていない変更を起点に、消えた見出し・ファイル・関数に言及している行、今回書いた参照の実在、行番号での参照を洗い出す）:
+- [ ] **参照陳腐化スキャン**: 参照側ドキュメントの更新漏れがないか **コミット前に必ず** 確かめる。次を 1 回実行する（まだコミットしていない変更を起点に、消えた見出し・ファイル・関数に言及している行、今回書いた参照の実在、行番号での参照を洗い出す）。変更の種類を見て、実行するかどうかを決めない — 何を探すかは、スクリプトが差分から決める（`docs/` を編集していなくても、ソースコードの行が増減すれば、`ファイル名:行番号` の形の参照がずれる）:
 
   ```bash
   python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py" --project .
   ```
 
   - `fired=` に方向（`d1`〜`d7`）が出たら、ヒットを分類してから直す。分類の規則は `.claude/commands/kaizen-update-docs.md § 参照チェックの読み方`（張り替える行と据え置く行、MISS の読み方）。`/kaizen-update-docs` の Step 4 でこの確認を済ませ、そのあと編集していないなら、ここでは省いてよい
+  - **`fired=none` を読む前に、`refs_total=` を見る**: その行の `scanned N file(s)` が、今回編集した `docs/` 配下と `CLAUDE.md` の数と合っているか。`refs_total=` の行が無い回と、`d4=not-run`・`changed=0` の回は「問題なし」ではなく、参照を判定していない。数が足りないなら、同じセッションでコミット済みの編集が範囲の外にある（`--base <セッションを始めたときのコミット>` を足す）
+  - 参照を判定するのは、`docs/` 配下と `CLAUDE.md` に書いたものだけである。それ以外の `.md` は、参照する側として検索されるが、そこに書いた参照が実在するかは判定されない（自分で開いて確かめる）
+  - **既存の記述を訂正・撤回・限定した変更**なら、`--term <旧い記述の語>` を足す（複数可）。渡すのは、消した側の値・名前である。文を 1 行も消していなくても、新しく書いた記述が既存の記述を否定していれば当たる（「〜は誤りだった」「実は〜だった」と書いた回）
   - 走査するのは Markdown だけである。ソースコードのコメントや設定ファイルが旧い名前を指していないかは、下の表の `grep` で確かめる
   - `python3` が無い環境と、git の管理外（`status=skipped`）では実行できない。その場合も下の表で確かめる
 
@@ -72,6 +81,36 @@ description: >-
   | 既存セクションの集約・圧縮・統合・移動（見出しの統廃合） | `grep -rn '<旧見出し名>' .` / `grep -rn '<集約対象キーワード>' .` |
 
   **行番号付き参照を持つドキュメントは特に陳腐化しやすい**。集約・圧縮コミットでは「`ファイル名 L123` のような行番号参照」が他ファイルに残っていないか必ず確認する。編集タイミングでの細粒度チェック手順は [`kaizen-editing-knowledge` § セクション集約・圧縮時の追加チェック](../kaizen-editing-knowledge/SKILL.md) を参照。
+- [ ] **条件つきの確認**: 今回の変更が次のどれかに当たるなら、その節を読んでから進む（当たらない行は読まなくてよい）
+
+  | 今回の変更 | 読む節 |
+  |---|---|
+  | 追記だけのはずの変更（既存の行を消していないはず） | `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § 追記だけのはずの変更` |
+  | 挙動を変えないはずの変更（リファクタ・共通化）で、テストも編集した | `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § 挙動を変えないはずの変更` |
+  | `docs/`・`CLAUDE.md` に、手順のコマンド（コードブロック）を足した | `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § docs に足したコマンド` |
+  | ファイルのリネーム・移動・削除（`git mv` / `git rm`）を含む | `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § リネーム・移動・削除を含むコミット` |
+  | `git rm --cached` で追跡を外した。同じファイルに、自分のものでない未コミットの変更がある | `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § ステージした版と作業ツリーの版が違うファイル` |
+  | 1 回の作業を、複数のコミットに分けたい | `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § コミットを分ける` |
+  | どのブランチにコミットするかが決まっていない（既定のブランチに直接コミットしてよいか） | `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § ブランチ` |
+
+---
+
+## ステージと確認
+
+上から順に行う。
+
+- [ ] **ステージ**: `git add <paths>` は個別ファイル指定（`git add -A` / `git add .` は使わない）。出力を捨てない — 存在しないパスが 1 つでも混じると全体が中断し、ほかのファイルもステージされない
+- [ ] **ステージしたものを見る**: 見るのは、編集したときの記憶ではなく、ステージした結果である
+
+  ```bash
+  git diff --cached --name-status
+  git diff --cached -- <paths>
+  ```
+
+  - 1 つ目の一覧に、**今回編集したファイルがすべてあるか**（無ければ、ステージが漏れている）。**今回の範囲に無いファイルがあるか**（あれば、ほかのセッションがステージした変更か、範囲の取り違えである。前者は触らない）
+  - 2 つ目は、コミットに入る内容そのものである。編集のたびに見た結果とは、別のものが出る — 同じファイルに前から残っていた未コミットの変更（以前の作業の残り、ほかのセッションが書いた行）は、ここにしか出ない。自分のものでない行があれば、そのファイルはコミットせず、ユーザーに伝える
+  - **メッセージ本文に書くファイル名と件数は、1 つ目の出力から写す**（次の「コミットメッセージ生成チェック」）
+- [ ] **このあとで編集したら、ステージからやり直す**: パスを付けたコミットは、ステージした版ではなく、作業ツリーのいまの内容をコミットする。見ていない内容が入る
 
 ---
 
@@ -81,15 +120,26 @@ description: >-
 - [ ] scope で変更対象を明示
 - [ ] subject で「何を」変更したか端的に記述
 - [ ] body で「なぜ」変更したかを記述（ユーザーの意図・背景）
+- [ ] body に書く件数と「含めた」「除いた」は、`git diff --cached --name-status` の出力と照合する。行数・サイズは、実行したコマンドの出力から写す（「約」で丸めた推定を書かない）
 - [ ] Co-Authored-By はプロジェクト規約に従う（推奨。規約があれば従い、なければ付与を推奨）
 
 ---
 
 ## コミット実行
 
-- [ ] `git add` は個別ファイル指定（`git add -A` / `git add .` は使わない）
-- [ ] HEREDOC 形式でコミットメッセージを渡す
-- [ ] コミット後に `git status` で確認
+- [ ] **パスを付けてコミットする**: `git add` に渡したのと同じパスを、`--` のあとに並べる。パスを付けない `git commit` は、ステージされているものをすべて確定する — 個別に `git add` していても、ほかのセッションがステージした変更が自分のコミットに入る
+- [ ] **メッセージは、標準入力（HEREDOC）かファイルで渡す**（下の例）。長い本文、バッククォートや `$` を含む本文、本文の中にコマンド例（HEREDOC を含む）がある場合は、ファイルに書いて渡す — 本文の中に終端語と同じ行があると、メッセージはそこで切れ、残りの行はコマンドとして実行される
+- [ ] **コミット後に確認する**:
+
+  ```bash
+  git show --stat --format= HEAD
+  git log -1 --format=%B
+  git status --short
+  ```
+
+  - `git show --stat`: 入ったファイルが、「ステージと確認」で見た一覧と同じか
+  - `git log -1`: 1 行目が件名になっているか（`git status` は、メッセージが壊れていても何も出さない）
+  - `git status --short`: コミットしたファイルが残っていないか。残っていれば、パスから漏れている（リネームのあとの `D` は、`.claude/skills/kaizen-committing-project/COMMIT_CASES.md § リネーム・移動・削除を含むコミット`）
 - [ ] **push しない**: コミットの依頼・承認は、push を含まない。push は、ユーザーが求めたときだけ行う
 
 ### `/kaizen-update-docs` の Step 7 から来たとき
@@ -103,7 +153,7 @@ description: >-
 ### HEREDOC形式の例
 
 ```bash
-git commit -m "$(cat <<'EOF'
+git commit -F - -- <paths> <<'EOF'
 feat(api): ユーザー検索エンドポイントを追加
 
 検索機能の要件に対応するため、名前・メールでの部分一致検索を
@@ -111,8 +161,19 @@ feat(api): ユーザー検索エンドポイントを追加
 
 Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
-)"
 ```
+
+- `-F -` は、メッセージを標準入力から読む。終端語は引用符で囲む（`<<'EOF'`）。囲まないと、本文の `$VAR` とバッククォートが展開・実行される
+- オプションは `--` の前に置く。`--` のあとに置いたものは、パスとして読まれる（`error: pathspec '-m' did not match any file(s) known to git`）
+- 新しいファイルも、先に `git add` する。コミットにパスを渡すだけでは、追跡されていないファイルは入らない（`error: pathspec … did not match any file(s) known to git`）
+
+### ファイルで渡す例
+
+```bash
+git commit -F <message-file> -- <paths>
+```
+
+メッセージのファイルは、プロジェクトの外（一時ディレクトリ）に書く。プロジェクトの中に書くと、次の `git status` に出て、コミットの対象と紛れる。
 
 ---
 
@@ -121,8 +182,9 @@ EOF
 | 禁止 | 理由 |
 |------|------|
 | **body なしのコミット** | 変更の背景が不明になる |
-| **`git add -A` / `git add .`** | 機密情報や不要ファイルが混入する。加えて、他セッション・他端末が並行作業中に `git mv` のステージが残っていると、別セッションの `git add -A` で意図せずリネームが巻き込まれる |
-| **`git mv` 直後の宙ぶらりん放置** | 上記と同根。`git mv` を含むステージは速やかに個別 `git add <旧名> <新名>` でステージングして commit すること。並行作業中なら特に放置しない。なお `git add A B C` と複数パスを一括指定する際、移動済み等で**存在しないパスが1つでも混じると `fatal: pathspec ... did not match` で git add 全体が中断し、有効パスも1件もステージされない**。リネームは `git mv` 時点でステージ済みなので、後続 `git add` には**新パスと他の変更ファイルのみを指定し旧パスを含めない** |
+| **`git add -A` / `git add .`**（`git add -A <dir>` のように、パスで絞った形も含む） | 機密情報や不要ファイルが混入する。加えて、他セッション・他端末が並行作業中に `git mv` のステージが残っていると、別セッションの `git add -A` で意図せずリネームが巻き込まれる |
+| **パスを付けない `git commit`** | ステージされているものをすべて確定する。個別に `git add` していても、ほかのセッションがステージした変更が自分のコミットに入る。唯一の例外は、`.claude/skills/kaizen-committing-project/COMMIT_CASES.md § ステージした版と作業ツリーの版が違うファイル` の手順 |
+| **`git mv` / `git rm` 直後の宙ぶらりん放置** | 上記と同根。ステージしたまま放置すると、次に誰かがパスを付けずにコミットしたときに巻き込まれる。`git add` には消えた側のパスを渡さず、`git commit` には渡す（→ `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § リネーム・移動・削除を含むコミット`） |
 | **symlink 配下（`knowledge/` 等）のステージ** | kaizen 側リポジトリの管理対象。kaizen コマンドか `kaizen-knowledge-commit.sh`（編集したファイルだけを渡す）を使う。knowledge/ のリポジトリで `git add -A` やパスなしの `git commit` を使わない — 他セッションが編集途中のファイルまで自分のコミットに入る |
 | **type の誤選択** | 変更履歴の分類が崩れる |
 
@@ -132,6 +194,7 @@ EOF
 
 必要に応じて参照：
 
+- **場合別の確認とコミット手順**（追記だけの変更、リファクタ、リネーム・削除、追跡の解除、コミットの分割、ブランチ） → [COMMIT_CASES.md](COMMIT_CASES.md)
 - **コミットメッセージフォーマット** → [COMMIT_FORMAT.md](COMMIT_FORMAT.md)
 
 ---
