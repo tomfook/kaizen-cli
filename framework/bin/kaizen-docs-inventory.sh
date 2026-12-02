@@ -227,7 +227,7 @@ echo "read_all=$READ_FILES file(s), $READ_LINES line(s) (CLAUDE.md and the .md f
 # --- The auto memory directory --------------------------------------------------
 
 # in_list <newline-separated list> <item> — exact, whole-line match
-in_list() { printf '%s\n' "$1" | grep -qxF -- "$2"; }
+in_list() { grep -qxF -- "$2" <<<"$1"; }
 
 if [ "$MEMORY_GIVEN" -eq 0 ]; then
     echo "memory=not-given"

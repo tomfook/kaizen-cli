@@ -28,11 +28,11 @@ bad() { echo "FAIL: $1" >&2; fail=$((fail + 1)); }
 
 # assert_contains <needle> <haystack> <label>
 assert_contains() {
-    if printf '%s' "$2" | grep -qF -- "$1"; then ok "$3"; else bad "$3 (expected to find: $1)"; fi
+    if grep -qF -- "$1" <<<"$2"; then ok "$3"; else bad "$3 (expected to find: $1)"; fi
 }
 # assert_not_contains <needle> <haystack> <label>
 assert_not_contains() {
-    if printf '%s' "$2" | grep -qF -- "$1"; then bad "$3 (unexpectedly found: $1)"; else ok "$3"; fi
+    if grep -qF -- "$1" <<<"$2"; then bad "$3 (unexpectedly found: $1)"; else ok "$3"; fi
 }
 
 if ! command -v python3 >/dev/null 2>&1; then

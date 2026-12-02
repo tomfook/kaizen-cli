@@ -277,7 +277,7 @@ else
   gate_out="$(python3 "$CHECK_REFS" --corpus "$KROOT" --staged "${MD_ABS[@]}" 2>&1)" || gate_rc=$?
   gate_last="$(printf '%s\n' "$gate_out" | grep -E '^(total:|--staged:)' | tail -n 1)"
   has_miss=0
-  if printf '%s\n' "$gate_out" | grep -q '^MISS '; then has_miss=1; fi
+  if grep -q '^MISS ' <<<"$gate_out"; then has_miss=1; fi
   if [ "$gate_rc" -eq 1 ] || { [ "$gate_rc" -eq 2 ] && [ "$has_miss" -eq 1 ]; }; then
     echo "gate=blocked"
     [ -n "$gate_last" ] && echo "gate_detail=$gate_last"

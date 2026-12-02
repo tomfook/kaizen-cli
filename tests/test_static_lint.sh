@@ -405,6 +405,56 @@ The check lives in framework/bin/kaizen-tool.sh.
 EOF
 }
 
+mut_pipe_grep_q() {
+  cat >> "$FX/bin/kaizen-tool.sh" <<'EOF'
+in_list() { printf '%s\n' "$1" | grep -qxF -- "$2"; }
+EOF
+}
+
+mut_pipe_grep_q_options_first() {
+  cat >> "$FX/bin/kaizen-tool.sh" <<'EOF'
+if echo "$out" |command grep -F -Eq 'x'; then :; fi
+EOF
+}
+
+mut_pipe_grep_q_allowed() {
+  # A here-string, a file argument, an `||` fallback, a comment, and a pipe into
+  # a grep that prints are not the shape.
+  cat >> "$FX/bin/kaizen-tool.sh" <<'EOF'
+in_list() { grep -qxF -- "$2" <<<"$1"; }
+grep -q 'x' "$file" || grep -q 'y' "$file"
+# printf '%s\n' "$1" | grep -q x
+last="$(printf '%s\n' "$out" | grep -E '^total:' | tail -n 1)"
+EOF
+}
+
+# The tests source helper.sh (set -euo pipefail), so the same shape in a test is
+# a test that fails now and then. The rule has one reader: the scripts under
+# tests/ are copied into the fixture's bin/ and linted there. This file is left
+# out — its fixtures above contain the shape on purpose.
+test_tests_have_no_pipe_grep_q() {
+  local test_name="tests/*.sh have no pipe into grep -q"
+  setup_lint_env "$test_name"
+  local ok=0 f n=0
+  for f in "$KAIZEN_CLI_DIR"/tests/*.sh; do
+    [ "$(basename "$f")" = "test_static_lint.sh" ] && continue
+    cp "$f" "$FX/bin/"
+    n=$((n + 1))
+  done
+  if [ "$n" -lt 5 ]; then
+    echo "  FAIL: only $n script(s) found under tests/ — the copy did not work"
+    ok=1
+  fi
+  run_lint
+  if grep -qF "ERROR [pipe-grep-q]" <<<"$LINT_OUTPUT"; then
+    echo "  FAIL: a test script pipes into grep -q"
+    grep -F "ERROR [pipe-grep-q]" <<<"$LINT_OUTPUT" | sed 's/^/    | /'
+    ok=1
+  fi
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Usage / cannot determine ---
 
 test_lint_nothing_to_lint() {
@@ -517,6 +567,14 @@ run_case "bin-ref: referenced script does not exist" \
   mut_bin_ref_missing expect_only bin-ref "agents/kaizen-agent.md:"
 run_case "bin-ref: sentence-final dot is not part of the name" \
   mut_bin_ref_sentence_end expect_clean
+
+run_case "pipe-grep-q: a pipe into grep -q in a script" \
+  mut_pipe_grep_q expect_only pipe-grep-q "bin/kaizen-tool.sh:2"
+run_case "pipe-grep-q: options before -q, and command grep" \
+  mut_pipe_grep_q_options_first expect_only pipe-grep-q "bin/kaizen-tool.sh:2"
+run_case "pipe-grep-q: here-string, file argument, || and comments are allowed" \
+  mut_pipe_grep_q_allowed expect_clean
+test_tests_have_no_pipe_grep_q
 
 test_lint_nothing_to_lint
 

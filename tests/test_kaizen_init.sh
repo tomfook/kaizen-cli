@@ -98,7 +98,7 @@ test_verify_no_registries() {
   assert_output_contains "$output" "registries=" \
     "registries key should exist" || ok=1
   # Ensure registries value is empty (no names after =)
-  if echo "$output" | grep -q 'registries=.'; then
+  if grep -q 'registries=.' <<<"$output"; then
     echo "  FAIL: registries should be empty, got: $(echo "$output" | grep 'registries=')"
     ok=1
   fi
@@ -123,11 +123,11 @@ test_verify_multiple_registries() {
   # Check both registries are listed (order may vary)
   local reg_line
   reg_line=$(echo "$output" | grep '^registries=')
-  if ! echo "$reg_line" | grep -q "default"; then
+  if ! grep -q "default" <<<"$reg_line"; then
     echo "  FAIL: registries should include 'default'"
     ok=1
   fi
-  if ! echo "$reg_line" | grep -q "work"; then
+  if ! grep -q "work" <<<"$reg_line"; then
     echo "  FAIL: registries should include 'work'"
     ok=1
   fi
@@ -205,11 +205,11 @@ test_list_registries_with_arg() {
     echo "  FAIL: expected 2 lines, got $line_count"
     ok=1
   fi
-  if ! echo "$output" | grep -qx "default"; then
+  if ! grep -qx "default" <<<"$output"; then
     echo "  FAIL: output should contain line 'default'"
     ok=1
   fi
-  if ! echo "$output" | grep -qx "work"; then
+  if ! grep -qx "work" <<<"$output"; then
     echo "  FAIL: output should contain line 'work'"
     ok=1
   fi
@@ -229,7 +229,7 @@ test_list_registries_env_fallback() {
   local output
   output=$(KAIZEN_KNOWLEDGE_DIR="$TEST_KNOWLEDGE_DIR" bash "$KAIZEN_INIT" list-registries) || ok=1
 
-  if ! echo "$output" | grep -qx "default"; then
+  if ! grep -qx "default" <<<"$output"; then
     echo "  FAIL: output should contain line 'default'"
     ok=1
   fi

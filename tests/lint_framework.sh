@@ -31,6 +31,11 @@
 #                             commit through framework/bin/kaizen-knowledge-commit.sh.
 #                             (Prose that says not to use them is outside a fence, and a
 #                             `#` comment line inside a fence is not a command.)
+#   pipe-grep-q               in a script under bin/ (*.sh): a pipe into `grep -q`.
+#                             grep -q exits at the first match; when the writer has
+#                             not finished, it dies of SIGPIPE, and under pipefail the
+#                             match comes back as "no match" now and then. Feed the
+#                             text with a here-string: grep -q … <<<"$text"
 #
 # The YAML check is a limited syntax check on purpose (no runtime dependencies):
 # it reads top-level `name` / `description` only and does not parse YAML in full.
@@ -286,6 +291,20 @@ while IFS= read -r file; do
     }
   ' "$file")
 done < <(find "$ROOT/.claude" -type f -name '*.md' | sort)
+
+# --- no pipe into `grep -q` in a script ---
+
+if [ -d "$ROOT/bin" ]; then
+  while IFS= read -r file; do
+    while IFS= read -r hit; do
+      [ -n "$hit" ] || continue
+      err pipe-grep-q "${file#"$ROOT"/}:$hit" "pipe into grep -q — under pipefail a match can come back as no match; feed the text with a here-string"
+    done < <(awk '
+      /^[ \t]*#/ { next }
+      /(^|[^|])\|[ \t]*(command[ \t]+)?grep([ \t]+-[A-Za-z]+)*[ \t]+-[A-Za-z]*q/ { print NR }
+    ' "$file")
+  done < <(find "$ROOT/bin" -type f -name '*.sh' | sort)
+fi
 
 # --- summary ---
 

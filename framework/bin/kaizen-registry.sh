@@ -412,7 +412,7 @@ print_list() {
   fi
 }
 
-is_safe_id() { printf '%s\n' "$1" | grep -qE '^[A-Za-z0-9][A-Za-z0-9._-]*$'; }
+is_safe_id() { grep -qE '^[A-Za-z0-9][A-Za-z0-9._-]*$' <<<"$1"; }
 
 # entry_count <LEARNINGS.md> — number of `### ` headings.
 entry_count() { grep -c '^### ' "$1" 2>/dev/null || true; }

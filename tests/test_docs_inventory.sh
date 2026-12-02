@@ -425,7 +425,7 @@ EOF
   # The block is what a direct call prints.
   local direct
   direct="$(cd "$p" && bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-learnings-inventory.sh" --knowledge "$k" 2>&1)" || true
-  if ! printf '%s\n' "$DOC_OUT" | grep -qF -- "$(printf '%s\n' "$direct" | sed -n 's/^record=/record=/p')"; then
+  if ! grep -qF -- "$(printf '%s\n' "$direct" | sed -n 's/^record=/record=/p')" <<<"$DOC_OUT"; then
     echo "  FAIL: the record= line of the learnings block should be the one a direct call prints"
     ok=1
   fi
