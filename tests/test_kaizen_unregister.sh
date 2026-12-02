@@ -77,7 +77,7 @@ HEREDOC
   assert_output_contains "$output" "projects=" \
     "projects key should exist" || ok=1
   # Ensure projects value is empty
-  if echo "$output" | grep -q 'projects=.'; then
+  if grep -q 'projects=.' <<<"$output"; then
     echo "  FAIL: projects should be empty, got: $(echo "$output" | grep 'projects=')"
     ok=1
   fi

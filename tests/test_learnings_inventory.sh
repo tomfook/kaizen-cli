@@ -287,7 +287,7 @@ test_scope_full() {
   has "scope_reason=no inventory line yet" || ok=1
   has "knowledge_head=knowledge@$h" || ok=1
   has "(knowledge@$h)" "the line to write names the current commit" || ok=1
-  if ! printf '%s\n' "$INV_OUT" | grep -q "^record=[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] (knowledge@$h)\$"; then
+  if ! grep -q "^record=[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] (knowledge@$h)\$" <<<"$INV_OUT"; then
     echo "  FAIL: record= should be 'YYYY-MM-DD (knowledge@$h)'"; ok=1
   fi
 

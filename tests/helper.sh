@@ -49,13 +49,38 @@ teardown_test_env() {
 
 # --- Assertions ---
 
+# _assert_where — "(test_x.sh:214)": where the failed assertion stands in the test
+# (the call inside a test_* function or at the top level, not the line of a
+# one-line wrapper such as has()). The same assertion often appears several
+# times in one test, and the message alone does not say which one failed.
+_assert_where() {
+  local i=1
+  while [ "$i" -lt "${#FUNCNAME[@]}" ]; do
+    case "${FUNCNAME[$((i + 1))]:-main}" in
+      test_*|main|source)
+        local src="${BASH_SOURCE[$((i + 1))]:-$0}"
+        echo "(${src##*/}:${BASH_LINENO[$i]})"
+        return 0 ;;
+    esac
+    i=$((i + 1))
+  done
+}
+
+# _assert_dump <output> — print the output a failed assertion looked at, once
+# per output. A failure that happens once in many runs cannot be asked again.
+_assert_dump() {
+  if [ -n "${_ASSERT_DUMPED+x}" ] && [ "$1" = "$_ASSERT_DUMPED" ]; then return 0; fi
+  _ASSERT_DUMPED="$1"
+  sed 's/^/    | /' <<<"$1"
+}
+
 assert_file_exists() {
   local file="$1"
   local msg="${2:-File should exist: $file}"
   if [ -f "$file" ]; then
     return 0
   else
-    echo "  FAIL: $msg"
+    echo "  FAIL: $msg $(_assert_where)"
     return 1
   fi
 }
@@ -71,7 +96,7 @@ assert_file_contains() {
   if grep -qF -- "$pattern" "$file" 2>/dev/null; then
     return 0
   else
-    echo "  FAIL: $msg"
+    echo "  FAIL: $msg $(_assert_where)"
     return 1
   fi
 }
@@ -85,7 +110,7 @@ assert_file_matches() {
   if grep -q -- "$pattern" "$file" 2>/dev/null; then
     return 0
   else
-    echo "  FAIL: $msg"
+    echo "  FAIL: $msg $(_assert_where)"
     return 1
   fi
 }
@@ -96,7 +121,7 @@ assert_file_not_exists() {
   if [ ! -f "$file" ]; then
     return 0
   else
-    echo "  FAIL: $msg"
+    echo "  FAIL: $msg $(_assert_where)"
     return 1
   fi
 }
@@ -108,7 +133,8 @@ assert_output_contains() {
   if grep -qF -- "$pattern" <<<"$output"; then
     return 0
   else
-    echo "  FAIL: $msg"
+    echo "  FAIL: $msg $(_assert_where)"
+    _assert_dump "$output"
     return 1
   fi
 }
@@ -118,7 +144,8 @@ assert_output_not_contains() {
   local pattern="$2"
   local msg="${3:-Output should not contain '$pattern'}"
   if grep -qF -- "$pattern" <<<"$output"; then
-    echo "  FAIL: $msg"
+    echo "  FAIL: $msg $(_assert_where)"
+    _assert_dump "$output"
     return 1
   else
     return 0

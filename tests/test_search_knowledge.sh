@@ -169,7 +169,7 @@ test_basic() {
   assert_output_contains "$SK_OUT" "  L2: echo foo" \
     "a # comment in a script is not a heading" || ok=1
   assert_output_contains "$SK_OUT" "  L2 (§ Win): foo crlf" || ok=1
-  if printf '%s' "$SK_OUT" | grep -q "$(printf '\r')"; then
+  if grep -q "$(printf '\r')" <<<"$SK_OUT"; then
     echo "  FAIL: a carriage return of a CRLF file reached the output"
     ok=1
   fi

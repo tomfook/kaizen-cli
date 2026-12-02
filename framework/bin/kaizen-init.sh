@@ -34,7 +34,7 @@ readonly SLUG_RULE="must match $SLUG_PATTERN (lowercase letters, numbers, hyphen
 
 # is_valid_slug <value> — returns 0 if valid, 1 otherwise
 is_valid_slug() {
-  echo "$1" | grep -qE "$SLUG_PATTERN"
+  grep -qE "$SLUG_PATTERN" <<<"$1"
 }
 
 # --- verify subcommand ---

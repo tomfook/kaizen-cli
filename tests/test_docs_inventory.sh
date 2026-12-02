@@ -425,7 +425,7 @@ EOF
   # The block is what a direct call prints.
   local direct
   direct="$(cd "$p" && bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-learnings-inventory.sh" --knowledge "$k" 2>&1)" || true
-  if ! printf '%s\n' "$DOC_OUT" | grep -qF -- "$(printf '%s\n' "$direct" | sed -n 's/^record=/record=/p')"; then
+  if ! grep -qF -- "$(printf '%s\n' "$direct" | sed -n 's/^record=/record=/p')" <<<"$DOC_OUT"; then
     echo "  FAIL: the record= line of the learnings block should be the one a direct call prints"
     ok=1
   fi
@@ -521,16 +521,54 @@ EOF
 test_command_evidence() {
   local test_name="update-docs: the measurement comes first, and the proposal carries the evidence"
   setup_test_env "$test_name"
-  local ok=0 step1 step3 item
+  local ok=0 step1 step2 step3 item
 
   step1="$(bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" "$UPDATE_DOCS" 'Step 1: 現状把握')" || ok=1
   assert_output_contains "$step1" 'bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-docs-inventory.sh" --memory ' \
     "Step 1 should start with the one measurement call" || ok=1
   assert_output_contains "$step1" "手で数えない" || ok=1
   assert_output_contains "$step1" "0 件ではない" "not-given and no-dir must not be read as zero" || ok=1
-  # The reading scope is not this change's to make.
-  assert_output_contains "$step1" "2. **docs/** ディレクトリの全ファイルを読み込み" \
-    "Step 1 still reads every file under docs/" || ok=1
+  # The reading scope: what read_all= counts is read in full, a subdirectory
+  # only when the work touched it. One definition - the old sentence asked for
+  # every file under docs/ while the next paragraph allowed an unread
+  # subdirectory.
+  assert_output_contains "$step1" '2. **docs/** の直下の `.md` を、すべて全文で読む（`doc:` の行のファイル。1 と 2 を合わせた量が `read_all=` である）' \
+    "Step 1 reads CLAUDE.md and the files directly under docs/ in full" || ok=1
+  assert_output_contains "$step1" "今回の作業が触れていないファイルも読む" \
+    "the full read does not shrink to the files the work touched" || ok=1
+  assert_output_contains "$step1" '3. **docs/** のサブディレクトリ（`docs_subdir:` の行）は、今回の作業が触れたものを読む' \
+    "a subdirectory is read when the work touched it" || ok=1
+  assert_output_contains "$step1" "触れたとは、その中のファイルを今回の作業で編集した、または更新候補がその中のファイルの内容に関わる、のどちらかである" \
+    "'touched' is defined, not left to the reader" || ok=1
+  assert_output_contains "$step1" "Step 2 で更新候補が出てから関わると分かったディレクトリは、その時点で読む" \
+    "a subdirectory that turns out to matter in Step 2 is read then" || ok=1
+  assert_output_contains "$step1" '`git diff` だけで決めない' \
+    "an ignored subdirectory never shows in git diff" || ok=1
+  assert_output_contains "$step1" '| `doc:` / `docs=` / `read_all=` | 下の 1〜2 で全文を読む範囲と、その量。Step 3 の「読んだ範囲」の分母 |' \
+    "the table says what read_all= is the denominator of" || ok=1
+  assert_output_not_contains "$step1" "ディレクトリの全ファイルを読み込み" \
+    "the sentence that asked for every file under docs/ is gone" || ok=1
+  assert_output_contains "$step1" '| `docs_subdir:` | 下の 3 で、読むかどうかを決めるディレクトリ（`read_all=` には入っていない） |' \
+    "the table says a subdirectory is outside read_all=" || ok=1
+  # An unread file directly under docs/ carries its reason; an unread
+  # subdirectory is only named.
+  assert_output_contains "$step1" "全文を読んだファイルだけを数える。冒頭だけ・見出しだけを読んだファイルは、読まなかったものとして名前を挙げる" \
+    "a file read in part is not counted as read" || ok=1
+  assert_output_contains "$step1" "直下のファイルを全文で読まなかったら、名前に理由を添える" || ok=1
+  assert_output_contains "$step1" "理由の無い「読まなかった」は未実施である" || ok=1
+  assert_output_contains "$step1" "同じセッションの 2 回目で読み直さなかったファイルも、ここに書く" || ok=1
+  assert_output_contains "$step1" '`docs_subdir:` のうち読まなかったディレクトリは、名前だけを挙げる' || ok=1
+  assert_output_contains "$step1" "一部のファイルだけを読んだディレクトリも、読まなかったものとして挙げ、読んだファイルの名前を添える" \
+    "a subdirectory read in part is not counted as read" || ok=1
+
+  # The same definition in the documentation, in both languages.
+  local d="$KAIZEN_CLI_DIR/docs"
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" 'What is read in full is `CLAUDE.md` and the files directly under `docs/`, including the ones the work did not touch' || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" 'A subdirectory of `docs/` is read only when the work touched it, and one that was not read is named in the evidence.' || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" '全文で読むのは `CLAUDE.md` と `docs/` 直下のファイルで、今回の作業が触れていないファイルも読む。' || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" '`docs/` のサブディレクトリは、作業が触れたものだけを読み、読まなかったものは証跡に名前が出る。' || ok=1
+  assert_file_contains "$d/QUICKSTART.md" 'What is read in full is `CLAUDE.md` and the files directly under `docs/`; a subdirectory is read only when the work touched it.' || ok=1
+  assert_file_contains "$d/QUICKSTART.ja.md" '全文で読まれるのは `CLAUDE.md` と `docs/` 直下のファイルで、サブディレクトリは、作業が触れたものだけが読まれます。' || ok=1
 
   step3="$(bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" "$UPDATE_DOCS" 'Step 3: 更新提案を一括表示')" || ok=1
   assert_output_contains "$step3" "### 実施の証跡（結果が「該当なし」でも、全項目を書く）" || ok=1
@@ -541,7 +579,21 @@ test_command_evidence() {
   assert_output_contains "$step3" "| エントリ | 検索した語 | 結果 | 判定 |" \
     "the inventory evidence is a table with one row per entry" || ok=1
   assert_output_contains "$step3" "試さなかった語: [語（未確認） / なし]" || ok=1
+  assert_output_contains "$step3" "新規教訓の重複チェックで出た語と、卒業の照合で出た語の両方を書く" \
+    "the zero-hit item covers both searches" || ok=1
+  assert_output_contains "$step3" '読まなかったもの: [直下のファイル名（理由）、`docs_subdir:` のディレクトリ / なし]' \
+    "the proposal names what was not read, with the reason for a file under docs/" || ok=1
+  assert_output_contains "$step3" '全文を読んだサブディレクトリ: [ディレクトリ（`docs_subdir:` の N ファイル / M 行） / なし]' \
+    "a subdirectory that was read is counted apart from read_all=" || ok=1
   assert_output_contains "$step3" "本文を読んだのは M 件" || ok=1
+
+  # Both searches say what to do with a keyword that found nothing: the
+  # duplicate check of a new lesson and the graduation check of an old one.
+  step2="$(bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" "$UPDATE_DOCS" 'Step 2: 作業履歴から更新候補を抽出')" || ok=1
+  assert_output_contains "$step2" "0 件だった語は、表記を変えた語でもう一度試し、結果を Step 3 の「0 件だった語」に書く。試さなかった語は、そこに「未確認」と書く（0 件のまま「重複なし」と判定しない）" \
+    "the duplicate check of a new lesson records an untried keyword" || ok=1
+  assert_output_contains "$step2" "4. 0 件だった語は、表記を変えた語でもう一度試す。試さなかった語は「未確認」として Step 3 に書く" \
+    "the graduation check records an untried keyword" || ok=1
 
   # The rules behind the evidence.
   assert_file_contains "$UPDATE_DOCS" "**実施の証跡を Step 3 に書く（必須）**" || ok=1
