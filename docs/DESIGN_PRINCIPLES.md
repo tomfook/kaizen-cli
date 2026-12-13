@@ -94,7 +94,7 @@ If all three are Yes → add it to knowledge/.
 
 **Kaizen-CLI suggests. The user decides.**
 
-- suggest-next **suggests** next actions. The user chooses what to execute
+- suggest-next **suggests** next actions. The user chooses what to execute. What it held back is shown as well, each with the rule that held it and what would release it, so that "considered and left out" can be told from "never considered". It calls something rejected only when a record says so (the project's docs or an issue) — an item nobody picked is not a rejection
 - reflect-learning **extracts and presents** insights. Updates to knowledge/ require user approval
 - Skills provide **checklists and guidelines**. They do not auto-execute tasks
 
