@@ -249,7 +249,7 @@ Claude Code が CLAUDE.md と docs/ を分析し、更新を提案します:
 
 ## Tips
 
-- **knowledge/ のgit管理**: `setup.sh` が `$KAIZEN_KNOWLEDGE_DIR` に git リポジトリを自動初期化します。リモートバックアップには `git -C $KAIZEN_KNOWLEDGE_DIR remote add origin <url> && git -C $KAIZEN_KNOWLEDGE_DIR push -u origin main` でリモートを追加してください
+- **knowledge/ のgit管理**: `setup.sh` が `$KAIZEN_KNOWLEDGE_DIR` に git リポジトリを自動初期化します。リモートバックアップには `git -C $KAIZEN_KNOWLEDGE_DIR remote add origin <url> && git -C $KAIZEN_KNOWLEDGE_DIR push -u origin HEAD` でリモートを追加してください（`HEAD` は、`git init` が作ったブランチを、名前が何であっても push します）
 - **作業が一段落ついたら**: `/kaizen-update-docs` → `/kaizen-reflect-learning` を習慣にすると、ドキュメントが常に最新に保たれ、知識が着実に蓄積されます
 - **プロジェクトのレジストリ登録解除**: `/kaizen-unregister-project <project-id>` でレジストリのエントリを削除できます。symlinkやプロジェクトファイルは削除されません — 必要に応じて手動で削除してください
 - **knowledge/ の品質監査**: `/kaizen-audit-knowledge` を定期的に実行してください。2 パスで動作します — 1 つは `knowledge/` 内の冗長情報・SSOT違反・陳腐化を検出、もう 1 つは各プロジェクトの `docs/LEARNINGS.md` を横断スキャンして共有 `knowledge/` への昇格候補を提示。どちらもユーザー承認後に反映されます
@@ -258,6 +258,7 @@ Claude Code が CLAUDE.md と docs/ を分析し、更新を提案します:
 - **更新提案の「実施の証跡」**: `/kaizen-update-docs` の提案の末尾には、全文を読んだファイルと行数、教訓ごとの「検索した語・読んだ節・判定」の表、本文を読んだ memory の件数が載ります。件数と行数は `kaizen-docs-inventory.sh` の出力から写したものです。全文で読まれるのは `CLAUDE.md` と `docs/` 直下のファイルで、サブディレクトリは、作業が触れたものだけが読まれます。「読まなかったもの」に名前が挙がっているファイルや、表に行が無い教訓は、その回には確認されていません。承認の前に、そこを見てください
 - **見出しを改名した・ファイルを動かしたあと**: `python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py" --project .` は、まだコミットしていない変更を起点に、消えた見出し・ファイル・関数に言及している行と、今回書いた参照のうち参照先が無いものを一覧します。`/kaizen-update-docs` は更新のあとにこれを実行し、最後の報告に `参照チェック:` の 1 行を書きます。一覧に出た行を直すか据え置くかは、行ごとに決めます（日付つきの過去の記録は、書き換えません）。python3 と git が必要です
 - **「はい」が覆う範囲**: `/kaizen-update-docs` の提案の最後には、承認に含まれる実行範囲が載ります（更新、レジストリ同期、プロジェクト内の変更のコミット。コミットするファイルは名前で列挙されます）。push は含まれません。コミットしたくない回は「はい（コミットは見送り）」を選びます。auto memory の削除と一括の書き換えは、記号つきの別枠に並び、記号を挙げたものだけが実行されます。選ばなかった項目は、破棄と言わない限り `docs/NEXT_STEPS.md` に起票されます。`status` を `completed` に変える回は、完了時チェックリスト（昇格する教訓、一時ドキュメント、不要になった `CLAUDE.md` の指示）の結果も提案に載ります
+- **`/kaizen-suggest-next` が見送ったもの**: 出力には「あえて提案しないもの」の欄があり、見送った候補が 1 行ずつ、抑止した規律と解除条件つきで載ります。該当が無い回も「なし」と書かれるので、提案に無い項目が「検討して見送った」のか「検討しなかった」のかが分かります。「棄却済み」とされるのは、記録（`docs/NEXT_STEPS.md`、`docs/LEARNINGS.md`、`docs/PROJECT_SUMMARY.md` の設計判断、issue）に実在するものだけです。選ばなかっただけの項目は、また提案されることがあります。プロジェクトが GitHub の issue を使っていて `gh` があれば、open の issue が「着手を決めた作業」として読まれます。無ければ、その旨を注記して先へ進みます
 
 ---
 

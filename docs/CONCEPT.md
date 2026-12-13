@@ -75,6 +75,7 @@ Run `/kaizen-suggest-next` when you finish a chunk of work or are unsure what to
 - Performs a deep analysis of your recent work
 - **Proposes forward-looking actions you may not have considered**
 - Detects missed updates to related files
+- Shows what it considered and left out, with the reason and what would bring it back
 
 This is not a simple TODO list — it draws on accumulated knowledge and project context to make its suggestions.
 
