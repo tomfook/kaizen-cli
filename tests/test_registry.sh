@@ -680,7 +680,63 @@ test_templates_round_trip() {
       "row from the $lang template (inline comments are not part of the values)" || ok=1
     run_reg status "$reg" "$proj"
     assert_rc 0 || ok=1
+
+    # The lessons template has no entry: the `### ` line inside its code fence
+    # is the example of the entry format, and is not counted.
+    sed -e 's/{{PROJECT_NAME}}/Template Project/' \
+        "$KAIZEN_CLI_DIR/framework/templates/$lang/docs/LEARNINGS.md.template" > "$proj/docs/LEARNINGS.md"
+    run_reg register "$reg" "$proj"
+    assert_rc 0 || ok=1
+    has "learnings=not-synced" || ok=1
+    has "no entry yet" || ok=1
+    hasnt "warning:" || ok=1
+    assert_file_not_exists "$reg/projects/learnings/tpl-$lang.md" || ok=1
+    run_reg status "$reg" "$proj"
+    has "learnings=not-synced (no entry yet)" || ok=1
+
+    # One entry written after the fenced example is an entry.
+    printf '\n### First lesson (2026-06-01)\n\n- **Lesson**: x\n' >> "$proj/docs/LEARNINGS.md"
+    run_reg register "$reg" "$proj"
+    assert_rc 0 || ok=1
+    has "learnings=created" || ok=1
+    cmp -s "$proj/docs/LEARNINGS.md" "$reg/projects/learnings/tpl-$lang.md" \
+      || { echo "  FAIL: learnings mirror of the $lang template differs from the source"; ok=1; }
   done
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+test_entry_count_not_counted() {
+  local test_name="entries: an unclosed fence gives zero like the other reader, a count that could not be made is not zero"
+  setup_registry "$test_name"
+  local ok=0
+
+  # A fence that is never closed hides everything after it: zero entries, like
+  # the other reader of the file says.
+  printf '# Learnings\n\n```markdown\n### Example\n' > "$P/docs/LEARNINGS.md"
+  run_reg register "$R" "$P"
+  assert_rc 0 || ok=1
+  has "learnings=not-synced" || ok=1
+  has "no entry yet" || ok=1
+
+  # The counter is missing (a partial copy of framework/bin): the file is
+  # mirrored and a warning says the entries were not counted.
+  local bin="$TEST_HOME/cli/framework/bin"
+  mkdir -p "$bin"
+  cp "$REGISTRY" "$bin/"
+  REG_RC=0
+  REG_OUT=$(bash "$bin/kaizen-registry.sh" register "$R" "$P" 2>&1) || REG_RC=$?
+  assert_rc 0 || ok=1
+  has "warning: the entries of docs/LEARNINGS.md were not counted" || ok=1
+  hasnt "no entry yet" || ok=1
+  has "learnings=created" || ok=1
+  rm -f "$R/projects/learnings/demo.md"
+  REG_RC=0
+  REG_OUT=$(bash "$bin/kaizen-registry.sh" status "$R" "$P" 2>&1) || REG_RC=$?
+  has "warning: the entries of docs/LEARNINGS.md were not counted" || ok=1
+  hasnt "no entry yet" || ok=1
+  has "learnings=missing" || ok=1
 
   record_result "$test_name" "$ok"
   teardown_test_env
@@ -701,5 +757,6 @@ test_sync_index_warnings
 test_sync_index_dry_run_and_errors
 test_status
 test_templates_round_trip
+test_entry_count_not_counted
 
 print_results
