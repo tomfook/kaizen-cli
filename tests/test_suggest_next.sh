@@ -1,0 +1,173 @@
+#!/bin/bash
+# Tests for the wording of /kaizen-suggest-next that a reader cannot check from
+# the output: what the re-proposal guard may rest on, the section that shows
+# what was held back, and the optional issue source.
+# Usage: bash tests/test_suggest_next.sh
+#
+# The command is read by a model, and a rule that is dropped from it fails
+# silently: a candidate that was held back looks the same as one that was never
+# considered, and an item nobody picked looks the same as one that was rejected.
+
+source "$(cd "$(dirname "$0")" && pwd)/helper.sh"
+
+CMD="$KAIZEN_CLI_DIR/framework/.claude/commands/kaizen-suggest-next.md"
+EXTRACT="$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh"
+
+# The records a "rejected or deferred" verdict may rest on. The same words are
+# in Step 1 (where the sources are listed) and in Step 2.5 (where the verdict
+# is made), so the two cannot name different sets.
+RECORDS='持続的な記録（`docs/PROJECT_SUMMARY.md § Design Decisions`・`docs/LEARNINGS.md`・`docs/NEXT_STEPS.md`・課題トラッカーの issue）'
+HELD_BACK='### あえて提案しないもの（判断の記録）'
+
+# --- Helpers ---
+
+# section <heading> — the body of one section of the command (fence-aware)
+section() { bash "$EXTRACT" "$CMD" "$1"; }
+
+# subtree <heading> — the section with its subsections (Step 2.5 keeps its
+# table and its rules under a subheading)
+subtree() { bash "$EXTRACT" --subtree "$CMD" "$1"; }
+
+# template — the output template of Step 4 (the first fenced block of the step)
+template() {
+  section 'Step 4: 提案を出力' \
+    | awk '$0 == "```markdown" && !seen { seen = 1; inside = 1; next } inside && $0 == "```" { exit } inside { print }'
+}
+
+# after_template — what Step 4 says after the template is closed
+after_template() {
+  section 'Step 4: 提案を出力' \
+    | awk '$0 == "```markdown" && !seen { seen = 1; inside = 1; next } inside && $0 == "```" { inside = 0; past = 1; next } past { print }'
+}
+
+# line_of <text> <fixed string> — the first line number the string is on, or 0
+line_of() { printf '%s\n' "$1" | grep -nF -- "$2" | head -n 1 | sed 's/:.*//' | grep . || echo 0; }
+
+has_in() { assert_output_contains "$1" "$2" "${3:-should contain '$2'}"; }
+hasnt_in() { assert_output_not_contains "$1" "$2" "${3:-should not contain '$2'}"; }
+
+# --- Test 1: the output shows what was held back ---
+test_held_back_section() {
+  local test_name="output: the template has the section for what was held back, and it is never left out"
+  local ok=0 t rest
+  t="$(template)"
+  rest="$(after_template)"
+
+  has_in "$t" "$HELD_BACK" "the template should have the section" || ok=1
+  has_in "$t" '- [対象]: [抑止した規律] / 解除条件: [何が満たされたら提案するか]' \
+    "the template should show the form of one line" || ok=1
+
+  # After the two tracks, before the checks.
+  local spec held cons
+  spec="$(line_of "$t" '### 投機的アイデア')"
+  held="$(line_of "$t" "$HELD_BACK")"
+  cons="$(line_of "$t" '### 整合性の確認')"
+  if [ "$spec" -eq 0 ] || [ "$held" -le "$spec" ] || [ "$cons" -le "$held" ]; then
+    echo "  FAIL: the section should come after the two tracks and before the checks (lines: $spec, $held, $cons)"
+    ok=1
+  fi
+
+  # What goes there, and that an empty section is written, not dropped.
+  has_in "$rest" "欄は省かない" || ok=1
+  has_in "$rest" "該当が無ければ「なし」と書く" || ok=1
+  has_in "$rest" "実地検証待ちの領域への上積みを避けて、抑止した候補" || ok=1
+  has_in "$rest" "「棄却・先送り済み」として外した候補" || ok=1
+  has_in "$rest" "条件がまだ成立していない項目" || ok=1
+
+  # The two rules that hold a candidate back send it to the section.
+  has_in "$(section 'A. 発展的なアクション（codify-track）')" "抑止した候補は、Step 4 の「あえて提案しないもの」に載せる" || ok=1
+  has_in "$(subtree 'Step 2.5: 既存規約との整合性チェック（必須）')" "Step 4 の「あえて提案しないもの」に、記録の場所を添えて載せる" || ok=1
+
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 2: the guard rests on records, and Step 1 and Step 2.5 name the same ones ---
+test_guard_sources() {
+  local test_name="guard: Step 1 and Step 2.5 name the same records, and the conversation is not one of them"
+  local ok=0 s1 s25 row para
+  s1="$(section 'Step 1: コンテキスト収集')"
+  s25="$(subtree 'Step 2.5: 既存規約との整合性チェック（必須）')"
+
+  has_in "$s1" "$RECORDS" "Step 1 should name the records" || ok=1
+  has_in "$s25" "$RECORDS" "Step 2.5 should name the same records" || ok=1
+
+  # The paragraph of Step 1 and the row of Step 2.5 do not rest on the conversation.
+  para="$(printf '%s\n' "$s1" | grep -F '**再提案ガードの根拠ソース**' || true)"
+  row="$(printf '%s\n' "$s25" | grep -F '| **棄却・先送り済み**' || true)"
+  has_in "$para" "実在するものだけ" || ok=1
+  has_in "$para" "会話履歴は根拠にしない" || ok=1
+  has_in "$para" "選ばれなかっただけの項目は、棄却されていない" || ok=1
+  if [ -z "$row" ]; then
+    echo "  FAIL: Step 2.5 should keep the row for a rejected or deferred item"; ok=1
+  fi
+  hasnt_in "$row" "会話履歴" "the row should not name the conversation as a record" || ok=1
+
+  # Before the verdict is written: the record is looked up, an item nobody
+  # picked is not a rejection, and a new fact is compared in the unit of the
+  # condition it is meant to overturn.
+  has_in "$s25" "**記録の実在を確かめる**" || ok=1
+  has_in "$s25" "引けなかった項目は、棄却済みではない" || ok=1
+  has_in "$s25" "**選ばれなかった項目は、棄却ではない**" || ok=1
+  has_in "$s25" "**「覆す新事実」は、元の条件と同じ単位で比べる**" || ok=1
+
+  # The speculation track still names the same three files as the places it
+  # never writes to (an issue is not written by this command at all).
+  has_in "$(section 'B. 投機的アイデア（speculation-track）')" \
+    '持続的記録（`docs/NEXT_STEPS.md` / `docs/PROJECT_SUMMARY.md § Design Decisions` / `docs/LEARNINGS.md`）' || ok=1
+
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 3: issues are an optional source, and "could not read" is not "none" ---
+test_issue_source() {
+  local test_name="issues: an optional source, skipped with a note, never read as zero"
+  local ok=0 s1 row
+  s1="$(section 'Step 1: コンテキスト収集')"
+
+  row="$(printf '%s\n' "$s1" | grep -F '| 課題トラッカーの issue' || true)"
+  has_in "$row" "| 任意 |" "the issue row should be optional" || ok=1
+  has_in "$s1" "gh issue list --state open" || ok=1
+  has_in "$s1" "その旨を 1 行で注記して先へ進む" || ok=1
+  has_in "$s1" "読めなかったことを「issue は 0 件」と読まない" || ok=1
+  has_in "$s1" "切れている" "a list as long as its limit is a cut list" || ok=1
+  has_in "$s1" "同じ内容を新しい提案として作り直さず" || ok=1
+  # A closed issue is a rejection only when it was closed as not planned.
+  has_in "$s1" "gh issue list --state closed --search" || ok=1
+  has_in "$s1" "--jq .state_reason" || ok=1
+  has_in "$s1" '`completed` は実施済みであり、棄却ではない' || ok=1
+
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 4: what a proposal may state ---
+test_proposal_wording() {
+  local test_name="wording: no cost or risk stated as fact, past status looked up, counts carry their command"
+  local ok=0 a
+  a="$(section 'A. 発展的なアクション（codify-track）')"
+
+  has_in "$a" "**提案文の規律**" || ok=1
+  has_in "$a" "コスト・リスクの断定を書かない" || ok=1
+  has_in "$a" "「未検証」と明示する" || ok=1
+  has_in "$a" "裏取りを提案の前提にはしない" || ok=1
+  has_in "$a" "**「現状 X していない」を利点に挙げない**" || ok=1
+  has_in "$a" "引いていなければ「未確認」と添える" || ok=1
+  has_in "$a" '`<実行したコマンド> = <結果>`' || ok=1
+
+  # The lookup is the one search of the project (tests/test_search_knowledge.sh
+  # keeps a grep recipe out of this command).
+  has_in "$a" "Step 2.5 の検索" || ok=1
+
+  record_result "$test_name" "$ok"
+}
+
+# --- Run ---
+
+echo "=== kaizen-suggest-next.md tests ==="
+echo ""
+
+test_held_back_section
+test_guard_sources
+test_issue_source
+test_proposal_wording
+
+print_results
