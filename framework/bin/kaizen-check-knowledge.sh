@@ -68,10 +68,13 @@ if [ -z "$KNOWLEDGE_DIR" ] || [ ! -d "$KNOWLEDGE_DIR" ]; then
     exit 1
 fi
 
-# Parse a YYYY-MM-DD date into epoch seconds (GNU date, then BSD date).
-# Prints nothing when the date cannot be parsed.
+# Parse a YYYY-MM-DD date into epoch seconds at midnight (GNU date, then BSD
+# date). Prints nothing when the date cannot be parsed. The time is given to
+# BSD date explicitly: it fills the fields the format leaves out with the
+# current time, which makes "N days ago" come out as N-1.
 date_ts() {
-    date -d "$1" +%s 2>/dev/null || date -j -f "%Y-%m-%d" "$1" +%s 2>/dev/null || true
+    date -d "$1" +%s 2>/dev/null \
+        || date -j -f "%Y-%m-%d %H:%M:%S" "$1 00:00:00" +%s 2>/dev/null || true
 }
 
 # True when $1 is a date that exists. BSD date rolls 02-31 over into March
