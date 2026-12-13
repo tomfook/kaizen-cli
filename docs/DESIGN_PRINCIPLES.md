@@ -169,6 +169,8 @@ Place an INDEX.md in each subdirectory of knowledge/. An INDEX.md is not a table
 
 **Keep each file under 800 lines. Consider review when a file exceeds 600 lines.**
 
+Bytes are a second axis (a warning at 60KB, the limit at 100KB): a dense file is too large to read in one go while its line count is still inside these limits. The audit reports both — see "Knowledge Quality: Accumulation and Pruning" below.
+
 Improvement priorities:
 1. **First priority**: Review and reduce content (remove duplicates, trim redundant examples)
 2. **Second priority**: Split files (only if still over 600 lines after review)
