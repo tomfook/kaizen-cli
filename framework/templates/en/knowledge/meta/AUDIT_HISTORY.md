@@ -56,13 +56,17 @@ Tag each candidate after user review:
 | `[Adopted]` | Reduction applied |
 | `[Protected]` | Excluded from reduction (operationally needed) |
 | `[Supplemented]` | Addressed by addition rather than reduction (INDEX link, merge, etc.) |
-| `[Out-of-scope]` | Deferred beyond the current audit scope |
+| `[Out-of-scope]` | Deferred beyond the current audit scope. Carries where it is tracked: `[Out-of-scope] candidate X (→ NEXT_STEPS: <title of the filed item>)` |
 | `[Overreach]` | Candidate itself was over-reaching; rejected |
+| `[Re-present]` | A promotion candidate that was not taken, left for the next audit to propose again. Write its name — the count of proposals is taken from it |
+| `[Rejected]` | A promotion candidate that kept coming back without being adopted, closed for good (with the reason). It is not shown in later reports |
 
 ### Operational notes
 
 - **Repeat-finding detection**: the auditor reads prior entries for the same directory and records a `notes` line when the same issue surfaces again. The goal is to surface structural problems that have been left unresolved.
 - **Freshness recording**: freshness warnings are always current via the mechanical check output, so the log only needs counts.
+- **A deferral is written together with its tracking place**: an `[Out-of-scope]` without one is a proposal nobody looks at until the next audit. The item is filed through `/kaizen-update-docs` (the project's `docs/NEXT_STEPS.md`)
+- **Model**: when an auditor ran on a lower model than usual, add a `- **model**: <model> (<reason>)` line to the entry, so that the verdicts are read with that in mind
 - **Do not delete**: keep older entries as material for trend analysis. If the file grows too large, archive into a separate file rather than trimming in place.
 
 ---
