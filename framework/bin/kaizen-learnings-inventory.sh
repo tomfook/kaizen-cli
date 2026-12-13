@@ -13,7 +13,8 @@
 # /kaizen-update-docs. A marker is a list item that starts with a bold label;
 # the English and the Japanese label are read the same way, and a line inside a
 # code fence is never a marker (the entry format in the template is an example,
-# not a candidate).
+# not a candidate). A fence that is never closed hides the rest of the file: the
+# line that opened it is reported as a warning, so the count is not a silent zero.
 #
 #   - **Promotion candidate**: <why>          a lesson judged to belong in
 #   - **昇格候補**: <理由>                      knowledge/ and not written there yet.
@@ -151,7 +152,7 @@ SCAN_PROG='
             rest = substr(line, RSTART + RLENGTH)
             if (!inf) {
                 if (ch == "`" && index(rest, "`") > 0) return 0
-                inf = 1; fch = ch; flen = len; return 1
+                inf = 1; fch = ch; flen = len; fline = NR; return 1
             }
             sub(/^[ \t]*/, "", rest)
             if (ch == fch && len >= flen && rest == "") { inf = 0; return 1 }
@@ -257,6 +258,8 @@ SCAN_PROG='
         }
     }
     END {
+        if (inf)
+            warn("L" fline ": a code fence opened here is never closed — nothing after it is read (no entry, no marker); close the fence, then run again")
         latest = 0
         for (i = 1; i <= ninv; i++) if (latest == 0 || invdate[i] > invdate[latest]) latest = i
         for (i = 1; i <= ninv; i++) {

@@ -511,6 +511,12 @@ test_offscript_and_candidates() {
   # The cross-project auditor reads the same labels and does not treat a candidate as covered.
   assert_file_contains "$DIST/agents/kaizen-learning-auditor.md" '`- **Promotion candidate**:` / `- **昇格候補**:`' || ok=1
   assert_file_contains "$DIST/agents/kaizen-learning-auditor.md" "カバー済みではないので除外しない" || ok=1
+  # The auditor does not take the example in the entry format for an entry: the
+  # mirror is a full copy, so the fenced example is in every file it reads.
+  assert_file_contains "$DIST/agents/kaizen-learning-auditor.md" "コードフェンスの外にある \`### \` 見出しで区切られた個別エントリ" || ok=1
+  assert_file_contains "$DIST/agents/kaizen-learning-auditor.md" "エントリも昇格候補の行（Step 1.5）も無いファイル（テンプレートのまま）はスキップ" || ok=1
+  assert_output_not_contains "$(cat "$DIST/agents/kaizen-learning-auditor.md")" "5 行未満" \
+    "a line count does not tell a template from a file with entries" || ok=1
 
   record_result "$test_name" "$ok"
   teardown_test_env
