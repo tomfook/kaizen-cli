@@ -414,6 +414,59 @@ test_usage_and_errors() {
   record_result "$test_name" "$ok"
 }
 
+# --- A fence that is never closed hides the rest of the file ---
+test_unclosed_fence() {
+  local test_name="inventory: a code fence that is never closed is a warning, not a silent zero"
+  setup_test_env "$test_name"
+  local ok=0 f="$TEST_HOME/docs/LEARNINGS.md"
+  mkdir -p "$TEST_HOME/docs"
+
+  # The fence opened on line 7 has no closing line: the entry and the candidate
+  # after it are not read, and the output says where the reading stopped.
+  {
+    echo "# Lessons"
+    echo
+    echo "### Before the fence (2026-06-01)"
+    echo
+    echo "- **Lesson**: x"
+    echo
+    echo '```markdown'
+    echo "### Example"
+    echo
+    echo "### After the fence (2026-06-02)"
+    echo
+    echo "- **Promotion candidate**: it belongs in knowledge/"
+  } > "$f"
+  run_inv --file "$f" --knowledge "$TEST_HOME/none"
+  rc_is 1 || ok=1
+  has "entries=1 " "only the entry before the fence is counted" || ok=1
+  has "candidates=0 (open 0, deferred 0)" || ok=1
+  has "warning: L7: a code fence opened here is never closed" || ok=1
+  has "status=attention" || ok=1
+
+  # Closed: by a longer fence, with another kind of fence inside. No warning.
+  {
+    echo "# Lessons"
+    echo
+    echo '```markdown'
+    echo '~~~'
+    echo "### Example"
+    echo '````'
+    echo
+    echo "### After the fence (2026-06-02)"
+    echo
+    echo "- **Lesson**: x"
+  } > "$f"
+  run_inv --file "$f" --knowledge "$TEST_HOME/none"
+  rc_is 0 || ok=1
+  has "entries=1 " || ok=1
+  hasnt "warning:" || ok=1
+  has "status=ok" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Test 10: the lines the documents show are the lines the script reads ---
 
 # documented_markers <file> — every marker line a document shows: list items
@@ -685,6 +738,7 @@ test_scope_full
 test_scope_narrowed
 test_scope_registry_subdir
 test_usage_and_errors
+test_unclosed_fence
 test_documented_markers
 test_real_entries_and_bloat
 test_new_entries
