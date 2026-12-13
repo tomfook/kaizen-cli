@@ -57,6 +57,14 @@ test_held_back_section() {
   has_in "$t" '- [対象]: [抑止した規律] / 解除条件: [何が満たされたら提案するか]' \
     "the template should show the form of one line" || ok=1
 
+  # A condition on a count shows the command that counted it, in both
+  # directions: under the action when it is judged ripe, and in the section
+  # for what was held back when it is judged not met.
+  has_in "$t" '   → 走査: [実行したコマンド] = [結果]（docs の記載 k 件）' \
+    "the template should carry the count line under an action" || ok=1
+  has_in "$t" '未成立 — [実行したコマンド] = [結果]（docs の記載 k 件） / 解除条件: [条件の成立]' \
+    "the template should carry the form of a condition that is not met" || ok=1
+
   # After the two tracks, before the checks.
   local spec held cons
   spec="$(line_of "$t" '### 投機的アイデア')"
@@ -109,6 +117,7 @@ test_guard_sources() {
   has_in "$s25" "引けなかった項目は、棄却済みではない" || ok=1
   has_in "$s25" "**選ばれなかった項目は、棄却ではない**" || ok=1
   has_in "$s25" "**「覆す新事実」は、元の条件と同じ単位で比べる**" || ok=1
+  has_in "$s25" "元の基準値が 1 回の観測から作られているなら" || ok=1
 
   # The speculation track still names the same three files as the places it
   # never writes to (an issue is not written by this command at all).
@@ -152,6 +161,9 @@ test_proposal_wording() {
   has_in "$a" "**「現状 X していない」を利点に挙げない**" || ok=1
   has_in "$a" "引いていなければ「未確認」と添える" || ok=1
   has_in "$a" '`<実行したコマンド> = <結果>`' || ok=1
+  has_in "$a" "機が熟したと書くときも、未成立と書くときも" || ok=1
+  has_in "$a" "数えずに書いた「未成立」が、最も誤りやすい" || ok=1
+  has_in "$a" "同じ日に数えていれば、そのコマンドと結果の引用でよい" || ok=1
 
   # The lookup is the one search of the project (tests/test_search_knowledge.sh
   # keeps a grep recipe out of this command).
