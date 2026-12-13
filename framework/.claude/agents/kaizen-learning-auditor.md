@@ -182,7 +182,7 @@ knowledge/ はシンボリックリンクのため、ファイルアクセスに
 1. 上記候補をユーザーに提示し、承認を得ること
 2. 承認された候補について `kaizen-editing-knowledge` Skill を発動してから編集
 3. 「ログ用サマリー」ブロックを `knowledge/meta/AUDIT_HISTORY.md` の末尾（`**Last updated**:` / `**最終更新**:` 行の直前）に追記し、日付を更新
-4. 個別候補の採用/却下が確定したら、追記したエントリに `- **実施結果**: ...` 行を追加。各候補は以下のタグで分類する: `[採用/Adopted]` / `[保護/Protected]` / `[補完/Supplemented]` / `[スコープ外/Out-of-scope]` / `[過剰/Overreach]`
+4. 個別候補の採用/却下が確定したら、追記したエントリに `- **実施結果**: ...` 行を追加。各候補は以下のタグで分類する: `[採用/Adopted]` / `[保護/Protected]` / `[補完/Supplemented]` / `[スコープ外/Out-of-scope]`（追跡先を併記する）/ `[過剰/Overreach]` / `[再提示/Re-present]`（採らず、次回の再提示に委ねる。候補の名前を書く）/ `[却下確定/Rejected]`（再提示が続いた候補を、今後は提示しない）
 
 **元プロジェクトの `docs/LEARNINGS.md` への手動マーキングは不要**。次回 `/kaizen-update-docs` 実行時に `learnings/{id}.md` へ再 sync されるため、ユーザーが元の `docs/LEARNINGS.md` に `- **Promoted**: → knowledge/...` 行を追加すれば、その後の audit で auditor が自動的にカバー済みとして検出する。
 ```

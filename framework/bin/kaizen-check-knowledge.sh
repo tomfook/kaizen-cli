@@ -395,12 +395,14 @@ fi
 # the script may run again after the entry was written. An entry of the
 # cross-project review (target projects/learnings/) is not one either: that
 # pass does not look at the files listed here, and taking its date would hide
-# every change made before it.
+# every change made before it. The same holds for the entry of a one-file
+# audit (target ending in .md): it did not look at the rest of the tree.
 ledger_origin() {
     awk -v t="$TODAY_YMD" '
         /^[ \t]*(```|~~~)/ { inf = !inf; next }
         !inf && /^### [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/ {
             if (index($0, "projects/")) next
+            if ($0 ~ /\.md[ \t`]*$/) next
             d = substr($0, 5, 10)
             if (d < t && d > best) best = d
         }

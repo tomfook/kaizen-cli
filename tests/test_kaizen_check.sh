@@ -305,6 +305,8 @@ test_git_freshness_and_changes_since_audit() {
     echo ""
     echo "### $d5 — projects/learnings/"   # the cross-project review is not an origin
     echo ""
+    echo "### $d3 — meta/BIG.md"           # neither is the audit of one file
+    echo ""
     echo "### $d20 — meta/"
     echo ""
     echo "### $d40 — meta/"
