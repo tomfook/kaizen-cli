@@ -151,7 +151,7 @@ Kaizen-CLI ships four skills, symlinked into `.claude/skills/` by `/kaizen-init-
 |-------|-----------|---------|
 | `kaizen-init-project` | `/kaizen-init-project` (manual) | Project initialization — see [QUICKSTART.md](./QUICKSTART.md) |
 | `kaizen-reflect-learning` | `/kaizen-reflect-learning` (manual) | Reflecting a session's learnings into `knowledge/` — a skill directory, so that its two subagents read the judgment criteria without the main flow |
-| `kaizen-editing-knowledge` | auto (when editing `knowledge/` or `.claude/skills/`) | Guardrails for editing in a symlinked environment (reference checks, SSOT) |
+| `kaizen-editing-knowledge` | auto (when editing `knowledge/` or `.claude/skills/`) | Guardrails for editing in a symlinked environment: checks before and after an edit, SSOT. Conditional steps live in supporting files that are read only when their condition holds — delete / move / merge / split, file operations and failed edits, and a guide for building your own skills (`SKILL_DEVELOPMENT.md`) |
 | `kaizen-committing-project` | auto (on commit requests) | Commit quality checks — Conventional Commits, secret scanning, symlink-safe staging, registry sync and drift check, a look at what was staged, and a commit that names its paths. Steps that only some changes need (renames, untracking, split commits, branch choice) are in its supporting file `COMMIT_CASES.md` |
 
 ---
@@ -164,6 +164,7 @@ Things to keep in mind when adding your own skills or commands to coexist with K
 - **Avoid the kaizen- prefix**: Use a different prefix for your own skills and commands to prevent name collisions
 - **When referencing knowledge/**: Use project-root-relative paths (e.g., `knowledge/path/to/FILE.md`). Relative paths like `../../../` will break in symlink environments
 - **Do not embed detailed knowledge in skills**: Place it in knowledge/ and use reference links from skills (SSOT)
+- **How to structure a skill that grows**: the patterns Kaizen-CLI's own skills use — a skeleton read every time, supporting files with a stated reading condition, subagents with an input contract, and a checklist for a new skill — are in `.claude/skills/kaizen-editing-knowledge/SKILL_DEVELOPMENT.md`
 
 ---
 

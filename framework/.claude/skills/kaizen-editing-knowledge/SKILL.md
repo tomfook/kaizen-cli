@@ -3,7 +3,8 @@ name: kaizen-editing-knowledge
 description: >-
   Applied when editing files under knowledge/ or .claude/skills/.
   Must auto-activate whenever these directory paths are part of the operation.
-  Provides guardrails for safe operations in symlinked environments: reference checks on delete/move, SSOT verification.
+  Provides guardrails for safe operations in symlinked environments: checks before and after an edit,
+  SSOT verification, and supporting files for delete/move/merge/split, file operations, and skill development.
 ---
 
 # kaizen-editing-knowledge
@@ -12,9 +13,18 @@ knowledge/ディレクトリやskills/編集時のチェックリスト。
 
 ## このSkillの範囲
 
-**含まれる情報**: knowledge/やskills/のファイルを編集するたびに確認すべきチェック項目
+**含まれる情報**: knowledge/やskills/のファイルを編集するたびに確認するチェック項目
 
-**含まれない情報**: ファイル操作の詳細手順（必要時に参照ファイルを読む）
+**含まれない情報**: 特定の作業のときだけ要る手順と、各チェックの理由。次の分冊にあり、条件が成立したら読む:
+
+| 分冊 | 読む条件（成立したら、作業の前に Read する） |
+|---|---|
+| [DELETION_MOVE.md](DELETION_MOVE.md) | ファイル・節を削除／移動／改名する。節を集約・圧縮・分割・再分類する |
+| [FILE_OPERATIONS.md](FILE_OPERATIONS.md) | knowledge/ を手動でコミットする。`git rm` / `git mv` を使う。Edit が拒否された。長い文・表・見出しを Edit で書き換える。スクリプトや Bash でファイルを書き換える。バックアップを取る |
+| [SKILL_DEVELOPMENT.md](SKILL_DEVELOPMENT.md) | スキルを新しく作る・分冊に分ける。分冊構成のスキルへ追記する。サブエージェントへ委譲する構成にする |
+| [RATIONALE.md](RATIONALE.md) | チェックの理由・実例を確かめたい（チェックの作業中は読まなくてよい） |
+
+**作業の冒頭で、上の表を上から順に判定し**、当たった分冊を読んでから作業に入る。条件つきの手順は、読まれなければ無いのと同じである。
 
 ---
 
@@ -25,8 +35,14 @@ Glob ツールはシンボリンク先を辿れないため、knowledge/ 配下�
 
 - [ ] プロジェクト固有情報を含めていないか？（一般化すること）
   - **注意**: 技術やサービス名で一般化できそうに見えても、特定プロジェクトのワークフロー内でしか使わないなら、それはプロジェクト固有情報。プロジェクトの`docs/`に配置すること。
+- [ ] 個人固有情報（メールアドレス、個人のフォルダ名、端末固有の絶対パス）を含めていないか？ 誰が使っても成り立つ内容だけを書く
+- [ ] 編集するファイルに、編集規約・同期構造が無いか？ `knowledge/projects/` は派生物で、書くのは `kaizen-registry.sh` だけである（手で直した内容は、次の同期で上書きされる。直すのはプロジェクト側の `docs/`）
+- [ ] 既存の記述を別のファイルへ転記・要約する前に、その記述自体を確かめたか？（転記は誤りの複製で、元を訂正しても複製先は追随しない。参照で済むなら転記しない）対策・推奨は再現して確かめてから書く。検証の正解は、検証される側と別の手段で出す。合計・件数は手で足さず、機械で出す → なぜ: RATIONALE.md §3
+- [ ] 検証中の暫定情報を書いていないか？（反映するのは、検証が済んだ安定した状態）
 - [ ] バックアップファイルをknowledge/内に作成していないか？（プロジェクトローカルの`backups/`に配置）
 - [ ] ファイル末尾に `**Last updated**:` 行がある場合、日付を今日に更新したか？
+- [ ] 追記先のスキルが分冊構成（冒頭に「分冊｜読む条件」の表がある）なら、骨格ではなく、該当する分冊へ追記したか？
+- [ ] Edit の `old_string` は、打ち直さず実ファイルからコピーしたか？（`new_string` の誤りは拒否されない。書いたあとで読み返す）
 
 ---
 
@@ -42,58 +58,22 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" <file> '<見出�
 
 - [ ] 書き込み後に、編集した節全体を上のコマンドで抽出して読み返したか？（旧本文の残り・重複した段落が無いこと）
 
-使い方:
+- オプション: `--subtree`（下位見出しも含める）、`--list <file>`（見出しの一覧）、`--bytes <file>`（節ごとのバイト数）
+- 見出し名は `#` なしで渡す（固定文字列の**全体一致**。`§` 参照の文字列をそのまま渡せる）。終了コード `1`〜`3`（見出しなし・複数一致・引数の誤り）のときは抽出結果が無い — **空の出力を「節が空だった」と読まない**
+- knowledge/ 以外のファイル（プロジェクトの `docs/`、`CLAUDE.md`）でも使う
 
-| やりたいこと | 呼び方 |
-|---|---|
-| 節の本文だけ（下位見出しの手前まで） | `<file> '<見出し名>'` |
-| 下位見出しも含めて | `--subtree <file> '<見出し名>'` |
-| 見出しの一覧（行番号つき） | `--list <file>` |
-| どの節が重いか（節ごとのバイト数） | `--bytes <file>` |
+**禁止**: その場で awk の行範囲を組むこと（コードフェンス内の `#` 行や前方一致する見出しで、**エラーを出さずに**途中までの結果や空を返す）。
 
-- 見出し名は `#` を付けずに本文だけを渡す。固定文字列の**全体一致**（前方一致・部分一致はしない）で、見出しレベルとバッククォートの有無は問わない（`§` 参照の文字列をそのまま渡せる）
-- 終了コード: `0` = 1 件一致 / `1` = 見出しなし（部分一致する見出しを stderr に列挙）/ `2` = 複数一致（行番号を列挙）/ `3` = 引数・ファイルの誤り。`1`〜`3` のときは抽出結果が無いので、**空の出力を「節が空だった」と読まない**
-- 対象は knowledge/ に限らない。プロジェクトの `docs/` や `CLAUDE.md` でも同じ
-- 全文を Read できない大きさのファイルから 1 節だけ読むときも、この道具を使う
+### スクリプトで書き換えたら、差分を読む
 
-**禁止**: その場で awk の行範囲（`awk '/^## 見出し/,/^## /'` 等）を組むこと。コードフェンス内の `#` 行・前方一致する別の見出し・見出し中の記号（`(` `[` `+` `|` 等）で、**エラーを出さずに**途中までの結果や空を返す。
+- [ ] スクリプト（`sed` / `python`）で一括置換したら、書き込み後に `git diff` を読む（Edit と違い、0 件の置換も打ち間違いもエラーなしで通る） → なぜ: RATIONALE.md §2
+- [ ] Bash やスクリプトで書いた直後に同じファイルを Edit するなら、先に Read し直す（手元の内容は、書き換える前のものである）
 
 ---
 
-## 削除・移動前チェック
+## 参照の書き方
 
-### 参照確認（必須）
-
-```bash
-grep -r "FILENAME.md" knowledge/ .claude/skills/
-```
-
-- [ ] 削除対象への参照を `knowledge/` と `.claude/skills/` の両方で検索したか？
-- [ ] 参照箇所を新しいリンク先に修正したか？
-
-### 転記確認（必須）
-
-- [ ] 削除する情報の転記先を検討したか？
-- [ ] 転記が必要な場合、**転記してから削除**したか？
-
-**禁止**: 転記確認なしの情報削除
-
-### セクション集約・圧縮時の追加チェック
-
-ファイルを残したまま既存セクションを**集約・圧縮**（H2/H3 の統廃合・SSOT 化、内容の圧縮や別セクションへの統合）した場合、移動・削除と同等の参照陳腐化が起きる。**特に他スキルやコマンドが「ファイル名 + 行番号」で参照していると、行番号が無音で陳腐化する**。
-
-- [ ] 集約・圧縮対象のセクション見出し名で参照を検索
-  ```bash
-  grep -rn '<旧見出し名>' knowledge/ .claude/skills/ .claude/commands/ .claude/agents/
-  ```
-- [ ] 行番号付き参照を検索（陳腐化リスク最大）
-  ```bash
-  grep -rnE '<旧ファイル名>.*L[0-9]+' knowledge/ .claude/skills/ .claude/commands/ .claude/agents/
-  ```
-- [ ] 集約対象に含まれていたキーワード（手順名・契約値・規約名等）でも検索
-- [ ] ヒットした参照箇所が新しい場所（集約後のセクション or SSOT）を指すように更新済みか確認
-
-> コミット前の最終ゲートとして [`kaizen-committing-project` § 参照陳腐化スキャン](../kaizen-committing-project/SKILL.md) でも同種の確認を行う。本セクションは編集タイミングでの細粒度チェックとして位置づけ、コミット時の漏れ拾いと併用する。
+節を指す参照は `` `パス/ファイル名.md § 見出し名` `` の形で、**ファイル名を省かず、見出し名は全体を**書く（「同 § X」は機械照合に載らず、誤っていても検出されない）。規約の全体は `knowledge/meta/DOCUMENTATION_GUIDELINES.md` の「Checkable References」。
 
 ---
 
@@ -102,7 +82,13 @@ grep -r "FILENAME.md" knowledge/ .claude/skills/
 サブエージェント（Explore等）や Bash 出力を後段の判断材料（記録・コミット・昇格・分類）に使う場合:
 
 - [ ] 要約だけでなく**本文を自分で Read** してから使ったか？（要約のみだと報告書に明記された情報を見落とす）
-- [ ] サブエージェントの**否定的事実報告**（「knowledge/ に記載が無い」「該当ファイルは存在しない」等）を根拠に記録・コミット・昇格する前に、自分で `grep -rn` / Read して**実体確認**したか？ 否定報告は肯定報告以上に誤りやすい。特に `grep -r knowledge/` は symlink を黙って取りこぼすため `bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" <kw>...` で再確認する（knowledge/ の実体と、配布物の skills / commands / agents を走査する。0 件になる原因の一覧: `.claude/skills/kaizen-reflect-learning/CRITERIA.md § knowledge/ の検索方法`。実例: サブエージェントの「未記載」報告を信じたが実在し、誤った昇格をコミットした）。
+- [ ] サブエージェントの**否定的事実報告**（「knowledge/ に記載が無い」等）を根拠に記録・コミット・昇格する前に、自分で検索・Read して**実体確認**したか？ `knowledge/` の検索は `bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" <kw>...` で行う（素の再帰 grep は symlink を黙って取りこぼす。0 件の読み方: `.claude/skills/kaizen-reflect-learning/CRITERIA.md § knowledge/ の検索方法`） → なぜ: RATIONALE.md §4
+
+---
+
+## ユーザー指摘への対応原則
+
+同種の指摘を 2 回受けたら、個別の修正で済ませず、共通する根本原因を特定してから次の修正に進む（1 回目で原因まで戻っていれば、2 回目は起きない） → なぜ: RATIONALE.md §5
 
 ---
 
@@ -110,6 +96,8 @@ grep -r "FILENAME.md" knowledge/ .claude/skills/
 
 - [ ] 追加する情報は既に他ファイルに存在しないか？
 - [ ] 存在する場合、参照リンクで誘導する形にしたか？
+- [ ] **スキル間の重複**: skills/ に新しいファイルを作るとき、ほかのスキルに同名・同テーマのファイルが無いか？（上の検索スクリプトで引く）共通の内容は `knowledge/` に置き、各スキルからは参照する
+- [ ] **スキル本体とテンプレートの二重定義**: 書き方の仕様は説明文書に一本化し、テンプレートは見出しと記入欄だけにする → なぜ: RATIONALE.md §6
 
 ---
 
@@ -117,6 +105,7 @@ grep -r "FILENAME.md" knowledge/ .claude/skills/
 
 | 禁止 | 理由 |
 |------|------|
+| 読む条件に当たるのに、分冊を読まずに作業する | 条件つきのチェックが素通りになる（分冊に分けたことの代償が出る） |
 | 参照確認なしの削除・移動 | リンク切れが全プロジェクトに影響 |
 | 転記確認なしの情報削除 | 情報損失 |
 | knowledge/内へのバックアップ配置 | 全プロジェクトにsymlink経由で影響 |
@@ -124,12 +113,7 @@ grep -r "FILENAME.md" knowledge/ .claude/skills/
 
 ---
 
-## 詳細ガイド
-
-- **ファイル操作（git、symlink）** → [FILE_OPERATIONS.md](FILE_OPERATIONS.md)
-- **ドキュメント管理ルール** → `knowledge/meta/DOCUMENTATION_GUIDELINES.md`
-
----
+> **追記規約**: 今後の知見は、該当する分冊へ追記する（置き場所の決め方は SKILL_DEVELOPMENT.md）。長い説明は RATIONALE.md に置き、このファイルには、毎回確認するチェックと理由の一句、「→ なぜ: RATIONALE.md §n」だけを置く（発動のたびに全文が読まれる）。
 
 ## 関連スキル
 
