@@ -1,0 +1,541 @@
+#!/bin/bash
+# Tests for the commit skill (kaizen-committing-project): what it says every
+# time, where it sends the reader for a special case, and the facts about git
+# its rules rest on.
+# Usage: bash tests/test_commit_skill.sh
+#
+# The skill is read by a model, so most of what is fixed here is wording: the
+# order of the steps, the form of the commit command, and the table that tells
+# when a section of the supporting file must be read (a section without a
+# condition in SKILL.md is never read).
+#
+# The second half runs git in throwaway repositories. Every rule of the skill
+# that says "git does X" is reproduced there: a commit without paths takes what
+# another session staged, a renamed file needs both of its paths, a path given
+# to `git commit` is taken from the work tree and not from the index. A rule
+# that rests on a fact nobody checked is how a wrong recipe gets distributed.
+
+source "$(cd "$(dirname "$0")" && pwd)/helper.sh"
+
+SKILL_DIR="$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-committing-project"
+SKILL="$SKILL_DIR/SKILL.md"
+CASES="$SKILL_DIR/COMMIT_CASES.md"
+UPDATE_DOCS="$KAIZEN_CLI_DIR/framework/.claude/commands/kaizen-update-docs.md"
+EXTRACT="$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh"
+
+export GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_NOSYSTEM=1
+
+# --- Helpers ---
+
+# section <file> <heading> — the body of one section, lower headings included
+section() { bash "$EXTRACT" --subtree "$1" "$2"; }
+
+# line_of <text> <fixed string> — the number of the first line that contains it (empty when none)
+line_of() { grep -nF -- "$2" <<<"$1" | head -1 | cut -d: -f1; }
+
+# in_order <text> <first> <second>
+in_order() {
+  local a b
+  a="$(line_of "$1" "$2")"
+  b="$(line_of "$1" "$3")"
+  if [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; then return 0; fi
+  echo "  FAIL: '$2' should come before '$3' (lines: '${a:-none}', '${b:-none}')"
+  return 1
+}
+
+# run_in <cwd> <command...> — sets OUT (stdout + stderr) and RC
+run_in() {
+  local dir="$1"
+  shift
+  RC=0
+  OUT=$(cd "$dir" && "$@" 2>&1) || RC=$?
+}
+
+has() { assert_output_contains "$OUT" "$1" "${2:-output should contain '$1'}"; }
+lacks() { assert_output_not_contains "$OUT" "$1" "${2:-output should not contain '$1'}"; }
+rc_is() {
+  if [ "$RC" -eq "$1" ]; then return 0; fi
+  echo "  FAIL: exit code $RC (want $1)"
+  printf '%s\n' "$OUT" | sed 's/^/    | /'
+  return 1
+}
+rc_is_not_0() {
+  if [ "$RC" -ne 0 ]; then return 0; fi
+  echo "  FAIL: exit code 0 (want a failure)"
+  printf '%s\n' "$OUT" | sed 's/^/    | /'
+  return 1
+}
+
+# new_repo <name> — a repository with three committed files; sets R
+new_repo() {
+  R="$TEST_HOME/$1"
+  mkdir -p "$R"
+  (
+    cd "$R"
+    git init -q . >/dev/null 2>&1
+    printf 'one\n' > mine.txt
+    printf 'one\n' > theirs.txt
+    printf 'l1\nl2\nl3\nl4\nl5\nl6\n' > old.md
+    git add mine.txt theirs.txt old.md
+    git commit -q -m 'chore: base' -- mine.txt theirs.txt old.md
+  )
+}
+
+# committed <repo> — name and status of what the last commit holds, on one line
+committed() { (cd "$1" && git show --name-status --format= -M HEAD | tr '\t\n' ' ;'); }
+
+# status_of <repo> — `git status --short`, on one line
+status_of() { (cd "$1" && git status --short | tr '\n' ';'); }
+
+# commit_from_stdin <repo> <path...> — the form of the example in the skill
+commit_from_stdin() {
+  local dir="$1"
+  shift
+  (cd "$dir" && git commit -q -F - -- "$@" <<'MSG'
+feat(api): the subject line
+
+The body says why.
+MSG
+  )
+}
+
+# ============================================================
+# What the skill says
+# ============================================================
+
+# --- Test 1: the commit command names its paths ---
+test_commit_form() {
+  local test_name="form: the examples commit with -- <paths>, and the message comes from stdin or a file"
+  setup_test_env "$test_name"
+  local ok=0 run
+
+  assert_file_contains "$SKILL" "git commit -F - -- <paths> <<'EOF'" || ok=1
+  assert_file_contains "$SKILL" 'git commit -F <message-file> -- <paths>' || ok=1
+  if grep -nF 'git commit -m "$(cat' "$SKILL" "$CASES" >/dev/null 2>&1; then
+    echo "  FAIL: the old form (message in a command substitution, no paths) is still there"
+    ok=1
+  fi
+
+  run="$(section "$SKILL" 'コミット実行')" || ok=1
+  assert_output_contains "$run" "- [ ] **パスを付けてコミットする**: \`git add\` に渡したのと同じパスを、\`--\` のあとに並べる。" || ok=1
+  assert_output_contains "$run" "パスを付けない \`git commit\` は、ステージされているものをすべて確定する" || ok=1
+  assert_output_contains "$run" "- [ ] **メッセージは、標準入力（HEREDOC）かファイルで渡す**" || ok=1
+  assert_output_contains "$run" "ファイルに書いて渡す — 本文の中に終端語と同じ行があると、メッセージはそこで切れ、残りの行はコマンドとして実行される" || ok=1
+  assert_output_contains "$run" "- オプションは \`--\` の前に置く。" || ok=1
+  assert_output_contains "$run" "- 新しいファイルも、先に \`git add\` する。" || ok=1
+
+  # After the commit: three commands, and what each is read for.
+  assert_output_contains "$run" "- [ ] **コミット後に確認する**:" || ok=1
+  for item in 'git show --stat --format= HEAD' 'git log -1 --format=%B' 'git status --short'; do
+    assert_output_contains "$run" "  $item" "the check after the commit should run '$item'" || ok=1
+  done
+  assert_output_contains "$run" "1 行目が件名になっているか（\`git status\` は、メッセージが壊れていても何も出さない）" || ok=1
+  assert_output_contains "$run" "残っていれば、パスから漏れている" || ok=1
+
+  # The table of prohibitions carries the same rule, with its one exception.
+  assert_file_contains "$SKILL" "| **パスを付けない \`git commit\`** |" || ok=1
+  assert_file_contains "$SKILL" "唯一の例外は、\`.claude/skills/kaizen-committing-project/COMMIT_CASES.md § ステージした版と作業ツリーの版が違うファイル\` の手順 |" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 2: what is staged is looked at, and the look feeds the message ---
+test_stage_and_look() {
+  local test_name="stage: what was staged is listed and read before the message is written, and an edit after it starts over"
+  setup_test_env "$test_name"
+  local ok=0 body stage msg
+
+  body="$(cat "$SKILL")"
+  in_order "$body" "## コミット前チェックリスト" "## ステージと確認" || ok=1
+  in_order "$body" "## ステージと確認" "## コミットメッセージ生成チェック" || ok=1
+  in_order "$body" "## コミットメッセージ生成チェック" "## コミット実行" || ok=1
+
+  stage="$(section "$SKILL" 'ステージと確認')" || ok=1
+  assert_output_contains "$stage" "上から順に行う。" || ok=1
+  assert_output_contains "$stage" "- [ ] **ステージ**: \`git add <paths>\` は個別ファイル指定（\`git add -A\` / \`git add .\` は使わない）。出力を捨てない" || ok=1
+  assert_output_contains "$stage" "- [ ] **ステージしたものを見る**: 見るのは、編集したときの記憶ではなく、ステージした結果である" || ok=1
+  assert_output_contains "$stage" "  git diff --cached --name-status" || ok=1
+  assert_output_contains "$stage" "  git diff --cached -- <paths>" || ok=1
+  assert_output_contains "$stage" "**今回編集したファイルがすべてあるか**（無ければ、ステージが漏れている）" || ok=1
+  assert_output_contains "$stage" "**今回の範囲に無いファイルがあるか**" || ok=1
+  assert_output_contains "$stage" "同じファイルに前から残っていた未コミットの変更（以前の作業の残り、ほかのセッションが書いた行）は、ここにしか出ない" || ok=1
+  assert_output_contains "$stage" "自分のものでない行があれば、そのファイルはコミットせず、ユーザーに伝える" || ok=1
+  assert_output_contains "$stage" "**メッセージ本文に書くファイル名と件数は、1 つ目の出力から写す**" || ok=1
+  assert_output_contains "$stage" "- [ ] **このあとで編集したら、ステージからやり直す**: パスを付けたコミットは、ステージした版ではなく、作業ツリーのいまの内容をコミットする。" || ok=1
+  in_order "$stage" "- [ ] **ステージ**:" "- [ ] **ステージしたものを見る**:" || ok=1
+
+  # Before anything is staged: what another session staged is recognised and left alone.
+  assert_file_contains "$SKILL" "- [ ] \`git status --short\` で変更対象を確認。**1 列目に印のあるファイル（既にステージされている変更）が、自分でステージしたものかを見る**。" || ok=1
+  assert_file_contains "$SKILL" "触らない（ステージから外すこともしない）。" || ok=1
+
+  msg="$(section "$SKILL" 'コミットメッセージ生成チェック')" || ok=1
+  assert_output_contains "$msg" "- [ ] body に書く件数と「含めた」「除いた」は、\`git diff --cached --name-status\` の出力と照合する。行数・サイズは、実行したコマンドの出力から写す（「約」で丸めた推定を書かない）" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 3: the reference scan runs for every commit and its zero is read ---
+test_reference_scan() {
+  local test_name="reference scan: it is not chosen by the kind of change, 'refs_total=' is read before 'fired=none', and a correction passes --term"
+  setup_test_env "$test_name"
+  local ok=0
+
+  assert_file_contains "$SKILL" "変更の種類を見て、実行するかどうかを決めない — 何を探すかは、スクリプトが差分から決める" || ok=1
+  assert_file_contains "$SKILL" "ソースコードの行が増減すれば、\`ファイル名:行番号\` の形の参照がずれる" || ok=1
+  assert_file_contains "$SKILL" "  - **\`fired=none\` を読む前に、\`refs_total=\` を見る**: その行の \`scanned N file(s)\` が、今回編集した \`docs/\` 配下と \`CLAUDE.md\` の数と合っているか。" || ok=1
+  assert_file_contains "$SKILL" "\`refs_total=\` の行が無い回と、\`d4=not-run\`・\`changed=0\` の回は「問題なし」ではなく、参照を判定していない。" || ok=1
+  assert_file_contains "$SKILL" "  - 参照を判定するのは、\`docs/\` 配下と \`CLAUDE.md\` に書いたものだけである。" || ok=1
+  assert_file_contains "$SKILL" "  - **既存の記述を訂正・撤回・限定した変更**なら、\`--term <旧い記述の語>\` を足す（複数可）。渡すのは、消した側の値・名前である。" || ok=1
+
+  # The skill does not bring a second gate: one script, read in one place.
+  if grep -nF -- '--staged' "$SKILL" "$CASES" >/dev/null 2>&1; then
+    echo "  FAIL: the skill should not add a second reference gate (--staged); kaizen-ref-grep.py judges the same lines"
+    ok=1
+  fi
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 4: every special case has a condition in SKILL.md, and every condition a section ---
+test_cases_table() {
+  local test_name="cases: each row of the table points at a section of COMMIT_CASES.md that exists, and no section is left without a row"
+  setup_test_env "$test_name"
+  local ok=0 table heading n_rows=0 n_sections=0 listing
+
+  assert_file_contains "$SKILL" "| [COMMIT_CASES.md](COMMIT_CASES.md) | 「コミット前チェックリスト」の「条件つきの確認」の表の、どれかに当たる |" || ok=1
+  assert_file_contains "$SKILL" "- No（特定の変更のときだけ要る） → [COMMIT_CASES.md](COMMIT_CASES.md) に節を足し、読む条件を「条件つきの確認」の表に 1 行足す（条件がこのファイルに無い節は、読まれない）" || ok=1
+  assert_file_contains "$SKILL" "- [ ] **条件つきの確認**: 今回の変更が次のどれかに当たるなら、その節を読んでから進む" || ok=1
+
+  # Rows of the table -> sections.
+  table="$(grep -F '| `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § ' "$SKILL" || true)"
+  while IFS= read -r heading; do
+    [ -n "$heading" ] || continue
+    n_rows=$((n_rows + 1))
+    if ! bash "$EXTRACT" "$CASES" "$heading" >/dev/null 2>&1; then
+      echo "  FAIL: the table names '§ $heading', and COMMIT_CASES.md has no such section"
+      ok=1
+    fi
+  done < <(sed -n 's/.*COMMIT_CASES\.md § \(.*\)` |$/\1/p' <<<"$table")
+
+  # Sections -> rows of the table.
+  listing="$(bash "$EXTRACT" --list "$CASES")" || ok=1
+  while IFS= read -r heading; do
+    [ -n "$heading" ] || continue
+    n_sections=$((n_sections + 1))
+    assert_output_contains "$table" "COMMIT_CASES.md § $heading\` |" \
+      "the section '$heading' of COMMIT_CASES.md has no row in the table of SKILL.md, so nobody is told to read it" || ok=1
+  done < <(sed -n 's/^.*[[:space:]]## \(.*\)$/\1/p' <<<"$listing")
+
+  if [ "$n_rows" -lt 1 ] || [ "$n_rows" -ne "$n_sections" ]; then
+    echo "  FAIL: rows in the table: $n_rows, sections in COMMIT_CASES.md: $n_sections (want the same number, at least 1)"
+    printf '%s\n' "$listing" | sed 's/^/    | /'
+    ok=1
+  fi
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 5: the supporting file gives the commands the tests below run ---
+test_cases_wording() {
+  local test_name="cases: the supporting file carries the recipes and their reasons"
+  setup_test_env "$test_name"
+  local ok=0 part
+
+  part="$(section "$CASES" '追記だけのはずの変更')" || ok=1
+  assert_output_contains "$part" "git diff --cached --numstat -- <paths>" || ok=1
+  assert_output_contains "$part" "**2 列目（削除行数）がすべて \`0\`** なら、追記だけである" || ok=1
+  assert_output_contains "$part" "Markdown の箇条書き（\`- \` で始まる行）の削除が落ちる" || ok=1
+
+  part="$(section "$CASES" '挙動を変えないはずの変更')" || ok=1
+  assert_output_contains "$part" "- **テストを増やす変更は、別のコミットに分ける**。" || ok=1
+  assert_output_contains "$part" "件数は、テストランナーの集計の行から写す（数えない）。" || ok=1
+
+  part="$(section "$CASES" 'docs に足したコマンド')" || ok=1
+  assert_output_contains "$part" "\`bash -n <一時ファイル>\` に通す" || ok=1
+  assert_output_contains "$part" "プレースホルダを仮の値に置き換えてから通す" || ok=1
+
+  part="$(section "$CASES" 'リネーム・移動・削除を含むコミット')" || ok=1
+  assert_output_contains "$part" "git add <new> <other-changed-files>" || ok=1
+  assert_output_contains "$part" "git commit -F <message-file> -- <old> <new> <other-changed-files>" || ok=1
+  assert_output_contains "$part" "| \`git add\` | **渡さない** |" || ok=1
+  assert_output_contains "$part" "| \`git commit\` | **渡す** |" || ok=1
+  assert_output_contains "$part" "- \`git add\` の出力を \`2>/dev/null\` で捨てない。" || ok=1
+
+  part="$(section "$CASES" 'ステージした版と作業ツリーの版が違うファイル')" || ok=1
+  assert_output_contains "$part" "このパスを付けてコミットすると、削除が**黙って消える**。" || ok=1
+  assert_output_contains "$part" "1. \`git diff --cached --name-status\` を実行し、ステージされているのが、その削除だけであることを確かめる" || ok=1
+  assert_output_contains "$part" "3. \`git ls-files <file>\` が何も返さないことを確かめる" || ok=1
+  assert_output_contains "$part" "自分のものでなければ、コミットせず、ユーザーに伝える。" || ok=1
+
+  part="$(section "$CASES" 'コミットを分ける')" || ok=1
+  assert_output_contains "$part" "- **境界は、編集を始める前に決める**。" || ok=1
+  assert_output_contains "$part" "\`.claude/commands/kaizen-update-docs.md § Step 3: 更新提案を一括表示\`" || ok=1
+  assert_output_contains "$(bash "$EXTRACT" "$UPDATE_DOCS" 'Step 3: 更新提案を一括表示' 2>&1)" "**コミットを分けるなら、ここで決める**" \
+    "the words the supporting file quotes should be in Step 3 of the command" || ok=1
+
+  part="$(section "$CASES" 'ブランチ')" || ok=1
+  assert_output_contains "$part" "git log --oneline -20 --first-parent" || ok=1
+  assert_output_contains "$part" "3. 判断がつかなければ、ブランチを切る" || ok=1
+  assert_output_contains "$part" "その旨を報告に 1 行書く" || ok=1
+
+  # The supporting file does not tell its reader to push either.
+  if grep -nF 'git push' "$CASES" >/dev/null 2>&1; then
+    echo "  FAIL: the supporting file should not carry a 'git push' line"
+    ok=1
+  fi
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 6: the user-facing documents describe the skill, in both languages ---
+test_docs_both_languages() {
+  local test_name="docs: DESIGN_PRINCIPLES and CUSTOMIZATION describe the commit with paths and the supporting file, in both languages"
+  setup_test_env "$test_name"
+  local ok=0 d="$KAIZEN_CLI_DIR/docs"
+
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" \
+    "The commit skill (\`kaizen-committing-project\`) holds a project's own repository to the same rule" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "the commit carries \`-- <paths>\`" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "a table in \`SKILL.md\` says when to read which section" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" \
+    "コミット用のスキル（\`kaizen-committing-project\`）は、プロジェクト自身のリポジトリにも同じ規則を当てる。" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "コミットには \`-- <paths>\` を付け" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "どの節をいつ読むかは \`SKILL.md\` の表が決める" || ok=1
+  assert_file_contains "$d/CUSTOMIZATION.md" "a look at what was staged, and a commit that names its paths." || ok=1
+  assert_file_contains "$d/CUSTOMIZATION.md" "are in its supporting file \`COMMIT_CASES.md\` |" || ok=1
+  assert_file_contains "$d/CUSTOMIZATION.ja.md" "ステージしたものの確認・パスを付けたコミット。" || ok=1
+  assert_file_contains "$d/CUSTOMIZATION.ja.md" "は、分冊 \`COMMIT_CASES.md\` にある |" || ok=1
+
+  # The description that decides when the skill is loaded names the rule as well.
+  assert_file_contains "$SKILL" "registry sync before commit, and a commit that names its paths." || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# ============================================================
+# What git does (the facts the rules rest on)
+# ============================================================
+
+# --- Test 7: a commit without paths takes what another session staged ---
+test_git_pathless_commit() {
+  local test_name="git: a commit without paths takes what another session staged; with paths it does not, and the message from stdin is intact"
+  setup_test_env "$test_name"
+  local ok=0
+
+  new_repo sweep
+  printf 'two\n' >> "$R/theirs.txt"; (cd "$R" && git add theirs.txt)      # another session
+  printf 'two\n' >> "$R/mine.txt";   (cd "$R" && git add mine.txt)
+  run_in "$R" git commit -q -m 'feat: mine only'
+  rc_is 0 || ok=1
+  OUT="$(committed "$R")"
+  has "M mine.txt" || ok=1
+  has "M theirs.txt" "without paths, the file another session staged is in the commit" || ok=1
+
+  new_repo named
+  printf 'two\n' >> "$R/theirs.txt"; (cd "$R" && git add theirs.txt)
+  printf 'two\n' >> "$R/mine.txt";   (cd "$R" && git add mine.txt)
+  run_in "$TEST_HOME" commit_from_stdin "$R" mine.txt
+  rc_is 0 || ok=1
+  OUT="$(committed "$R")"
+  has "M mine.txt" || ok=1
+  lacks "theirs.txt" "with paths, the file another session staged stays out" || ok=1
+  OUT="$(status_of "$R")"
+  has "M  theirs.txt;" "what the other session staged is still staged, untouched" || ok=1
+  run_in "$R" git log -1 --format=%B
+  if [ "$(printf '%s\n' "$OUT" | head -1)" != "feat(api): the subject line" ]; then
+    echo "  FAIL: the first line of the message should be the subject"
+    printf '%s\n' "$OUT" | sed 's/^/    | /'
+    ok=1
+  fi
+  has "The body says why." || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 8: options after --, files never added, a message file ---
+test_git_command_form() {
+  local test_name="git: an option after -- is read as a path, an untracked file named in the commit is refused, a message file keeps its backticks"
+  setup_test_env "$test_name"
+  local ok=0
+
+  new_repo late
+  printf 'two\n' >> "$R/mine.txt"; (cd "$R" && git add mine.txt)
+  run_in "$R" git commit -q -- mine.txt -m 'feat: late option'
+  rc_is_not_0 || ok=1
+  has "pathspec '-m' did not match" || ok=1
+
+  new_repo fresh
+  printf 'x\n' > "$R/fresh.txt"
+  run_in "$R" git commit -q -m 'feat: fresh' -- fresh.txt
+  rc_is_not_0 || ok=1
+  has "pathspec 'fresh.txt' did not match" || ok=1
+
+  new_repo msgfile
+  printf 'two\n' >> "$R/mine.txt"
+  printf '%s\n' 'fix: from a file' '' 'The body has `backticks` and $VAR.' > "$TEST_HOME/msg.txt"
+  (cd "$R" && git add mine.txt)
+  run_in "$R" git commit -q -F "$TEST_HOME/msg.txt" -- mine.txt
+  rc_is 0 || ok=1
+  run_in "$R" git log -1 --format=%B
+  has 'The body has `backticks` and $VAR.' || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 9: a rename needs both paths in the commit and only the new one in the add ---
+test_git_rename() {
+  local test_name="git: after git mv, the commit needs both paths (one leaves the deletion staged) and git add stops on the old path"
+  setup_test_env "$test_name"
+  local ok=0
+
+  new_repo new_only
+  (cd "$R" && git mv old.md new.md)
+  run_in "$R" git commit -q -m 'docs: move' -- new.md
+  rc_is 0 || ok=1
+  OUT="$(committed "$R")"
+  has "A new.md" "with the new path only, the history records an addition" || ok=1
+  lacks "old.md" || ok=1
+  OUT="$(status_of "$R")"
+  has "D  old.md;" "the deletion of the old path is left staged" || ok=1
+
+  new_repo both
+  (cd "$R" && git mv old.md new.md)
+  run_in "$R" git commit -q -m 'docs: move' -- old.md new.md
+  rc_is 0 || ok=1
+  OUT="$(committed "$R")"
+  has "old.md new.md" "with both paths, the commit is a rename" || ok=1
+  case "$OUT" in
+    R*) ;;
+    *) echo "  FAIL: the commit should be recorded as a rename (R…), got: $OUT"; ok=1 ;;
+  esac
+  if [ -n "$(status_of "$R")" ]; then
+    echo "  FAIL: nothing should be left after the commit, got: $(status_of "$R")"
+    ok=1
+  fi
+
+  # git add with the old path: the whole call stops, and the other file is not staged either.
+  new_repo add_old
+  (cd "$R" && git mv old.md new.md)
+  printf 'two\n' >> "$R/mine.txt"
+  run_in "$R" git add old.md new.md mine.txt
+  rc_is_not_0 || ok=1
+  has "pathspec 'old.md' did not match" || ok=1
+  OUT="$(status_of "$R")"
+  has " M mine.txt;" "the file given in the same call was not staged" || ok=1
+
+  # git rm: the deleted path goes into the commit.
+  new_repo removed
+  (cd "$R" && git rm -q theirs.txt)
+  run_in "$R" git commit -q -m 'chore: drop' -- theirs.txt
+  rc_is 0 || ok=1
+  OUT="$(committed "$R")"
+  has "D theirs.txt" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 10: a path given to the commit is taken from the work tree ---
+test_git_worktree_version() {
+  local test_name="git: a path given to the commit is taken from the work tree — an edit after git add goes in, and git rm --cached is lost without an error"
+  setup_test_env "$test_name"
+  local ok=0
+
+  new_repo later
+  printf 'staged\n' >> "$R/mine.txt"; (cd "$R" && git add mine.txt)
+  printf 'later\n' >> "$R/mine.txt"
+  run_in "$R" git commit -q -m 'feat: which version' -- mine.txt
+  rc_is 0 || ok=1
+  run_in "$R" git show HEAD:mine.txt
+  has "later" "the line written after git add is in the commit" || ok=1
+
+  # git rm --cached, then a commit that names the path: no error, nothing left, still tracked.
+  new_repo untrack_named
+  (cd "$R" && git rm -q --cached theirs.txt)
+  printf 'two\n' >> "$R/mine.txt"; (cd "$R" && git add mine.txt)
+  run_in "$R" git commit -q -m 'chore: untrack' -- theirs.txt mine.txt
+  rc_is 0 || ok=1
+  OUT="$(committed "$R")"
+  lacks "theirs.txt" "the deletion is not in the commit" || ok=1
+  if [ -n "$(status_of "$R")" ]; then
+    echo "  FAIL: git status should show nothing (that is why the loss goes unnoticed), got: $(status_of "$R")"
+    ok=1
+  fi
+  run_in "$R" git ls-files theirs.txt
+  has "theirs.txt" "the file is still tracked" || ok=1
+
+  # The procedure of the supporting file: alone, without paths.
+  new_repo untrack_alone
+  (cd "$R" && git rm -q --cached theirs.txt)
+  run_in "$R" git diff --cached --name-status
+  if [ "$(printf '%s' "$OUT" | tr '\t' ' ')" != "D theirs.txt" ]; then
+    echo "  FAIL: the deletion should be the only staged change, got: $OUT"
+    ok=1
+  fi
+  run_in "$R" git commit -q -m 'chore: untrack'
+  rc_is 0 || ok=1
+  OUT="$(committed "$R")"
+  has "D theirs.txt" || ok=1
+  run_in "$R" git ls-files theirs.txt
+  if [ -n "$OUT" ]; then
+    echo "  FAIL: the file should not be tracked any more, git ls-files printed: $OUT"
+    ok=1
+  fi
+  if [ ! -f "$R/theirs.txt" ]; then
+    echo "  FAIL: the file itself should still be in the work tree"
+    ok=1
+  fi
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 11: numstat sees a deleted list item, the search for "-" lines does not ---
+test_git_append_only() {
+  local test_name="git: --numstat counts a deleted Markdown list item, and the search for lines that start with one '-' misses it"
+  setup_test_env "$test_name"
+  local ok=0 missed
+
+  new_repo list
+  printf -- '- a\n- b\n' > "$R/list.md"
+  (cd "$R" && git add list.md && git commit -q -m 'docs: list' -- list.md)
+  printf -- '- a\n' > "$R/list.md"
+  printf 'three\n' >> "$R/mine.txt"
+  (cd "$R" && git add list.md mine.txt)
+  run_in "$R" git diff --cached --numstat -- list.md mine.txt
+  OUT="$(printf '%s\n' "$OUT" | tr '\t' ' ')"
+  has "0 1 list.md" "the deletion is in the second column" || ok=1
+  has "1 0 mine.txt" "an append-only file has 0 in the second column" || ok=1
+
+  missed="$(cd "$R" && git diff --cached -U0 -- list.md | grep -c '^-[^-]' || true)"
+  if [ "$missed" != "0" ]; then
+    echo "  FAIL: the old recipe was expected to miss the deleted list item (0 lines), got $missed"
+    ok=1
+  fi
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Run all tests ---
+test_commit_form
+test_stage_and_look
+test_reference_scan
+test_cases_table
+test_cases_wording
+test_docs_both_languages
+test_git_pathless_commit
+test_git_command_form
+test_git_rename
+test_git_worktree_version
+test_git_append_only
+print_results

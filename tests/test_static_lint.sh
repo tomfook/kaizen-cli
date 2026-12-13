@@ -332,8 +332,44 @@ Do not use `git add -A` or `git -C "$KAIZEN_KNOWLEDGE_DIR" commit -m x` here.
 git -C knowledge rm some-topic/OLD.md
 git -C knowledge commit -m "kaizen: named" -- some-topic/OLD.md
 git add src/app.py
-git commit -m "feat: project commit"
-echo "add -A is only text here"
+git commit -m "feat: project commit" -- src/app.py
+git commit -F - -- src/app.py docs/GUIDE.md <<'MSG'
+feat: a message on stdin that talks about git commit
+
+git commit is the first word of this line of the body, and it is text
+MSG
+git log -1 --format=%B
+echo "add -A and git commit are only text here"
+```
+EOF
+}
+mut_sweep_project_commit() {
+  cat >> "$FX/.claude/skills/kaizen-alpha/GUIDE.md" <<'EOF'
+
+```bash
+git add src/app.py
+git commit -m "feat: takes whatever is staged"
+```
+EOF
+}
+mut_sweep_after_heredoc() {
+  cat >> "$FX/.claude/commands/kaizen-cmd.md" <<'EOF'
+
+```bash
+git commit -F - -- src/app.py <<'MSG'
+feat: this body is text
+MSG
+git commit -m "fix: the next command is read again"
+```
+EOF
+}
+mut_sweep_project_commit_stdin() {
+  cat >> "$FX/.claude/commands/kaizen-cmd.md" <<'EOF'
+
+```bash
+git add src/app.py && git commit -q -F - <<'MSG'
+feat: the message is on stdin, the paths are missing
+MSG
 ```
 EOF
 }
@@ -542,7 +578,13 @@ run_case "sweeping-commit: git add . in a skill's supporting file" \
   mut_sweep_add_dot_supporting_file expect_only sweeping-commit "skills/kaizen-alpha/GUIDE.md:4"
 run_case "sweeping-commit: git -C commit without paths, across a continued line" \
   mut_sweep_bare_commit expect_only sweeping-commit "commands/kaizen-cmd.md:"
-run_case "sweeping-commit: prose, comments, named paths and project commits are allowed" \
+run_case "sweeping-commit: a project commit without paths in a skill's supporting file" \
+  mut_sweep_project_commit expect_only sweeping-commit "skills/kaizen-alpha/GUIDE.md:"
+run_case "sweeping-commit: a commit that reads its message from stdin, without paths" \
+  mut_sweep_project_commit_stdin expect_only sweeping-commit "commands/kaizen-cmd.md:"
+run_case "sweeping-commit: the command after a here-document is read again" \
+  mut_sweep_after_heredoc expect_only sweeping-commit "commands/kaizen-cmd.md:"
+run_case "sweeping-commit: prose, comments and commits that name their paths are allowed" \
   mut_sweep_allowed expect_clean
 
 run_case "prefix: skill without kaizen-" \

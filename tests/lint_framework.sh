@@ -26,9 +26,12 @@
 #                             script (*.sh, *.py) longer than 1500 lines
 #   bin-ref                   referenced framework/bin/ script does not exist
 #   sweeping-commit           inside a code fence of any .md under .claude/:
-#                             `git add -A` / `--all` / `.`, or `git -C <dir> commit`
-#                             without `-- <paths>`. The knowledge repository is shared;
-#                             commit through framework/bin/kaizen-knowledge-commit.sh.
+#                             `git add -A` / `--all` / `.`, or a `git commit`
+#                             (`git -C <dir> commit` included) without `-- <paths>`.
+#                             A commit without paths takes everything that is staged,
+#                             also what another session staged. The knowledge
+#                             repository is shared by every project: commit there
+#                             through framework/bin/kaizen-knowledge-commit.sh.
 #                             (Prose that says not to use them is outside a fence, and a
 #                             `#` comment line inside a fence is not a command.)
 #   pipe-grep-q               in a script under bin/ (*.sh): a pipe into `grep -q`.
@@ -268,7 +271,15 @@ while IFS= read -r file; do
   while IFS= read -r hit; do
     [ -n "$hit" ] || continue
     err sweeping-commit "${file#"$ROOT"/}:${hit%%:*}" "${hit#*:}"
-  done < <(awk '
+  done < <(awk -v q="'" '
+    # The word that ends a here-document opened on this line ("" when none).
+    # Its body is text, not commands: a commit message may say "git commit".
+    function heredoc_word(cmd,   t) {
+      if (match(cmd, "(^|[^<])<<-?[ \t]*[" q "\"]?[A-Za-z_][A-Za-z0-9_]*") == 0) return ""
+      t = substr(cmd, RSTART, RLENGTH)
+      sub("^[^<]?<<-?[ \t]*[" q "\"]?", "", t)
+      return t
+    }
     function check(cmd, n) {
       if (cmd ~ /^[ \t]*#/) return
       if (cmd !~ /git[ \t]/) return
@@ -276,17 +287,24 @@ while IFS= read -r file; do
         printf "%d:git add that stages everything — pass the files to kaizen-knowledge-commit.sh\n", n
         return
       }
-      if (cmd ~ /git[ \t]+-C[ \t]/ && cmd ~ /[ \t]commit[ \t]/ && cmd !~ /[ \t]--[ \t]/) {
-        printf "%d:git -C <dir> commit without -- <paths> — use kaizen-knowledge-commit.sh\n", n
+      if (cmd ~ /(^|[;&|(])[ \t]*git([ \t]+-C[ \t]+("[^"]*"|[^ \t]+))?[ \t]+commit([ \t]|$)/ && cmd !~ /[ \t]--([ \t]|$)/) {
+        printf "%d:git commit without -- <paths> — name the files (in knowledge/: kaizen-knowledge-commit.sh)\n", n
       }
     }
-    /^[ \t]*(```|~~~)/ { in_fence = !in_fence; buf = ""; next }
+    /^[ \t]*(```|~~~)/ { in_fence = !in_fence; buf = ""; until = ""; next }
     !in_fence { next }
+    until != "" {
+      line = $0
+      sub(/^[ \t]+/, "", line)
+      if (line == until) until = ""
+      next
+    }
     {
       line = $0
       if (buf == "") start = NR
       if (line ~ /\\[ \t]*$/) { sub(/\\[ \t]*$/, " ", line); buf = buf line; next }
       check(buf line, start)
+      until = heredoc_word(buf line)
       buf = ""
     }
   ' "$file")
