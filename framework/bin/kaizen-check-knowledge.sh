@@ -1,8 +1,16 @@
 #!/bin/bash
 # kaizen-check-knowledge.sh — Mechanical checks for knowledge/ files (Phase 1).
 #
-# Usage: bash kaizen-check-knowledge.sh [subdir]
-#   subdir: path relative to $KAIZEN_KNOWLEDGE_DIR (optional; default: whole tree)
+# Usage: bash kaizen-check-knowledge.sh [--links-only] [--since YYYY-MM-DD] [subdir]
+#   subdir        path relative to $KAIZEN_KNOWLEDGE_DIR (default: whole tree)
+#   --links-only  run only the link sections (5, 5b, 6): a quick check after
+#                 files were moved or renamed
+#   --since       origin of "changes since the last audit" (4b), instead of the
+#                 latest entry of meta/AUDIT_HISTORY.md. A real date before
+#                 today; whole-tree scan only. The growth list keeps the
+#                 ledger's origin.
+#   Arguments may come in any order. An unknown option, a second subdir, or a
+#   bad date is an error (exit 1) — never silently the default mode.
 #
 # Note: knowledge/projects/ is always excluded from scanning. The files under
 # projects/details/ and projects/learnings/ are registry data automatically
@@ -10,17 +18,42 @@
 # /kaizen-update-docs — they are not knowledge content and must not be audited.
 #
 # Checks:
-#   1. File inventory (line count, size warning)
-#   2. Freshness (days since last updated)
-#   3. Files missing a last-updated line
-#   4. INDEX.md line-count deviation (±50 lines)
-#   5. Broken relative links (within $KAIZEN_KNOWLEDGE_DIR)
-#   6. Broken anchors / section references (kaizen-check-refs.py --corpus;
-#      requires python3 and is skipped with a note if python3 is absent —
-#      keeps the script free of a hard dependency)
+#   1.  File inventory: lines, size in KB, size warnings. Two axes side by
+#       side: lines (>600 / >800) measure how much was written, bytes
+#       (>60KB / >100KB) measure what a reader has to load — a dense file
+#       stops fitting into one Read long before it reaches 600 lines. One
+#       pair of byte thresholds for every language (the conservative side).
+#       The audit ledger (meta/AUDIT_HISTORY.md) only grows by appending: it
+#       gets its own label (archive the oldest entries), never a split warning.
+#   1c. Long lines (information only): lines over 3000 bytes.
+#   2.  Freshness (days since the last update). The date is that of the last
+#       commit (git log) when the knowledge directory is inside a git work
+#       tree; otherwise the footer line (**Last updated** / **最終更新**).
+#       A commit date moves with any edit, mechanical ones included: read it
+#       as a priority for review, not as the day the content was reviewed.
+#   3.  Files without a date (git: no commit yet / footer: no line).
+#   4.  INDEX.md line-count deviation (±50 lines).
+#   4b. Changes since the last audit (whole-tree scan, git only): files added,
+#       deleted, renamed, with the commit subject; growth in bytes of the
+#       files over 60KB. The origin is the latest `### YYYY-MM-DD` heading
+#       before today, outside code fences, in meta/AUDIT_HISTORY.md (entries
+#       of projects/learnings/ are skipped). When $KAIZEN_KNOWLEDGE_DIR holds
+#       several registries, each ledger found is the origin for its own
+#       registry. Changes that reached the branch through a merge commit
+#       carry the date of their own commit and may fall before the origin.
+#   5.  Broken relative links (target inside knowledge/ does not exist).
+#   5b. Relative links that resolve outside knowledge/ (they depend on where
+#       the directory sits on one machine).
+#   6.  Broken anchors / section references (kaizen-check-refs.py --corpus;
+#       requires python3 — without it the check is skipped with a note and
+#       the scan counts as incomplete).
 #
-# Output: Markdown. Intended to be passed directly to kaizen-knowledge-auditor.
-# Exit codes: 0=ok, 1=env/usage error
+# Output: Markdown, read by /kaizen-audit-knowledge and kaizen-knowledge-auditor.
+# The last line is "==== result: scanned" or "==== result: incomplete (...)".
+# Exit codes: findings are read from the output, never from the exit code.
+#   0 = scanned
+#   1 = environment or arguments (nothing was scanned)
+#   2 = incomplete: a section could not be judged (named in the last line)
 
 set -uo pipefail
 
@@ -35,7 +68,68 @@ if [ -z "$KNOWLEDGE_DIR" ] || [ ! -d "$KNOWLEDGE_DIR" ]; then
     exit 1
 fi
 
-TARGET_SUBDIR="${1:-}"
+# Parse a YYYY-MM-DD date into epoch seconds (GNU date, then BSD date).
+# Prints nothing when the date cannot be parsed.
+date_ts() {
+    date -d "$1" +%s 2>/dev/null || date -j -f "%Y-%m-%d" "$1" +%s 2>/dev/null || true
+}
+
+# True when $1 is a date that exists. BSD date rolls 02-31 over into March
+# instead of failing, so the parsed date is printed back and compared.
+valid_date() {
+    local back
+    case "$1" in
+        [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;;
+        *) return 1 ;;
+    esac
+    back="$(date -d "$1" +%Y-%m-%d 2>/dev/null || date -j -f "%Y-%m-%d" "$1" +%Y-%m-%d 2>/dev/null || true)"
+    [ "$back" = "$1" ]
+}
+
+LINKS_ONLY=0
+STRUCT_SINCE=""
+TARGET_SUBDIR=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --links-only)
+            LINKS_ONLY=1; shift ;;
+        --since)
+            if [ $# -lt 2 ]; then
+                echo "Error: --since needs a date (YYYY-MM-DD)" >&2
+                exit 1
+            fi
+            STRUCT_SINCE="$2"; shift 2 ;;
+        -*)
+            printf 'Error: unknown option: %s\n' "$1" >&2
+            exit 1 ;;
+        *)
+            if [ -n "$TARGET_SUBDIR" ]; then
+                printf 'Error: only one subdirectory can be given (second: %s)\n' "$1" >&2
+                exit 1
+            fi
+            TARGET_SUBDIR="$1"; shift ;;
+    esac
+done
+
+TODAY_YMD="$(date +%Y-%m-%d)"
+if [ -n "$STRUCT_SINCE" ]; then
+    # 4b is printed by the whole-tree scan only: an origin that nothing reads
+    # is an error, not something to ignore.
+    if [ "$LINKS_ONLY" -eq 1 ] || [ -n "$TARGET_SUBDIR" ]; then
+        echo "Error: --since works with the whole-tree scan only (no --links-only, no subdir)" >&2
+        exit 1
+    fi
+    if ! valid_date "$STRUCT_SINCE"; then
+        printf 'Error: --since is not a real date (YYYY-MM-DD): %s\n' "$STRUCT_SINCE" >&2
+        exit 1
+    fi
+    # From today on the list is always empty, which reads the same as "no change".
+    if [ ! "$STRUCT_SINCE" \< "$TODAY_YMD" ]; then
+        printf 'Error: --since must be before today (%s): %s\n' "$TODAY_YMD" "$STRUCT_SINCE" >&2
+        exit 1
+    fi
+fi
+
 if [ -n "$TARGET_SUBDIR" ]; then
     SCAN_PATH="$KNOWLEDGE_DIR/$TARGET_SUBDIR"
 else
@@ -50,19 +144,50 @@ fi
 TODAY_TS=$(date +%s)
 files=$(find "$SCAN_PATH" -name "*.md" -type f -not -path '*/projects/*' | sort)
 
-# Extract last-updated date from a markdown file. Supports both:
-#   **Last updated**: YYYY-MM-DD
-#   **最終更新**: YYYY-MM-DD
-# Returns the date string on stdout (may be empty).
+# Where the dates come from. Decided once for the whole run: a mix (git for
+# some files, footer for others) would put two kinds of date into one column.
+USE_GIT=0
+if command -v git >/dev/null 2>&1 \
+   && [ "$(git -C "$KNOWLEDGE_DIR" rev-parse --is-inside-work-tree 2>/dev/null)" = "true" ]; then
+    USE_GIT=1
+fi
+
+# Last-updated date of a file, YYYY-MM-DD; empty when there is none.
+#   git:    date of the last commit that touched the file (empty: no commit yet)
+#   footer: **Last updated**: / **最終更新**: line
 extract_updated() {
     local file="$1"
-    grep -E "^\*\*(Last updated|最終更新)\*\*: " "$file" 2>/dev/null \
-        | head -1 | sed 's/.*: //' | tr -d '[:space:]' || true
+    if [ "$USE_GIT" -eq 1 ]; then
+        git -C "$KNOWLEDGE_DIR" log -1 --format=%ad --date=short -- "$file" 2>/dev/null || true
+    else
+        grep -E "^\*\*(Last updated|最終更新)\*\*: " "$file" 2>/dev/null \
+            | head -1 | sed 's/.*: //' | tr -d '[:space:]' || true
+    fi
 }
 
-# Check if a file has any last-updated line.
-has_updated() {
-    grep -qE "^\*\*(Last updated|最終更新)\*\*: " "$1"
+# Lexical path normalization (resolves "." and ".." without touching the file
+# system). Not realpath: its -m option is GNU-only, and a resolved symlink
+# (/tmp on macOS) would no longer start with $KNOWLEDGE_DIR, which turns every
+# link into "outside" without an error.
+normpath() {
+    local path="$1" out="" part
+    local IFS=/
+    set -f
+    for part in $path; do
+        case "$part" in
+            ''|.) ;;
+            ..)   out="${out%/*}" ;;
+            *)    out="$out/$part" ;;
+        esac
+    done
+    set +f
+    printf '%s\n' "${out:-/}"
+}
+
+# Sections that could not be judged, for the last line and the exit code.
+INCOMPLETE=""
+mark_incomplete() {
+    INCOMPLETE="${INCOMPLETE:+$INCOMPLETE; }$1"
 }
 
 # ---- Header -------------------------------------------------------------
@@ -76,43 +201,83 @@ fi
 echo "## Mechanical check results"
 echo ""
 echo "- **target**: \`$target_label\`"
-echo "- **date**: $(date +%Y-%m-%d)"
+echo "- **date**: $TODAY_YMD"
+if [ "$LINKS_ONLY" -eq 1 ]; then
+    echo "- **mode**: links-only (broken links and anchors only; inventory, freshness and INDEX deviation skipped)"
+elif [ "$USE_GIT" -eq 1 ]; then
+    echo "- **freshness source**: git log (date of the last commit; the footer line is not read)"
+else
+    echo "- **freshness source**: footer line (not a git repository)"
+fi
 echo ""
 
-# ---- 1+2. File inventory (line count / freshness) ----------------------
+if [ "$LINKS_ONLY" -eq 0 ]; then
 
-echo "### File inventory (line count, freshness)"
+# ---- 1+2+3. File inventory (lines / size / freshness) ------------------
+
+# The audit ledger: meta/AUDIT_HISTORY.md of the knowledge directory, or of
+# each registry below it.
+LEDGER_REL="meta/AUDIT_HISTORY.md"
+is_ledger() {
+    case "$1" in "$LEDGER_REL"|*/"$LEDGER_REL") return 0 ;; esac
+    return 1
+}
+WARN_BYTES=61440     # 60KB
+RED_BYTES=102400     # 100KB
+
+echo "### File inventory (lines, size, freshness)"
 echo ""
 echo "| file | lines | size | last updated | days | freshness |"
 echo "|------|------:|------|--------------|-----:|-----------|"
 
+no_updated=""
 while IFS= read -r file; do
     [ -z "$file" ] && continue
     relpath="${file#$KNOWLEDGE_DIR/}"
     lines=$(wc -l < "$file" | tr -d ' ')
+    bytes=$(wc -c < "$file" | tr -d ' ')
+    kb_tenth=$(( (bytes * 10 + 512) / 1024 ))
+    size="$((kb_tenth / 10)).$((kb_tenth % 10))KB"
 
-    if [ "$lines" -gt 800 ]; then
-        size_warn="🔴 >800"
-    elif [ "$lines" -gt 600 ]; then
-        size_warn="⚠️ >600"
+    if is_ledger "$relpath"; then
+        if [ "$bytes" -gt "$RED_BYTES" ]; then
+            size="$size 🔴 ledger >100KB (do not split — move the oldest entries to an archive file)"
+        fi
     else
-        size_warn="-"
+        level=""
+        reasons=""
+        if [ "$lines" -gt 800 ]; then
+            level="🔴"; reasons=">800 lines"
+        elif [ "$lines" -gt 600 ]; then
+            level="⚠️"; reasons=">600 lines"
+        fi
+        if [ "$bytes" -gt "$RED_BYTES" ]; then
+            level="🔴"; reasons="${reasons:+$reasons, }>100KB"
+        elif [ "$bytes" -gt "$WARN_BYTES" ]; then
+            [ "$level" = "🔴" ] || level="⚠️"
+            reasons="${reasons:+$reasons, }>60KB"
+        fi
+        [ -n "$level" ] && size="$size $level $reasons"
     fi
 
     updated="$(extract_updated "$file")"
 
     if [ -z "$updated" ]; then
-        echo "| $relpath | $lines | $size_warn | - | - | - |"
+        echo "| $relpath | $lines | $size | - | - | - |"
+        if [ "$USE_GIT" -eq 1 ]; then
+            [[ "$file" == */templates/* ]] || no_updated="${no_updated}- ${relpath} (no commit yet)"$'\n'
+        else
+            # Footer mode: an INDEX.md and a template carry no footer by design.
+            if [ "$(basename "$file")" != "INDEX.md" ] && [[ "$file" != */templates/* ]]; then
+                no_updated="${no_updated}- ${relpath} (no last-updated line)"$'\n'
+            fi
+        fi
         continue
     fi
 
-    updated_ts=$(date -d "$updated" +%s 2>/dev/null || echo "")
+    updated_ts="$(date_ts "$updated")"
     if [ -z "$updated_ts" ]; then
-        # Try BSD date (macOS)
-        updated_ts=$(date -j -f "%Y-%m-%d" "$updated" +%s 2>/dev/null || echo "")
-    fi
-    if [ -z "$updated_ts" ]; then
-        echo "| $relpath | $lines | $size_warn | $updated | (unparseable) | ❓ |"
+        echo "| $relpath | $lines | $size | $updated | (unparseable) | ❓ |"
         continue
     fi
 
@@ -126,30 +291,42 @@ while IFS= read -r file; do
         freshness="✅"
     fi
 
-    echo "| $relpath | $lines | $size_warn | $updated | ${days} | $freshness |"
+    echo "| $relpath | $lines | $size | $updated | ${days} | $freshness |"
 done <<< "$files"
 
-# ---- 3. Missing last-updated (excludes INDEX.md and templates) ---------
+# ---- 1c. Long lines (information only) ---------------------------------
+# Line and size warnings do not see a list item that grew one clause at a
+# time: the remedy ends up at the end of one long line, where nobody finds it.
+# Listed only — whether to break the line up is decided in the audit.
+# Bytes, not characters: LC_ALL=C.
 
+LONG_LINE_BYTES=3000
 echo ""
-echo "### Missing last-updated line"
+echo "### Long lines (info, over ${LONG_LINE_BYTES} bytes)"
 echo ""
-no_updated=""
+long_lines=""
 while IFS= read -r file; do
     [ -z "$file" ] && continue
-    fname=$(basename "$file")
-    [[ "$fname" == "INDEX.md" ]] && continue
-    [[ "$file" == */templates/* ]] && continue
-
-    if ! has_updated "$file"; then
-        no_updated="${no_updated}- ${file#$KNOWLEDGE_DIR/}\n"
-    fi
+    hit="$(LC_ALL=C awk -v max="$LONG_LINE_BYTES" -v name="${file#$KNOWLEDGE_DIR/}" \
+        'length($0) > max { printf "- `%s`:%d (%dB)\n", name, FNR, length($0) }' "$file")"
+    [ -n "$hit" ] && long_lines="${long_lines}${hit}"$'\n'
 done <<< "$files"
 
+if [ -z "$long_lines" ]; then
+    echo "none"
+else
+    printf '%s' "$long_lines"
+fi
+
+# ---- 3. Files without a date -------------------------------------------
+
+echo ""
+echo "### No last-updated date"
+echo ""
 if [ -z "$no_updated" ]; then
     echo "none"
 else
-    printf '%b' "$no_updated"
+    printf '%s' "$no_updated"
 fi
 
 # ---- 4. INDEX.md line-count deviation ----------------------------------
@@ -199,13 +376,179 @@ else
     printf '%b' "$deviations"
 fi
 
-# ---- 5. Broken relative links ------------------------------------------
+# ---- 4b. Changes since the last audit (whole-tree scan only) ----------
+# A file added, deleted, renamed or split outside an audit leaves no entry in
+# the ledger, and the next audit starts from a wrong picture. Taken from git,
+# not from what anybody remembered to write down. A step that could not run
+# says "not run" — never "none".
+#
+# $KAIZEN_KNOWLEDGE_DIR may hold several registries (default/, team/, ...),
+# each with its own ledger: every meta/AUDIT_HISTORY.md found is an origin
+# for the directory that holds its meta/. A registry without a ledger has
+# never been audited and has no origin.
+
+# Latest entry heading before today, outside code fences (the template
+# carries an example heading inside a fence). Today's entry is not an origin:
+# the script may run again after the entry was written. An entry of the
+# cross-project review (target projects/learnings/) is not one either: that
+# pass does not look at the files listed here, and taking its date would hide
+# every change made before it.
+ledger_origin() {
+    awk -v t="$TODAY_YMD" '
+        /^[ \t]*(```|~~~)/ { inf = !inf; next }
+        !inf && /^### [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/ {
+            if (index($0, "projects/")) next
+            d = substr($0, 5, 10)
+            if (d < t && d > best) best = d
+        }
+        END { print best }' "$1" 2>/dev/null
+}
+
+# changes_since <root> <prefix> <origin> — files added, deleted, renamed
+# under <root> since <origin>; paths are printed with <prefix> in front.
+changes_since() {
+    local root="$1" prefix="$2" origin="$3" rc=0 struct changes="" cur="" line st rest from to item
+    struct="$(git -C "$root" log -M --since="${origin} 00:00" --diff-filter=ADR \
+        --name-status --relative --date=short --format='@@%cd %h %s' -- . 2>/dev/null)" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "not run (git log failed: rc=${rc})"
+        mark_incomplete "changes since the last audit: git log failed"
+        return 0
+    fi
+    # A commit subject is somebody else's text: joined with real newlines and
+    # printed with %s, so that a backslash stays a backslash.
+    while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        case "$line" in
+            @@*) cur="${line#@@}"; continue ;;
+        esac
+        st="${line%%$'\t'*}"
+        rest="${line#*$'\t'}"
+        case "$st" in
+            R*)
+                from="${rest%%$'\t'*}"; to="${rest#*$'\t'}"
+                case "/$from" in */projects/*) case "/$to" in */projects/*) continue ;; esac ;; esac
+                item="R \`${prefix}${from}\` → \`${prefix}${to}\`" ;;
+            *)
+                case "/$rest" in */projects/*) continue ;; esac
+                item="${st} \`${prefix}${rest}\`" ;;
+        esac
+        changes="${changes}- ${item} (${cur})"$'\n'
+    done <<< "$struct"
+    if [ -z "$changes" ]; then
+        echo "none"
+    else
+        printf '%s' "$changes"
+    fi
+}
+
+# growth_since <root> <origin> — byte growth of the files over 60KB under <root>.
+growth_since() {
+    local root="$1" origin="$2" rc=0 base growth="" file relpath inroot bytes listed old d sign
+    # --first-parent: the state of this branch at the origin, not that of a
+    # branch merged in later.
+    base="$(git -C "$root" rev-list -1 --first-parent --before="${origin} 00:00" HEAD 2>/dev/null)" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "not run (git rev-list failed: rc=${rc})"
+        mark_incomplete "growth since the last audit: git rev-list failed"
+        return 0
+    fi
+    while IFS= read -r file; do
+        [ -z "$file" ] && continue
+        case "$file" in "$root"/*) ;; *) continue ;; esac
+        relpath="${file#$KNOWLEDGE_DIR/}"
+        inroot="${file#$root/}"
+        is_ledger "$relpath" && continue   # the ledger has its own label
+        bytes=$(wc -c < "$file" | tr -d ' ')
+        [ "$bytes" -gt "$WARN_BYTES" ] || continue
+        if [ -z "$base" ]; then
+            growth="${growth}- ${relpath}: no commit before the origin → ${bytes}B"$'\n'
+            continue
+        fi
+        # "Absent" is read from an empty ls-tree, not from the exit code of
+        # cat-file (it is the same for a missing path and a bad revision).
+        rc=0
+        listed="$(git -C "$root" ls-tree --name-only "$base" -- "$inroot" 2>/dev/null)" || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            growth="${growth}- ${relpath}: not determined (git ls-tree rc=${rc}) → ${bytes}B"$'\n'
+        elif [ -z "$listed" ]; then
+            growth="${growth}- ${relpath}: absent at the origin (see the changes above) → ${bytes}B"$'\n'
+        elif old="$(git -C "$root" cat-file -s "${base}:./${inroot}" 2>/dev/null)"; then
+            d=$(( bytes - old ))
+            sign=""; [ "$d" -ge 0 ] && sign="+"
+            growth="${growth}- ${relpath}: ${old}B → ${bytes}B (${sign}${d}B)"$'\n'
+        else
+            growth="${growth}- ${relpath}: not determined (git cat-file) → ${bytes}B"$'\n'
+        fi
+    done <<< "$files"
+    if [ -z "$growth" ]; then
+        echo "none"
+    else
+        printf '%s' "$growth"
+    fi
+}
+
+if [ -z "$TARGET_SUBDIR" ]; then
+    ledgers="$(grep -E "(^|/)${LEDGER_REL}\$" <<< "$files" || true)"
+
+    echo ""
+    echo "### Changes since the last audit (files added, deleted, renamed)"
+    echo ""
+    if [ "$USE_GIT" -eq 0 ]; then
+        echo "not run (not a git repository)"
+    elif [ -n "$STRUCT_SINCE" ]; then
+        echo "- **origin**: ${STRUCT_SINCE} (given by --since)"
+        changes_since "$KNOWLEDGE_DIR" "" "$STRUCT_SINCE"
+    elif [ -z "$ledgers" ]; then
+        echo "not run (origin unknown: no \`$LEDGER_REL\`)"
+    else
+        while IFS= read -r ledger; do
+            [ -z "$ledger" ] && continue
+            ledger_rel="${ledger#$KNOWLEDGE_DIR/}"
+            root="${ledger%/$LEDGER_REL}"
+            prefix="${ledger_rel%$LEDGER_REL}"
+            origin="$(ledger_origin "$ledger")"
+            if [ -z "$origin" ]; then
+                echo "not run (origin unknown: no \`### YYYY-MM-DD\` entry before today in \`$ledger_rel\`)"
+            else
+                echo "- **origin**: ${origin} (latest entry before today in \`$ledger_rel\`)"
+                changes_since "$root" "$prefix" "$origin"
+            fi
+        done <<< "$ledgers"
+    fi
+
+    echo ""
+    echo "### Growth of files over 60KB since the last audit (bytes)"
+    echo ""
+    if [ "$USE_GIT" -eq 0 ]; then
+        echo "not run (not a git repository)"
+    elif [ -z "$ledgers" ]; then
+        echo "not run (origin unknown: no \`$LEDGER_REL\`)"
+    else
+        while IFS= read -r ledger; do
+            [ -z "$ledger" ] && continue
+            ledger_rel="${ledger#$KNOWLEDGE_DIR/}"
+            origin="$(ledger_origin "$ledger")"
+            if [ -z "$origin" ]; then
+                echo "not run (origin unknown: no \`### YYYY-MM-DD\` entry before today in \`$ledger_rel\`)"
+            else
+                echo "- **origin**: ${origin} (latest entry before today in \`$ledger_rel\`; --since does not move it)"
+                growth_since "${ledger%/$LEDGER_REL}" "$origin"
+            fi
+        done <<< "$ledgers"
+    fi
+fi
+
+fi  # LINKS_ONLY: sections 1-4b
+
+# ---- 5 + 5b. Broken relative links / links resolving outside ----------
 
 echo ""
 echo "### Broken relative links (within knowledge/)"
 echo ""
 
 broken_links=""
+outward_links=""
 while IFS= read -r file; do
     [ -z "$file" ] && continue
     file_dir=$(dirname "$file")
@@ -219,6 +562,9 @@ while IFS= read -r file; do
             continue
         fi
         [ "$in_code_block" -eq 1 ] && continue
+        # Most lines hold no relative link: decide that without starting a
+        # process (the pipes below cost three per line).
+        case "$line" in *"](."*) ;; *) continue ;; esac
 
         clean_line=$(echo "$line" | sed 's/`[^`]*`//g')
 
@@ -227,17 +573,17 @@ while IFS= read -r file; do
             link_path=$(echo "$link" | sed 's/^(//; s/)$//; s/#.*$//')
             [ -z "$link_path" ] && continue
 
-            target_path=$(realpath -m "$file_dir/$link_path" 2>/dev/null || echo "")
-            [ -z "$target_path" ] && continue
+            target_path="$(normpath "$file_dir/$link_path")"
 
-            # Only check links that resolve inside $KNOWLEDGE_DIR.
             case "$target_path" in
                 "$KNOWLEDGE_DIR"/*) ;;
-                *) continue ;;
+                *)
+                    outward_links="${outward_links}- ${file_relpath}: \`$link_path\`"$'\n'
+                    continue ;;
             esac
 
             if [ ! -f "$target_path" ]; then
-                broken_links="${broken_links}- ${file_relpath}: \`$link_path\` not found\n"
+                broken_links="${broken_links}- ${file_relpath}: \`$link_path\` not found"$'\n'
             fi
         done
     done < "$file"
@@ -246,7 +592,19 @@ done <<< "$files"
 if [ -z "$broken_links" ]; then
     echo "none"
 else
-    printf '%b' "$broken_links"
+    printf '%s' "$broken_links"
+fi
+
+# A link that leaves knowledge/ works only where the directory sits in the
+# same place relative to its target — on another machine it is broken, and
+# nothing above says so. Whether the target exists is not checked.
+echo ""
+echo "### Relative links resolving outside knowledge/"
+echo ""
+if [ -z "$outward_links" ]; then
+    echo "none"
+else
+    printf '%s' "$outward_links"
 fi
 
 # ---- 6. Broken anchors / section references ----------------------------
@@ -265,14 +623,31 @@ CHECK_REFS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/kaizen-check-refs.py"
 
 if ! command -v python3 >/dev/null 2>&1; then
     echo "(python3 not found — anchor/section check skipped)"
+    mark_incomplete "anchors and section references not checked: python3 not found"
 elif [ ! -f "$CHECK_REFS" ]; then
     echo "(kaizen-check-refs.py not found next to this script — anchor/section check skipped)"
+    mark_incomplete "anchors and section references not checked: kaizen-check-refs.py not found"
 else
     refs_rc=0
     python3 "$CHECK_REFS" --corpus "$KNOWLEDGE_DIR" "$SCAN_PATH" || refs_rc=$?
     # 0 = scanned (findings are in the output above), 2 = some files were
     # unreadable (listed above). Anything else means the check did not run.
-    if [ "$refs_rc" -ne 0 ] && [ "$refs_rc" -ne 2 ]; then
+    if [ "$refs_rc" -eq 2 ]; then
+        mark_incomplete "anchors and section references: unreadable files (listed above)"
+    elif [ "$refs_rc" -ne 0 ]; then
         echo "(anchor/section check did not complete: kaizen-check-refs.py exited $refs_rc)"
+        mark_incomplete "anchors and section references: kaizen-check-refs.py exited $refs_rc"
     fi
 fi
+
+# ---- Result --------------------------------------------------------------
+# The last line says whether every section was judged. "none" in a section
+# that did not run would read as "nothing found".
+
+echo ""
+if [ -n "$INCOMPLETE" ]; then
+    echo "==== result: incomplete ($INCOMPLETE)"
+    exit 2
+fi
+echo "==== result: scanned"
+exit 0

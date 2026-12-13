@@ -2,8 +2,11 @@
 # Tests for framework/bin/kaizen-check-knowledge.sh
 # Usage: bash tests/test_kaizen_check.sh
 #
-# Focus: knowledge/projects/ must be excluded from inventory scans
-# (those files are registry sync data, not knowledge content).
+# Covers: knowledge/projects/ is excluded from every scan (registry sync
+# data, not knowledge content); size in bytes beside the line count; the
+# ledger label; long lines; freshness from git log, with the footer line as
+# the fallback outside git; changes since the last audit; broken and outward
+# links; --links-only; exit codes and arguments.
 # Runs in isolated temp directories — does not affect the real environment.
 
 source "$(cd "$(dirname "$0")" && pwd)/helper.sh"
@@ -51,7 +54,7 @@ test_projects_details_excluded() {
 
   create_test_knowledge "$TEST_KNOWLEDGE_DIR"
   local output
-  output=$(KAIZEN_KNOWLEDGE_DIR="$TEST_KNOWLEDGE_DIR" bash "$KAIZEN_CHECK" 2>&1) || ok=1
+  output=$(run_check "$TEST_KNOWLEDGE_DIR") || ok=1
 
   assert_output_not_contains "$output" "projects/details/foo.md" \
     "projects/details/foo.md should not appear in inventory" || ok=1
@@ -69,7 +72,7 @@ test_projects_learnings_excluded() {
 
   create_test_knowledge "$TEST_KNOWLEDGE_DIR"
   local output
-  output=$(KAIZEN_KNOWLEDGE_DIR="$TEST_KNOWLEDGE_DIR" bash "$KAIZEN_CHECK" 2>&1) || ok=1
+  output=$(run_check "$TEST_KNOWLEDGE_DIR") || ok=1
 
   assert_output_not_contains "$output" "projects/learnings/bar.md" \
     "projects/learnings/bar.md should not appear in inventory" || ok=1
@@ -87,7 +90,7 @@ test_meta_files_included() {
 
   create_test_knowledge "$TEST_KNOWLEDGE_DIR"
   local output
-  output=$(KAIZEN_KNOWLEDGE_DIR="$TEST_KNOWLEDGE_DIR" bash "$KAIZEN_CHECK" 2>&1) || ok=1
+  output=$(run_check "$TEST_KNOWLEDGE_DIR") || ok=1
 
   assert_output_contains "$output" "meta/SOME.md" \
     "meta/SOME.md should appear in inventory (exclusion should not overshoot)" || ok=1
@@ -105,7 +108,7 @@ test_target_subdir_projects_yields_empty_inventory() {
 
   create_test_knowledge "$TEST_KNOWLEDGE_DIR"
   local output
-  output=$(KAIZEN_KNOWLEDGE_DIR="$TEST_KNOWLEDGE_DIR" bash "$KAIZEN_CHECK" "projects" 2>&1) || ok=1
+  output=$(run_check "$TEST_KNOWLEDGE_DIR" "projects") || ok=1
 
   # Neither registry file should appear even when projects/ is explicitly targeted —
   # the exclusion is intentional and unconditional (registry data is auto-managed).
@@ -113,6 +116,363 @@ test_target_subdir_projects_yields_empty_inventory() {
     "details/foo.md should not appear when explicitly targeting projects/" || ok=1
   assert_output_not_contains "$output" "learnings/bar.md" \
     "learnings/bar.md should not appear when explicitly targeting projects/" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# --- Helpers for the size / git / since-last-audit tests ---
+
+# days_ago <n> — YYYY-MM-DD, n days before today (GNU date, then BSD date).
+# The dates are relative to the day the test runs: the origin of "since the
+# last audit" must lie before today, whatever the clock says.
+days_ago() {
+  date -d "-$1 days" +%Y-%m-%d 2>/dev/null || date -v-"$1"d +%Y-%m-%d
+}
+
+# pad_lines <lines> <width> — <lines> lines of <width> bytes plus newline, on stdout.
+pad_lines() {
+  awk -v n="$1" -v w="$2" 'BEGIN { s = ""; for (i = 0; i < w; i++) s = s "x"; for (i = 0; i < n; i++) print s }'
+}
+
+# pad_file <path> <lines> <width> — the same, written to a new file.
+pad_file() {
+  pad_lines "$2" "$3" > "$1"
+}
+
+# commit_at <repo> <YYYY-MM-DD> <subject> — commit what is staged, at noon of that day.
+commit_at() {
+  GIT_AUTHOR_DATE="$2T12:00:00" GIT_COMMITTER_DATE="$2T12:00:00" git -C "$1" commit -q -m "$3"
+}
+
+# run_check <knowledge_dir> [args...] — prints the output, returns the exit code.
+# Without python3 the anchor check is skipped and every scan is "incomplete"
+# (exit 2): that is what the script should do there, so it is not a failure
+# of the test. Test 12 looks at the raw exit code.
+run_check() {
+  local kn="$1" rc=0; shift
+  KAIZEN_KNOWLEDGE_DIR="$kn" bash "$KAIZEN_CHECK" "$@" 2>&1 || rc=$?
+  if [ "$rc" -eq 2 ] && ! command -v python3 >/dev/null 2>&1; then rc=0; fi
+  return "$rc"
+}
+
+run_check_raw() {
+  local kn="$1"; shift
+  KAIZEN_KNOWLEDGE_DIR="$kn" bash "$KAIZEN_CHECK" "$@" 2>&1
+}
+
+row_of() {  # row_of <output> <relpath> — the inventory row of one file
+  grep -F -- "| $2 |" <<<"$1" || true
+}
+
+section_of() {  # section_of <output> <heading prefix> — one "### " section
+  awk -v h="$2" 'index($0, "### ") == 1 { on = (index($0, h) == 1) } on' <<<"$1"
+}
+
+# --- Test 5: size is shown in KB; the byte warning stands beside the line warning ---
+
+test_size_bytes_and_lines() {
+  local test_name="check-knowledge: KB is always shown, byte and line warnings side by side"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" out row
+
+  create_test_knowledge "$kn"
+  pad_file "$kn/meta/DENSE60.md" 130 500    # 65,130B, 130 lines: bytes only
+  pad_file "$kn/meta/DENSE100.md" 210 500   # 105,210B, 210 lines: bytes only
+  pad_file "$kn/meta/LONG600.md" 601 5      # 3,606B, 601 lines: lines only
+  pad_file "$kn/meta/BOTH.md" 801 130       # 104,931B, 801 lines: both
+  out=$(run_check "$kn") || ok=1
+
+  row=$(row_of "$out" "meta/SOME.md")
+  assert_output_contains "$row" "KB |" "a small file shows its size in KB without a warning" || ok=1
+  row=$(row_of "$out" "meta/DENSE60.md")
+  assert_output_contains "$row" "63.6KB ⚠️ >60KB" "bytes over 60KB warn although the lines are few" || ok=1
+  assert_output_not_contains "$row" "lines" "no line warning on a 130-line file" || ok=1
+  row=$(row_of "$out" "meta/DENSE100.md")
+  assert_output_contains "$row" "🔴 >100KB" "bytes over 100KB are red" || ok=1
+  row=$(row_of "$out" "meta/LONG600.md")
+  assert_output_contains "$row" "3.5KB ⚠️ >600 lines" "the line warning stays for a low-density file" || ok=1
+  assert_output_not_contains "$row" "KB," "no byte warning on a 3.5KB file" || ok=1
+  row=$(row_of "$out" "meta/BOTH.md")
+  assert_output_contains "$row" "🔴 >800 lines, >100KB" "both reasons are printed" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# --- Test 6: the audit ledger gets its own label, never a split warning ---
+
+test_ledger_label() {
+  local test_name="check-knowledge: meta/AUDIT_HISTORY.md over 100KB is told to archive, not to split"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" out row
+
+  create_test_knowledge "$kn"
+  pad_file "$kn/meta/AUDIT_HISTORY.md" 900 130   # 117,900B, 900 lines
+  out=$(run_check "$kn") || ok=1
+
+  row=$(row_of "$out" "meta/AUDIT_HISTORY.md")
+  assert_output_contains "$row" "🔴 ledger >100KB" "the ledger label is printed" || ok=1
+  assert_output_contains "$row" "archive" "the label names the remedy" || ok=1
+  assert_output_not_contains "$row" ">800 lines" "no split warning on the ledger" || ok=1
+
+  # The ledger of a registry below the directory given is a ledger too.
+  mkdir -p "$kn/team/meta"
+  pad_file "$kn/team/meta/AUDIT_HISTORY.md" 900 130
+  out=$(run_check "$kn") || ok=1
+  assert_output_contains "$(row_of "$out" "team/meta/AUDIT_HISTORY.md")" "🔴 ledger >100KB" "a registry's ledger gets the label" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# --- Test 7: long lines are listed (information only) ---
+
+test_long_lines() {
+  local test_name="check-knowledge: a line over 3000 bytes is listed with its line number"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" out sect
+
+  create_test_knowledge "$kn"
+  { echo "# Long"; pad_lines 1 3000; pad_lines 1 3001; } > "$kn/meta/LONGLINE.md"
+  # Bytes, not characters: 1001 three-byte characters are one line of 3003 bytes.
+  { echo "# 長い行"; printf 'あ%.0s' $(seq 1 1001); echo; printf 'あ%.0s' $(seq 1 999); echo; } > "$kn/meta/DENSE.md"
+  out=$(run_check "$kn") || ok=1
+  sect=$(section_of "$out" "### Long lines")
+
+  assert_output_contains "$sect" '- `meta/LONGLINE.md`:3 (3001B)' "the 3001-byte line is listed" || ok=1
+  assert_output_not_contains "$sect" 'LONGLINE.md`:2 ' "a line of exactly 3000 bytes is not listed" || ok=1
+  assert_output_not_contains "$sect" "SOME.md" "short lines are not listed" || ok=1
+  assert_output_contains "$sect" '- `meta/DENSE.md`:2 (3003B)' "a line is measured in bytes, not characters" || ok=1
+  assert_output_not_contains "$sect" 'DENSE.md`:3 ' "999 three-byte characters stay under the limit" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# --- Test 8: outside a git repository the footer line gives the date (en and ja) ---
+
+test_freshness_footer_without_git() {
+  local test_name="check-knowledge: without git, freshness comes from the footer line (en / ja)"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" out
+
+  create_test_knowledge "$kn"
+  printf '# JA\n\n本文\n\n**最終更新**: 2026-05-20\n' > "$kn/meta/JA.md"
+  printf '# No footer\n' > "$kn/meta/NOFOOT.md"
+  out=$(run_check "$kn") || ok=1
+
+  assert_output_contains "$out" "**freshness source**: footer line" "the header names the source" || ok=1
+  assert_output_contains "$(row_of "$out" "meta/SOME.md")" "| 2026-05-14 |" "English footer is read" || ok=1
+  assert_output_contains "$(row_of "$out" "meta/JA.md")" "| 2026-05-20 |" "Japanese footer is read" || ok=1
+  assert_output_contains "$(section_of "$out" "### No last-updated date")" "- meta/NOFOOT.md (no last-updated line)" \
+    "a file without the line is listed" || ok=1
+  assert_output_contains "$(section_of "$out" "### Changes since the last audit")" "not run (not a git repository)" \
+    "the changes section says it did not run" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# --- Test 9: git repository — dates from git log, changes since the last audit ---
+# The knowledge directory is a subdirectory of its repository (one repository,
+# several registries), as in a real setup.
+
+test_git_freshness_and_changes_since_audit() {
+  local test_name="check-knowledge: with git, dates come from git log and changes since the last audit are listed"
+  setup_test_env "$test_name"
+  local ok=0 repo="$TEST_HOME/repo" kn out sect row
+  local today d3 d5 d10 d20 d30 d40
+  today=$(days_ago 0); d3=$(days_ago 3); d5=$(days_ago 5); d10=$(days_ago 10); d20=$(days_ago 20); d30=$(days_ago 30); d40=$(days_ago 40)
+  kn="$repo/default"
+
+  mkdir -p "$kn/meta" "$kn/projects/details" "$repo/other"
+  git -C "$repo" init -q
+  # The footer says 2020: with git, the footer must not be what is printed.
+  printf '# Old\n\nbody\n\n**Last updated**: 2020-01-01\n' > "$kn/meta/OLD.md"
+  printf '# Gone\n\nbody\n' > "$kn/meta/GONE.md"
+  pad_file "$kn/meta/BIG.md" 130 500
+  {
+    echo "# AUDIT_HISTORY"
+    echo ""
+    echo '```markdown'
+    echo "### $d3 — target"          # an example inside a fence is not an entry
+    echo '```'
+    echo ""
+    echo "## Log"
+    echo ""
+    echo "### $today — meta/"        # today's entry is not the origin
+    echo ""
+    echo "### $d5 — projects/learnings/"   # the cross-project review is not an origin
+    echo ""
+    echo "### $d20 — meta/"
+    echo ""
+    echo "### $d40 — meta/"
+  } > "$kn/meta/AUDIT_HISTORY.md"
+  echo "# sibling" > "$repo/other/X.md"
+  git -C "$repo" add default other
+  commit_at "$repo" "$d30" "first import"
+
+  printf '# New\n' > "$kn/meta/NEW.md"
+  git -C "$repo" mv default/meta/OLD.md default/meta/RENAMED.md
+  git -C "$repo" rm -q default/meta/GONE.md
+  pad_lines 10 500 >> "$kn/meta/BIG.md"
+  echo "# sibling 2" > "$repo/other/SIB.md"
+  echo "# registry copy" > "$kn/projects/details/p.md"
+  git -C "$repo" add default other
+  commit_at "$repo" "$d10" 'restructure \n meta'
+  printf '# Untracked\n' > "$kn/meta/UNTRACKED.md"
+
+  out=$(run_check "$kn") || ok=1
+
+  assert_output_contains "$out" "**freshness source**: git log" "the header names the source" || ok=1
+  row=$(row_of "$out" "meta/RENAMED.md")
+  assert_output_contains "$row" "| $d10 | 10 | ✅ |" "the date is that of the last commit, not the footer" || ok=1
+  assert_output_not_contains "$row" "2020-01-01" "the footer date is not printed" || ok=1
+  sect=$(section_of "$out" "### No last-updated date")
+  assert_output_contains "$sect" "- meta/UNTRACKED.md (no commit yet)" "an untracked file is listed" || ok=1
+  assert_output_not_contains "$sect" "NEW.md" "a committed file without a footer is not listed" || ok=1
+
+  sect=$(section_of "$out" "### Changes since the last audit")
+  assert_output_contains "$sect" "- **origin**: $d20 (" "the origin is the latest entry before today, outside fences" || ok=1
+  assert_output_contains "$sect" 'A `meta/NEW.md`' "an added file is listed" || ok=1
+  assert_output_contains "$sect" 'R `meta/OLD.md` → `meta/RENAMED.md`' "a rename is listed with both names" || ok=1
+  assert_output_contains "$sect" 'D `meta/GONE.md`' "a deleted file is listed" || ok=1
+  assert_output_contains "$sect" 'restructure \n meta' "the commit subject is printed as written" || ok=1
+  assert_output_not_contains "$sect" "SIB.md" "a sibling directory of the repository is not ours" || ok=1
+  assert_output_not_contains "$sect" "projects/" "projects/ stays out" || ok=1
+  assert_output_not_contains "$sect" "BIG.md" "a file added before the origin is not listed" || ok=1
+
+  sect=$(section_of "$out" "### Growth of files over 60KB")
+  assert_output_contains "$sect" "- meta/BIG.md: 65130B → 70140B (+5010B)" "growth is the byte difference from the origin" || ok=1
+
+  # --since moves the origin of the structural changes only.
+  out=$(run_check "$kn" --since "$d40") || ok=1
+  sect=$(section_of "$out" "### Changes since the last audit")
+  assert_output_contains "$sect" "- **origin**: $d40 (given by --since)" "--since is the origin" || ok=1
+  assert_output_contains "$sect" 'A `meta/BIG.md`' "the first import is now inside the range" || ok=1
+  sect=$(section_of "$out" "### Growth of files over 60KB")
+  assert_output_contains "$sect" "- **origin**: $d20 (" "the growth origin does not follow --since" || ok=1
+
+  # The directory given may hold several registries, each with its own
+  # ledger (here: default/ has one, other/ has none).
+  out=$(run_check "$repo") || ok=1
+  sect=$(section_of "$out" "### Changes since the last audit")
+  assert_output_contains "$sect" "in \`default/meta/AUDIT_HISTORY.md\`)" "the ledger of a registry is found" || ok=1
+  assert_output_contains "$sect" 'A `default/meta/NEW.md`' "paths start at the directory given" || ok=1
+  assert_output_not_contains "$sect" "SIB.md" "a registry without a ledger has no origin" || ok=1
+  sect=$(section_of "$out" "### Growth of files over 60KB")
+  assert_output_contains "$sect" "- default/meta/BIG.md: 65130B → 70140B (+5010B)" "growth inside a registry" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# --- Test 10: a ledger that holds only the template is "origin unknown", never "none" ---
+
+test_origin_unknown_on_template_ledger() {
+  local test_name="check-knowledge: the unfilled AUDIT_HISTORY template (en / ja) gives no origin"
+  setup_test_env "$test_name"
+  local ok=0 lang kn out sect
+
+  for lang in en ja; do
+    kn="$TEST_HOME/kn-$lang"
+    mkdir -p "$kn/meta"
+    git -C "$kn" init -q
+    cp "$KAIZEN_CLI_DIR/framework/templates/$lang/knowledge/meta/AUDIT_HISTORY.md" "$kn/meta/AUDIT_HISTORY.md"
+    git -C "$kn" add meta
+    commit_at "$kn" "$(days_ago 3)" "init"
+    out=$(run_check "$kn") || ok=1
+    sect=$(section_of "$out" "### Changes since the last audit")
+    assert_output_contains "$sect" "not run (origin unknown" "$lang: the fenced example is not an origin" || ok=1
+    assert_output_not_contains "$sect" "none" "$lang: not run is not printed as none" || ok=1
+  done
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# --- Test 11: links — a missing target, a target outside knowledge/, --links-only ---
+
+test_links_and_links_only() {
+  local test_name="check-knowledge: broken and outward links are listed; --links-only runs the link sections alone"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" out sect
+
+  create_test_knowledge "$kn"
+  mkdir -p "$kn/guides"
+  {
+    echo "# Links"
+    echo ""
+    echo "- [ok](../meta/SOME.md)"
+    echo "- [missing](./MISSING.md)"
+    echo "- [outward](../../elsewhere/NOTE.md)"
+    echo '- `[in code](./CODE.md)`'
+  } > "$kn/guides/LINKS.md"
+
+  out=$(run_check "$kn") || ok=1
+  sect=$(section_of "$out" "### Broken relative links")
+  assert_output_contains "$sect" '- guides/LINKS.md: `./MISSING.md` not found' "a missing target is listed" || ok=1
+  assert_output_not_contains "$sect" "SOME.md" "an existing target is not listed" || ok=1
+  assert_output_not_contains "$sect" "CODE.md" "a link inside inline code is not read" || ok=1
+  sect=$(section_of "$out" "### Relative links resolving outside knowledge/")
+  assert_output_contains "$sect" '- guides/LINKS.md: `../../elsewhere/NOTE.md`' "an outward link is listed" || ok=1
+  assert_output_not_contains "$sect" "MISSING.md" "an inward link is not listed here" || ok=1
+
+  out=$(run_check "$kn" --links-only) || ok=1
+  assert_output_contains "$out" "**mode**: links-only" "the header names the mode" || ok=1
+  assert_output_contains "$out" '`./MISSING.md` not found' "--links-only still checks links" || ok=1
+  assert_output_contains "$out" "### Broken anchors / section references" "--links-only still checks anchors" || ok=1
+  assert_output_not_contains "$out" "### File inventory" "--links-only skips the inventory" || ok=1
+  assert_output_not_contains "$out" "### INDEX.md line-count deviation" "--links-only skips the INDEX deviation" || ok=1
+  assert_output_not_contains "$out" "### Long lines" "--links-only skips the long lines" || ok=1
+
+  # Order of the arguments does not matter.
+  out=$(run_check "$kn" guides --links-only) || ok=1
+  assert_output_contains "$out" '`./MISSING.md` not found' "subdir before the option" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# --- Test 12: exit codes and arguments ---
+
+test_exit_codes_and_arguments() {
+  local test_name="check-knowledge: exit 0 = scanned, 1 = bad environment or arguments; the last line says which"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" out rc
+
+  create_test_knowledge "$kn"
+
+  rc=0; out=$(run_check_raw "$kn") || rc=$?
+  if command -v python3 >/dev/null 2>&1; then
+    [ "$rc" -eq 0 ] || { echo "  FAIL: a complete scan should exit 0 (got $rc)"; ok=1; }
+    assert_output_contains "$(tail -n 1 <<<"$out")" "==== result: scanned" "the last line says scanned" || ok=1
+  else
+    [ "$rc" -eq 2 ] || { echo "  FAIL: without python3 the scan is incomplete, exit 2 (got $rc)"; ok=1; }
+    assert_output_contains "$(tail -n 1 <<<"$out")" "==== result: incomplete" "the last line says incomplete" || ok=1
+  fi
+
+  rc=0; out=$(run_check_raw "$kn" --no-such-option) || rc=$?
+  [ "$rc" -eq 1 ] || { echo "  FAIL: an unknown option should exit 1 (got $rc)"; ok=1; }
+  assert_output_not_contains "$out" "### File inventory" "an unknown option does not run the default mode" || ok=1
+
+  rc=0; out=$(run_check_raw "$kn" meta guides) || rc=$?
+  [ "$rc" -eq 1 ] || { echo "  FAIL: two directories should exit 1 (got $rc)"; ok=1; }
+
+  rc=0; out=$(run_check_raw "$kn" no-such-dir) || rc=$?
+  [ "$rc" -eq 1 ] || { echo "  FAIL: a missing directory should exit 1 (got $rc)"; ok=1; }
+
+  rc=0; out=$(run_check_raw "$kn" --since) || rc=$?
+  [ "$rc" -eq 1 ] || { echo "  FAIL: --since without a date should exit 1 (got $rc)"; ok=1; }
+  rc=0; out=$(run_check_raw "$kn" --since 2026-02-31) || rc=$?
+  [ "$rc" -eq 1 ] || { echo "  FAIL: --since with a date that does not exist should exit 1 (got $rc)"; ok=1; }
+  rc=0; out=$(run_check_raw "$kn" --since "$(days_ago 0)") || rc=$?
+  [ "$rc" -eq 1 ] || { echo "  FAIL: --since today should exit 1 (got $rc)"; ok=1; }
+  rc=0; out=$(run_check_raw "$kn" --since "$(days_ago 9)" meta) || rc=$?
+  [ "$rc" -eq 1 ] || { echo "  FAIL: --since with a directory should exit 1 (got $rc)"; ok=1; }
+  rc=0; out=$(run_check_raw "$kn" --since "$(days_ago 9)" --links-only) || rc=$?
+  [ "$rc" -eq 1 ] || { echo "  FAIL: --since with --links-only should exit 1 (got $rc)"; ok=1; }
 
   record_result "$test_name" "$ok"
   teardown_test_env
@@ -127,5 +487,13 @@ test_projects_details_excluded
 test_projects_learnings_excluded
 test_meta_files_included
 test_target_subdir_projects_yields_empty_inventory
+test_size_bytes_and_lines
+test_ledger_label
+test_long_lines
+test_freshness_footer_without_git
+test_git_freshness_and_changes_since_audit
+test_origin_unknown_on_template_ledger
+test_links_and_links_only
+test_exit_codes_and_arguments
 
 print_results
