@@ -26,8 +26,9 @@
 #   cannot be written under another name by mistake. --expect-id stops with an
 #   error when the frontmatter says something else. Does not touch INDEX.md.
 #   `registry: false` in the frontmatter: nothing is copied.
-#   LEARNINGS.md is copied once it has an entry (a `### ` heading), and from
-#   then on every time, so the mirror never keeps entries the source dropped.
+#   LEARNINGS.md is copied once it has an entry (a `### ` heading outside code
+#   fences, as kaizen-learnings-inventory.sh counts it), and from then on every
+#   time, so the mirror never keeps entries the source dropped.
 #   The `learnings=` line always says what happened and why.
 #
 # sync-index
@@ -414,8 +415,19 @@ print_list() {
 
 is_safe_id() { grep -qE '^[A-Za-z0-9][A-Za-z0-9._-]*$' <<<"$1"; }
 
-# entry_count <LEARNINGS.md> — number of `### ` headings.
-entry_count() { grep -c '^### ' "$1" 2>/dev/null || true; }
+# entry_count <LEARNINGS.md> <registry_dir> — the number of entries, or `unknown`.
+# The count is the `entries=` line of kaizen-learnings-inventory.sh (a `### `
+# heading outside code fences): the example in the entry format is not an entry,
+# and a second way of counting would drift from the first. `unknown` (the script
+# is missing, or it could not read the file) is not zero — the callers go on as
+# if there were an entry, and say that nothing was counted.
+entry_count() {
+  local out n
+  out="$(bash "$SCRIPT_DIR/kaizen-learnings-inventory.sh" --file "$1" --knowledge "$2" 2>/dev/null)" || true
+  n="$(printf '%s\n' "$out" | sed -n 's/^entries=\([0-9][0-9]*\) .*/\1/p' | head -n 1)"
+  echo "${n:-unknown}"
+}
+NOT_COUNTED="warning: the entries of docs/LEARNINGS.md were not counted (kaizen-learnings-inventory.sh gave no entries= line) — handled as a file that has an entry"
 
 # copy_mirror <src> <dst> — prints created | updated | unchanged; returns 1 on failure.
 copy_mirror() {
@@ -551,6 +563,7 @@ do_register() {
 
   local details_dst="$REG/projects/details/$id.md"
   local learnings_dst="$REG/projects/learnings/$id.md"
+  local entries=""
 
   if [ "$FM_REGISTRY" = "false" ]; then
     echo "reason=registry: false in the frontmatter"
@@ -575,10 +588,11 @@ do_register() {
       echo "learnings=not-synced"
       echo "learnings_reason=no docs/LEARNINGS.md"
     fi
-  elif [ "$(entry_count "$learnings")" = "0" ] && [ ! -f "$learnings_dst" ]; then
+  elif [ ! -f "$learnings_dst" ] && entries="$(entry_count "$learnings" "$REG")" && [ "$entries" = "0" ]; then
     echo "learnings=not-synced"
-    echo "learnings_reason=docs/LEARNINGS.md has no entry yet (no \`### \` heading)"
+    echo "learnings_reason=docs/LEARNINGS.md has no entry yet (no \`### \` heading outside code fences)"
   else
+    [ "${entries:-}" = "unknown" ] && echo "$NOT_COUNTED"
     result="$(copy_mirror "$learnings" "$learnings_dst")" || fail "cannot write projects/learnings/$id.md"
     echo "learnings=$result"
   fi
@@ -694,6 +708,7 @@ do_status() {
   echo "project_id=$id"
   local details_dst="$REG/projects/details/$id.md"
   local learnings_dst="$REG/projects/learnings/$id.md"
+  local entries=""
 
   if [ "$FM_REGISTRY" = "false" ]; then
     echo "registered=no (registry: false in the frontmatter)"
@@ -720,9 +735,11 @@ do_status() {
       echo "learnings=not-synced (no docs/LEARNINGS.md)"
     fi
   elif [ ! -f "$learnings_dst" ]; then
-    if [ "$(entry_count "$learnings")" = "0" ]; then
+    entries="$(entry_count "$learnings" "$REG")"
+    if [ "$entries" = "0" ]; then
       echo "learnings=not-synced (no entry yet)"
     else
+      [ "$entries" = "unknown" ] && echo "$NOT_COUNTED"
       echo "learnings=missing"; drift=1
     fi
   elif cmp -s "$learnings" "$learnings_dst"; then

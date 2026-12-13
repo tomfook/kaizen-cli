@@ -435,7 +435,7 @@ python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py" --project . --memory 
    | `skipped` | frontmatter に `registry: false` がある。同期しない。手順 2 と Step 6 もスキップする |
    | `error`（終了コード `1`） | `error=` を表示し、Step 5 と Step 6 を中断する（何も書き込まれていない）。`source_lost=` の行があれば、`docs/PROJECT_SUMMARY.md` が失われてミラーだけが残っている。ミラーから復元する案をユーザーに示す |
 
-   `docs/LEARNINGS.md` は、エントリ（`### ` 見出し）が 1 件以上できた回から同期される。一度同期したあとは毎回全文を写す（ミラーに古いエントリを残さない）。フィルタはしない — `→ knowledge/` マーカーの判定は auditor 側で行う。
+   `docs/LEARNINGS.md` は、エントリ（コードフェンスの外の `### ` 見出し）が 1 件以上できた回から同期される。一度同期したあとは毎回全文を写す（ミラーに古いエントリを残さない）。フィルタはしない — `→ knowledge/` マーカーの判定は auditor 側で行う。
 
 2. INDEX の再生成:
 
