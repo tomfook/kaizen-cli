@@ -15,6 +15,8 @@ Keep `knowledge/` files under approximately 800 lines.
 **Thresholds**:
 - Per file: 800 lines maximum
 - Warning sign: Consider improvement when exceeding 600 lines
+- Bytes are a second axis: a warning at 60KB, the limit at 100KB. Lines measure how much was written; bytes measure what a reader has to load. A dense file (long lines, Japanese text) stops fitting into one read well before it reaches 600 lines, so a file inside the line limits can still be too large. `/kaizen-audit-knowledge` reports both
+- The audit log (`meta/AUDIT_HISTORY.md`) is the exception: it only grows by appending, so it is never split — past 100KB, move its oldest entries to an archive file
 - Improvement priority: **1st: Review and reduce content** → **2nd: Split files**
 
 ### Content Review
@@ -353,4 +355,4 @@ The "Inventory Log" section of `docs/LEARNINGS.md` keeps one line per day an inv
 
 ---
 
-**Last updated**: 2026-11-27
+**Last updated**: 2026-12-13

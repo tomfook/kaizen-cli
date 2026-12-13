@@ -211,6 +211,13 @@ The auditor applies six review criteria (defined in `DOCUMENTATION_GUIDELINES.md
 
 The auditor proposes changes; users approve before anything is modified. This human-in-the-loop design prevents automated over-deletion.
 
+What can be measured is measured by a script before the auditor reads anything (`kaizen-check-knowledge.sh`), and the auditor takes those numbers as given:
+
+- **Size has two axes.** Lines (600 / 800) say how much was written; bytes (60KB / 100KB) say what a reader has to load. A dense file stops fitting into one read long before it reaches the line limit, so a line count alone can miss an oversized file. Both warnings are printed side by side — neither replaces the other. The audit log is the exception: it only grows by appending, so it is told to archive its oldest entries, never to split.
+- **Freshness comes from git when there is git.** A date line at the end of a file is wrong as soon as someone forgets it, and a mechanical edit never moves it. Inside a git work tree the date is that of the last commit, and the footer line is not read; outside git the footer line is the fallback. The two are never mixed in one run. A commit date moves with any edit, so it ranks files for review — it does not say when the content was last reviewed.
+- **Changes made outside an audit are taken from history.** A file added, deleted, renamed or split between two audits leaves no entry in the audit log, and the next audit starts from a wrong picture. The script lists them from `git log`, starting at the last entry of the log.
+- **"Not judged" is not "nothing found".** The last line of the output says whether every section ran (`scanned` / `incomplete`), and the exit code says the same; findings are read from the output. A section that could not run says "not run", never "none".
+
 ### Registry Auto-Management Invariant
 
 **`knowledge/projects/` is registry data. It is written only by `kaizen-registry.sh` — called from `/kaizen-update-docs`, `/kaizen-init-project`, and `/kaizen-unregister-project`; it is never edited by hand or by other automation.**

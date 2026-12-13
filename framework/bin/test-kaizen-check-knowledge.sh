@@ -110,7 +110,7 @@ assert_not_contains "p.md#whatever"      "$SECT" "ref into projects/ target skip
 # minimal PATH cannot be constructed.
 
 DEGRADE_BIN="$(mktemp -d)"
-needed="date find sort wc tr grep sed head basename dirname realpath"
+needed="date find sort wc tr grep sed head basename dirname awk"
 degrade_ready=1
 for b in $needed; do
     bp="$(command -v "$b" 2>/dev/null || true)"
@@ -123,6 +123,7 @@ if [ "$degrade_ready" -eq 1 ]; then
     DEG_BASH="$(command -v bash)"
     DEG_OUT="$(PATH="$DEGRADE_BIN" KAIZEN_KNOWLEDGE_DIR="$FIX" "$DEG_BASH" "$CHECK_SCRIPT" 2>&1 || true)"
     assert_contains "python3 not found" "$DEG_OUT" "graceful degradation when python3 absent"
+    assert_contains "==== result: incomplete" "$DEG_OUT" "a scan without the anchor check says it is incomplete"
 else
     echo "SKIP: could not build a python3-less PATH — degradation test skipped"
 fi
