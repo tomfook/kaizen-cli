@@ -16,7 +16,8 @@ Keep `knowledge/` files under approximately 800 lines.
 - Per file: 800 lines maximum
 - Warning sign: Consider improvement when exceeding 600 lines
 - Bytes are a second axis: a warning at 60KB, the limit at 100KB. Lines measure how much was written; bytes measure what a reader has to load. A dense file (long lines, Japanese text) stops fitting into one read well before it reaches 600 lines, so a file inside the line limits can still be too large. `/kaizen-audit-knowledge` reports both
-- The audit log (`meta/AUDIT_HISTORY.md`) is the exception: it only grows by appending, so it is never split — past 100KB, move its oldest entries to an archive file
+- The audit log (`meta/AUDIT_HISTORY.md`) is the exception: it only grows by appending, so it is never split — past 100KB, move its oldest entries, verbatim, to a file under `meta/archive/` (`kaizen-rotate-ledger.py`)
+- `meta/archive/` holds frozen files. Nothing is appended or corrected there, so they are left out of the checks of size, freshness, and references (an `archive/` anywhere else is checked as usual)
 - Improvement priority: **1st: Review and reduce content** → **2nd: Split files**
 
 ### Content Review
@@ -52,6 +53,20 @@ Consider splitting only if a file still exceeds 600 lines after content review:
 - Separate into independent files by topic
 - Navigate the overall structure through INDEX.md
 - Connect related files with cross-reference links
+
+**Which section to split off** is decided by whether its reader and purpose are independent, not by its line count or its share of the file:
+- Split off: the section is read by someone else, or in another kind of work, than the rest. After the split, reading one of the two files is enough
+- Do not split off: a section that is the main line of the file and merely large. Both files would still be read, with one more hop
+- Classify by reading the text, not by the heading (a section of another domain hides under a generic heading)
+
+**Required after a split** (none of these fails with an error when skipped):
+- Leave a heading stub at the old place (the heading line and one `→` line that points at the new place). Existing `§` references and anchors keep resolving
+- Repoint the reverse-lookup rows of INDEX.md to the new file, and add its row to the file list
+- Fix the references that change direction: moved text that names the parent, and remaining text that names a moved section (a `§ Heading` without a file name and a `#anchor` now point into another file)
+- Repoint the references that land on a stub to the new file (they are not broken, so they are not in the list of broken references; the mechanical check of `/kaizen-audit-knowledge` shows them in a list of their own)
+- Check that the same concept is not left in both files
+
+Do not move a section by cut and paste: use `kaizen-split-section.py` (it moves the text verbatim, leaves the stub, repoints the INDEX, and writes only after it has shown that the original can be restored).
 
 ---
 

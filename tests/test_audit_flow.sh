@@ -152,6 +152,33 @@ test_launch_failure_rule() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 7: a rejection that was rotated out of the ledger still counts ---
+
+test_archived_tags_are_still_read() {
+  local test_name="audit: tags in entries that were moved to meta/archive/ are still read, with the search that reaches them"
+  echo "--- [$test_name] ---"
+  local ok=0 s out d
+
+  s="$(section 'Step 3: 監査レポートの提示')"
+  assert_output_contains "$s" "過去のエントリは、切り出された分も含む" "the rule is stated" || ok=1
+  assert_output_contains "$s" '`meta/archive/`' || ok=1
+  assert_output_contains "$s" "kaizen-search-knowledge.sh\" '[却下確定]' '[Rejected]' '[再提示]' '[Re-present]'" "the four tags are searched, both languages" || ok=1
+  assert_output_contains "$s" "kaizen-extract-section.sh" "the entry is read whole: the listed line is cut short" || ok=1
+
+  # The claim behind the step: the search reaches a tag in an archive file.
+  d="$(mktemp -d)"
+  mkdir -p "$d/kn/meta/archive"
+  printf '# L\n\n## Log\n\n### 2026-03-05 — knowledge/\n\n- **outcome**: [Adopted] A\n' > "$d/kn/meta/AUDIT_HISTORY.md"
+  printf '# L (archive)\n\n## Log\n\n### 2026-01-10 — projects/learnings/\n\n- **outcome**: [Rejected] candidate B (reason) / [Re-present] candidate C\n' \
+    > "$d/kn/meta/archive/AUDIT_HISTORY_2026-01-10-2026-01-10.md"
+  out="$(bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --knowledge "$d/kn" '[Rejected]' '[Re-present]' 2>&1)" || true
+  assert_output_contains "$out" "  knowledge/meta/archive/AUDIT_HISTORY_2026-01-10-2026-01-10.md" "the archive file is listed as a hit" || ok=1
+  assert_output_contains "$out" "(§ 2026-01-10 — projects/learnings/)" "with the entry it stands in" || ok=1
+  rm -rf "$d"
+
+  record_result "$test_name" "$ok"
+}
+
 echo "=== /kaizen-audit-knowledge flow tests ==="
 echo ""
 
@@ -161,5 +188,6 @@ test_items_waiting_for_the_audit
 test_primary_source_check_before_the_report
 test_untaken_proposals_are_tracked
 test_launch_failure_rule
+test_archived_tags_are_still_read
 
 print_results

@@ -9,17 +9,21 @@ Usage:
   kaizen-check-refs.py --corpus <knowledge_dir> [<scan_dir>...]
       Body of kaizen-check-knowledge.sh "Broken anchors / section references".
       Checks, for *.md under the scan dirs (default: the whole tree;
-      projects/ is never scanned):
+      projects/ and meta/archive/ are never scanned):
         - links with an anchor      [text](./path.md#anchor)
         - section references        `[path/]X.md § Heading`
       Report mode: prints "none" or the findings; findings do not change the
-      exit code.
+      exit code. A reference that lands on a heading stub (the text was moved
+      to another file, the heading stayed for old references) is not broken:
+      it is listed in a block of its own, after the findings.
       Exit: 0 = scanned / 2 = incomplete (unreadable file) / 3 = bad arguments
 
   kaizen-check-refs.py --corpus <knowledge_dir> --staged [<path>...]
       Pre-commit gate for the knowledge repository (kaizen-knowledge-commit.sh).
       Judges only the lines added or changed in `git diff --cached`, in the
-      staged *.md under <knowledge_dir> (projects/ excluded; with paths, only
+      staged *.md under <knowledge_dir> (projects/ and meta/archive/ excluded:
+      an archive holds frozen text, every line of a new one is "added", and
+      what it cites may be gone by now; with paths, only
       those files — relative paths start at <knowledge_dir>). Same checks as
       the report mode, plus what the report mode leaves to its caller: a link
       to a missing file, with or without an anchor, and [text](#anchor).
@@ -104,7 +108,20 @@ HTML_COMMENT = re.compile(r'\s*<!--.*?-->\s*$')
 PROMOTED_SUFFIX = re.compile(r'\s*に(?:昇格|記載)済み.*$')
 NUM_ONLY = re.compile(r'^\d+(?:[.\-]\d+)*\.?$')
 POINTER = re.compile(r'^\s*→')
+# The footer line of a knowledge file. It may follow the last section of a
+# file and is not part of that section's text.
+FOOTER = re.compile(r'^\*\*(?:Last updated|最終更新)\*\*\s*[:：]')
 QUOTE_LINE = re.compile(r'^\s*>')
+
+
+# Never scanned below the knowledge directory: projects/ is registry data
+# (mirrors of project documents); meta/archive/, the directory beside the
+# audit ledger, holds its frozen old side (kaizen-rotate-ledger.py), which
+# nobody edits again. Only that place: another directory that happens to be
+# called archive/ is scanned like any other.
+def left_out(dirs):
+    """dirs: the directory components of a path below the knowledge directory."""
+    return 'projects' in dirs or any(a == 'meta' and b == 'archive' for a, b in zip(dirs, dirs[1:]))
 
 
 def fence_update(line, state):
@@ -179,7 +196,8 @@ class Target:
         for k, (idx, level, title) in enumerate(heads):
             nxt = heads[k + 1] if k + 1 < len(heads) else None
             end = nxt[0] if nxt else len(lines)
-            body = [l.strip() for l in lines[idx + 1:end] if l.strip() and l.strip() != '---']
+            body = [l.strip() for l in lines[idx + 1:end]
+                    if l.strip() and l.strip() != '---' and not FOOTER.match(l.strip())]
             if (len(body) == 1 and POINTER.match(body[0]) and '.md' in body[0]
                     and (nxt is None or nxt[1] <= level)):
                 self.stubs[normalize(title)] = self.stubs[loose(title)] = (title, body[0])
@@ -263,15 +281,15 @@ def extract(text, arrows):
 
 
 def md_files(root, skip_projects_under=None):
-    """*.md under root, sorted. Files below a `projects` component (relative
-    to skip_projects_under) and below .git are left out."""
+    """*.md under root, sorted. Files below `projects/` or `meta/archive/`
+    (relative to skip_projects_under) and below .git are left out."""
     out = []
     for p in root.rglob('*.md'):
         if '.git' in p.parts:
             continue
         if skip_projects_under is not None:
             try:
-                if 'projects' in p.relative_to(skip_projects_under).parts:
+                if left_out(p.relative_to(skip_projects_under).parts[:-1]):
                     continue
             except ValueError:
                 pass
@@ -290,8 +308,9 @@ def fail(msg):
 # ---------------------------------------------------------------------------
 def corpus_scan(kd, sources, lines_of=None):
     """Check the references in `sources` against the knowledge tree `kd`.
-    Returns (findings, unread, ok). A finding is (kind, src, lineno, shown,
-    why) with kind 'link' or 'ref'.
+    Returns (findings, unread, ok, stubbed). A finding is (kind, src, lineno,
+    shown, why) with kind 'link' or 'ref'. `stubbed` lists the references
+    that resolved, but to a heading stub: (src, lineno, shown, pointer line).
 
     With lines_of ({src: line numbers}) only those lines are judged, and the
     cases the report mode leaves to the link check of its caller are findings
@@ -340,6 +359,7 @@ def corpus_scan(kd, sources, lines_of=None):
         return [], ('missing' if written.split('/')[0] in top_dirs else 'skip')
 
     findings = []
+    stubbed = []
     ok = 0
     for src in sources:
         text, why = read_text(src)
@@ -371,6 +391,10 @@ def corpus_scan(kd, sources, lines_of=None):
                 continue
             if t.has_anchor(anchor):
                 ok += 1
+                # A link from the file into itself is the stub's own neighbourhood
+                # (a table of contents), not a reference left behind.
+                if tgt != src and normalize(anchor) in t.stubs:
+                    stubbed.append((src, lineno, shown, t.stubs[normalize(anchor)][1]))
             else:
                 findings.append(('link', src, lineno, shown, 'no matching heading'))
         for lineno, prefix, filename, section, _ in found['refs']:
@@ -393,11 +417,14 @@ def corpus_scan(kd, sources, lines_of=None):
             t = target(cands[0])
             if t is None:
                 continue
-            if any(normalize(v) in t.norm for v in variants):
+            key = next((normalize(v) for v in variants if normalize(v) in t.norm), None)
+            if key is not None:
                 ok += 1
+                if key in t.stubs:
+                    stubbed.append((src, lineno, shown, t.stubs[key][1]))
             else:
                 findings.append(('ref', src, lineno, shown, 'no matching heading'))
-    return findings, unread, ok
+    return findings, unread, ok, stubbed
 
 
 def run_corpus(knowledge_dir, scan_dirs):
@@ -415,7 +442,7 @@ def run_corpus(knowledge_dir, scan_dirs):
         return p.relative_to(kd).as_posix()
 
     sources = sorted({p.resolve() for s in scans for p in md_files(s, kd)})
-    findings, unread, _ = corpus_scan(kd, sources)
+    findings, unread, _, stubbed = corpus_scan(kd, sources)
     broken_link = ["- %s: %s (%s)" % (rel(src), shown, why)
                    for kind, src, _, shown, why in findings if kind == 'link']
     broken_text = ["- %s: %s (%s)" % (rel(src), shown, why)
@@ -434,8 +461,16 @@ def run_corpus(knowledge_dir, scan_dirs):
               "Plain-text refs without a path resolve by filename only — verify flagged items manually.")
     elif not unread:
         print("none")
+    if stubbed:
+        # Not a finding: the reference resolves. But the heading it lands on
+        # only holds a pointer, so the reader takes two steps, and nothing
+        # else will ever report the line (it is never a MISS).
+        print()
+        print("**Resolved to a heading stub (not broken — the text has moved; repoint the reference):**")
+        for src, _, shown, pointer in stubbed:
+            print("- %s: %s (stub: %s)" % (rel(src), shown, pointer))
     if unread:
-        if broken_link or broken_text:
+        if broken_link or broken_text or stubbed:
             print()
         print("**Unreadable files (not checked — the result above is incomplete):**")
         for p in sorted(unread):
@@ -478,7 +513,7 @@ def run_corpus_gate(knowledge_dir, paths):
         print("--staged: nothing was checked — no staged .md in scope (%s)" % note)
         return 0
 
-    findings, unread, ok = corpus_scan(kd, sorted(lines_of), lines_of)
+    findings, unread, ok, _ = corpus_scan(kd, sorted(lines_of), lines_of)
     print("### Reference gate (lines added or changed in `git diff --cached`; %s)" % note)
     print()
     body = ["MISS %s:%d  %s (%s)" % (rel(src), lineno, shown, why) for _, src, lineno, shown, why in findings]

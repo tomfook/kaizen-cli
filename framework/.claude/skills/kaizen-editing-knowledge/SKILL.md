@@ -19,7 +19,7 @@ knowledge/ディレクトリやskills/編集時のチェックリスト。
 
 | 分冊 | 読む条件（成立したら、作業の前に Read する） |
 |---|---|
-| [DELETION_MOVE.md](DELETION_MOVE.md) | ファイル・節を削除／移動／改名する。節を集約・圧縮・分割・再分類する |
+| [DELETION_MOVE.md](DELETION_MOVE.md) | ファイル・節を削除／移動／改名する。節を集約・圧縮・分割・再分類する。監査ログの古いエントリを切り出す |
 | [FILE_OPERATIONS.md](FILE_OPERATIONS.md) | knowledge/ を手動でコミットする。`git rm` / `git mv` を使う。Edit が拒否された。長い文・表・見出しを Edit で書き換える。スクリプトや Bash でファイルを書き換える。バックアップを取る |
 | [SKILL_DEVELOPMENT.md](SKILL_DEVELOPMENT.md) | スキルを新しく作る・分冊に分ける。分冊構成のスキルへ追記する。サブエージェントへ委譲する構成にする |
 | [RATIONALE.md](RATIONALE.md) | チェックの理由・実例を確かめたい（チェックの作業中は読まなくてよい） |

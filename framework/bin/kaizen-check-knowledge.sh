@@ -16,6 +16,11 @@
 # projects/details/ and projects/learnings/ are registry data automatically
 # synced from each project's PROJECT_SUMMARY.md / LEARNINGS.md by
 # /kaizen-update-docs — they are not knowledge content and must not be audited.
+# meta/archive/ — the directory beside the audit ledger — holds frozen files
+# (the old side of a rotated ledger, kaizen-rotate-ledger.py): nobody edits
+# them again, so their size, their age and what they cite are not judged. The
+# header says how many files were left out for that reason. Only that place:
+# another directory that happens to be called archive/ is scanned as usual.
 #
 # Checks:
 #   1.  File inventory: lines, size in KB, size warnings. Two axes side by
@@ -145,7 +150,13 @@ if [ ! -d "$SCAN_PATH" ]; then
 fi
 
 TODAY_TS=$(date +%s)
-files=$(find "$SCAN_PATH" -name "*.md" -type f -not -path '*/projects/*' | sort)
+# meta/archive/ is matched below the knowledge directory only (its own, or a
+# registry's): a knowledge directory that itself sits under such a path is
+# still scanned.
+files=$(find "$SCAN_PATH" -name "*.md" -type f -not -path '*/projects/*' \
+    -not -path "$KNOWLEDGE_DIR/meta/archive/*" -not -path "$KNOWLEDGE_DIR/*/meta/archive/*" | sort)
+archived_n=$(find "$SCAN_PATH" -name "*.md" -type f -not -path '*/projects/*' \
+    \( -path "$KNOWLEDGE_DIR/meta/archive/*" -o -path "$KNOWLEDGE_DIR/*/meta/archive/*" \) | wc -l | tr -d ' ')
 
 # Where the dates come from. Decided once for the whole run: a mix (git for
 # some files, footer for others) would put two kinds of date into one column.
@@ -212,6 +223,9 @@ elif [ "$USE_GIT" -eq 1 ]; then
 else
     echo "- **freshness source**: footer line (not a git repository)"
 fi
+if [ "$archived_n" -gt 0 ]; then
+    echo "- **archive**: $archived_n file(s) under \`meta/archive/\` left out (frozen: size, freshness, links and references are not judged)"
+fi
 echo ""
 
 if [ "$LINKS_ONLY" -eq 0 ]; then
@@ -244,7 +258,7 @@ while IFS= read -r file; do
 
     if is_ledger "$relpath"; then
         if [ "$bytes" -gt "$RED_BYTES" ]; then
-            size="$size 🔴 ledger >100KB (do not split — move the oldest entries to an archive file)"
+            size="$size 🔴 ledger >100KB (do not split — move the oldest entries to an archive file: kaizen-rotate-ledger.py)"
         fi
     else
         level=""
@@ -339,7 +353,7 @@ echo "### INDEX.md line-count deviation (±50)"
 echo ""
 
 deviations=""
-index_files=$(find "$SCAN_PATH" -name "INDEX.md" -type f -not -path '*/projects/*' | sort)
+index_files=$(grep -E '(^|/)INDEX\.md$' <<< "$files" || true)
 
 while IFS= read -r index; do
     [ -z "$index" ] && continue
