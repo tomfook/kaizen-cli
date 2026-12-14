@@ -12,14 +12,17 @@
 # The second half runs git in throwaway repositories. Every rule of the skill
 # that says "git does X" is reproduced there: a commit without paths takes what
 # another session staged, a renamed file needs both of its paths, a path given
-# to `git commit` is taken from the work tree and not from the index. A rule
-# that rests on a fact nobody checked is how a wrong recipe gets distributed.
+# to `git commit` is taken from the work tree and not from the index, a merge
+# that stopped on a conflict is concluded without paths because git refuses them
+# there. A rule that rests on a fact nobody checked is how a wrong recipe gets
+# distributed.
 
 source "$(cd "$(dirname "$0")" && pwd)/helper.sh"
 
 SKILL_DIR="$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-committing-project"
 SKILL="$SKILL_DIR/SKILL.md"
 CASES="$SKILL_DIR/COMMIT_CASES.md"
+FORMAT="$SKILL_DIR/COMMIT_FORMAT.md"
 UPDATE_DOCS="$KAIZEN_CLI_DIR/framework/.claude/commands/kaizen-update-docs.md"
 EXTRACT="$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh"
 
@@ -82,6 +85,34 @@ new_repo() {
   )
 }
 
+# new_merge_repo <name> [conflict] — new_repo plus a branch `side` that adds
+# side.txt; with `conflict`, both branches also change old.md. Leaves the base
+# branch checked out (whatever git calls it here); sets R.
+new_merge_repo() {
+  new_repo "$1"
+  (
+    cd "$R"
+    git checkout -q -b side
+    printf 's\n' > side.txt
+    git add side.txt
+    git commit -q -m 'feat: side' -- side.txt
+    if [ "${2:-}" = conflict ]; then
+      printf 'from side\n' > old.md
+      git add old.md
+      git commit -q -m 'docs: side' -- old.md
+    fi
+    git checkout -q -
+    if [ "${2:-}" = conflict ]; then
+      printf 'from base\n' > old.md
+      git add old.md
+      git commit -q -m 'docs: base' -- old.md
+    fi
+  )
+}
+
+# parents_of <repo> — how many parents the last commit has
+parents_of() { (cd "$1" && git log -1 --format=%p | wc -w | tr -d ' '); }
+
 # committed <repo> — name and status of what the last commit holds, on one line
 committed() { (cd "$1" && git show --name-status --format= -M HEAD | tr '\t\n' ' ;'); }
 
@@ -133,9 +164,13 @@ test_commit_form() {
   assert_output_contains "$run" "1 行目が件名になっているか（\`git status\` は、メッセージが壊れていても何も出さない）" || ok=1
   assert_output_contains "$run" "残っていれば、パスから漏れている" || ok=1
 
-  # The table of prohibitions carries the same rule, with its one exception.
+  # The table of prohibitions carries the same rule, with its two exceptions.
   assert_file_contains "$SKILL" "| **パスを付けない \`git commit\`** |" || ok=1
-  assert_file_contains "$SKILL" "唯一の例外は、\`.claude/skills/kaizen-committing-project/COMMIT_CASES.md § ステージした版と作業ツリーの版が違うファイル\` の手順 |" || ok=1
+  assert_file_contains "$SKILL" "例外は 2 つだけである: \`.claude/skills/kaizen-committing-project/COMMIT_CASES.md § ステージした版と作業ツリーの版が違うファイル\` の手順と、衝突を解消したマージの確定（\`.claude/skills/kaizen-committing-project/COMMIT_CASES.md § マージコミット\`） |" || ok=1
+  if grep -nF '唯一の例外' "$SKILL" >/dev/null 2>&1; then
+    echo "  FAIL: 'the only exception' is still there, and there are two now"
+    ok=1
+  fi
 
   teardown_test_env
   record_result "$test_name" "$ok"
@@ -293,6 +328,54 @@ test_cases_wording() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 12: a merge commit has one place that says how it is made ---
+test_merge_wording() {
+  local test_name="merge: the scope table sends a merge commit to its section, the prohibitions name it, and the section gives one recipe"
+  setup_test_env "$test_name"
+  local ok=0 scope part ref='.claude/skills/kaizen-committing-project/COMMIT_CASES.md § マージコミット'
+
+  # Decided before the checklist: the scope table, with a pointer that can be checked.
+  scope="$(section "$SKILL" '適用範囲の判定')" || ok=1
+  assert_output_contains "$scope" "| マージコミット（\`git merge\` が作るコミット。衝突を解消したあとの確定を含む） | **下のチェックリストと、メッセージの書式（type・body）は当てない**。" || ok=1
+  assert_output_contains "$scope" "手順は \`$ref\` |" || ok=1
+  in_order "$(cat "$SKILL")" "| マージコミット（\`git merge\` が作るコミット。" "## コミット前チェックリスト" || ok=1
+
+  # And from the table of conditions, like every other section of the supporting file.
+  assert_file_contains "$SKILL" "  | マージコミットを作る（\`git merge\`。衝突を解消したあとの確定を含む） | \`$ref\` |" || ok=1
+
+  # The two prohibitions a merge runs into say so themselves.
+  assert_file_contains "$SKILL" "| **body なしのコミット** | 変更の背景が不明になる。マージコミットには当てない（→ \`$ref\`） |" || ok=1
+  assert_file_contains "$FORMAT" "マージコミット（\`git merge\` が作るコミット）には、この書式を当てない（→ \`$ref\`）。" || ok=1
+  assert_output_contains "$(section "$CASES" 'ステージした版と作業ツリーの版が違うファイル')" \
+    "（パスを付けないコミットが要るのは、この場合と、衝突を解消したマージの確定だけである。後者は「マージコミット」の節）" || ok=1
+
+  part="$(section "$CASES" 'マージコミット')" || ok=1
+  assert_output_contains "$part" "\`git merge\` が作るコミットには、[SKILL.md](SKILL.md) のチェックリストと、メッセージの書式（type・body）を当てない。" || ok=1
+  assert_output_contains "$part" "- マージは、ユーザーが求めたときだけ行う。コミットの依頼・承認は、マージを含まない" || ok=1
+  # The same sources as the section on branches, so the two cannot disagree.
+  assert_output_contains "$part" "「ブランチ」の節と同じものから決める" || ok=1
+  assert_output_contains "$part" "\`git log --oneline -20 --first-parent\`" || ok=1
+  assert_output_contains "$part" "fast-forward で済んだマージは、コミットを作らない" || ok=1
+  assert_output_contains "$part" "git merge --no-ff --no-edit <branch>" || ok=1
+  assert_output_contains "$part" "- ステージされた変更があると、このコマンドは始まらない（エラーで止まり、ステージされた変更はそのまま残る）。" || ok=1
+  # After a conflict: the order, and the one branch that is neither commit nor abort.
+  assert_output_contains "$part" "   git diff --cached --check -- <files>" || ok=1
+  assert_output_contains "$part" "印を残したまま \`git add\` しても、git は止めない。7 文字の \`=======\` だけの行にも出るので、Markdown の見出しの下線なら、印ではない" || ok=1
+  assert_output_contains "$part" "   git diff --cached --name-status" || ok=1
+  assert_output_contains "$part" "   git diff --name-status HEAD...MERGE_HEAD" || ok=1
+  assert_output_contains "$part" "**確定も中止もせず、ユーザーに伝える**" || ok=1
+  assert_output_contains "$part" "中止（\`git merge --abort\`）は、それをステージからも作業ツリーからも消す" || ok=1
+  assert_output_contains "$part" "4. 確定する: \`git commit --no-edit\`（パスを付けない）" || ok=1
+  assert_output_contains "$part" "マージの途中では、パスを付けたコミットは拒否される（\`fatal: cannot do a partial commit during a merge.\`）。" || ok=1
+  assert_output_contains "$part" "付けない \`git commit\` と \`git merge --continue\` は、エディタを起動する" || ok=1
+  assert_output_contains "$part" "（\`# Conflicts:\` で始まる行のまま、本文に残る）" || ok=1
+  in_order "$part" "   git diff --cached --check -- <files>" "   git diff --name-status HEAD...MERGE_HEAD" || ok=1
+  in_order "$part" "   git diff --name-status HEAD...MERGE_HEAD" "4. 確定する:" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Test 6: the user-facing documents describe the skill, in both languages ---
 test_docs_both_languages() {
   local test_name="docs: DESIGN_PRINCIPLES and CUSTOMIZATION describe the commit with paths and the supporting file, in both languages"
@@ -309,6 +392,12 @@ test_docs_both_languages() {
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "どの節をいつ読むかは \`SKILL.md\` の表が決める" || ok=1
   assert_file_contains "$d/CUSTOMIZATION.md" "a look at what was staged, and a commit that names its paths." || ok=1
   assert_file_contains "$d/CUSTOMIZATION.md" "are in its supporting file \`COMMIT_CASES.md\` |" || ok=1
+  assert_file_contains "$d/CUSTOMIZATION.md" "(renames, untracking, split commits, branch choice, merge commits)" || ok=1
+  assert_file_contains "$d/CUSTOMIZATION.ja.md" "（リネーム、追跡の解除、コミットの分割、ブランチの選び方、マージコミット）" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "A merge commit is the one commit the checklist is not applied to" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "git refuses a commit with paths while a merge is in progress" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "マージコミットだけは、チェックリストを当てない。" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "マージの途中では、git がパスを付けたコミットを拒否する" || ok=1
   assert_file_contains "$d/CUSTOMIZATION.ja.md" "ステージしたものの確認・パスを付けたコミット。" || ok=1
   assert_file_contains "$d/CUSTOMIZATION.ja.md" "は、分冊 \`COMMIT_CASES.md\` にある |" || ok=1
 
@@ -526,6 +615,190 @@ test_git_append_only() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 13: what git merge makes, and what stops it ---
+test_git_merge() {
+  local test_name="git: a fast-forward makes no commit, --no-ff --no-edit makes one with two parents and a subject only, and a staged change stops the merge and stays staged"
+  setup_test_env "$test_name"
+  local ok=0 before
+
+  new_merge_repo ff
+  run_in "$R" git merge -q side
+  rc_is 0 || ok=1
+  if [ "$(parents_of "$R")" != "1" ]; then
+    echo "  FAIL: a fast-forward should leave a commit with one parent at HEAD, got $(parents_of "$R")"
+    ok=1
+  fi
+
+  new_merge_repo noff
+  run_in "$R" git merge -q --no-ff --no-edit side
+  rc_is 0 || ok=1
+  if [ "$(parents_of "$R")" != "2" ]; then
+    echo "  FAIL: --no-ff should make a commit with two parents, got $(parents_of "$R")"
+    ok=1
+  fi
+  run_in "$R" git log -1 --format=%s
+  has "Merge branch 'side'" "the subject is the one git writes" || ok=1
+  run_in "$R" git log -1 --format=%b
+  if [ -n "$OUT" ]; then
+    echo "  FAIL: the merge commit should have no body, got: $OUT"
+    ok=1
+  fi
+  if [ -n "$(status_of "$R")" ]; then
+    echo "  FAIL: nothing should be left after the merge, got: $(status_of "$R")"
+    ok=1
+  fi
+
+  # Something is staged (another session, or one's own): the merge does not start.
+  new_merge_repo staged
+  printf 'two\n' >> "$R/theirs.txt"; (cd "$R" && git add theirs.txt)
+  before="$(cd "$R" && git rev-parse HEAD)"
+  run_in "$R" git merge -q --no-ff --no-edit side
+  rc_is_not_0 || ok=1
+  if [ "$(cd "$R" && git rev-parse HEAD)" != "$before" ]; then
+    echo "  FAIL: no commit should have been made"
+    ok=1
+  fi
+  OUT="$(status_of "$R")"
+  has "M  theirs.txt;" "what was staged is still staged" || ok=1
+  lacks "side.txt" "nothing of the other branch came in" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 14: a merge that stopped on a conflict ---
+test_git_merge_conflict() {
+  local test_name="git: after a conflict the commit takes no paths and --no-edit concludes it; what another session staged goes in, and --abort erases it"
+  setup_test_env "$test_name"
+  local ok=0 ed extra
+
+  # An editor that leaves a trace and fails: who calls it is visible.
+  ed="$TEST_HOME/editor.sh"
+  printf '%s\n' '#!/bin/sh' "echo called >> '$TEST_HOME/editor.log'" 'exit 1' > "$ed"
+  chmod +x "$ed"
+
+  new_merge_repo conflict conflict
+  run_in "$R" git merge --no-ff --no-edit side
+  rc_is_not_0 || ok=1
+  OUT="$(status_of "$R")"
+  has "UU old.md;" "the conflicted file is unmerged" || ok=1
+  if [ "$(parents_of "$R")" != "1" ]; then
+    echo "  FAIL: no merge commit should exist yet"
+    ok=1
+  fi
+
+  # Staged with the markers still in it: git takes it, --check names the lines.
+  run_in "$R" git add old.md
+  rc_is 0 || ok=1
+  run_in "$R" git diff --cached --check -- old.md
+  rc_is_not_0 || ok=1
+  has "leftover conflict marker" || ok=1
+  printf 'from base and side\n' > "$R/old.md"
+  run_in "$R" git add old.md
+  rc_is 0 || ok=1
+  run_in "$R" git diff --cached --check -- old.md
+  rc_is 0 || ok=1
+  lacks "leftover conflict marker" || ok=1
+
+  # The same words for the underline of a Markdown heading: a hit is read, not obeyed.
+  printf 'Title\n=======\n' > "$R/heading.md"
+  run_in "$R" git add heading.md
+  rc_is 0 || ok=1
+  run_in "$R" git diff --cached --check -- heading.md
+  has "heading.md:2: leftover conflict marker" || ok=1
+  (cd "$R" && git rm -q --cached heading.md && rm heading.md)
+
+  # What is staged is what the other branch changed.
+  extra="$(cd "$R" && comm -23 <(git diff --cached --name-only | sort) <(git diff --name-only HEAD...MERGE_HEAD | sort))"
+  if [ -n "$extra" ]; then
+    echo "  FAIL: nothing but the merge should be staged, extra: $extra"
+    ok=1
+  fi
+  run_in "$R" git diff --name-status HEAD...MERGE_HEAD
+  has "old.md" || ok=1
+  has "side.txt" || ok=1
+
+  # Paths are refused, with -m and with -F alike.
+  run_in "$R" git commit -q -m 'merge' -- old.md side.txt
+  rc_is_not_0 || ok=1
+  has "cannot do a partial commit during a merge" || ok=1
+  printf 'merge\n' > "$TEST_HOME/msg.txt"
+  run_in "$R" git commit -q -F "$TEST_HOME/msg.txt" -- old.md
+  rc_is_not_0 || ok=1
+  has "cannot do a partial commit during a merge" || ok=1
+
+  # Without --no-edit the editor is called, by `git commit` and by `git merge --continue`.
+  run_in "$R" env GIT_EDITOR="$ed" git commit -q
+  rc_is_not_0 || ok=1
+  run_in "$R" env GIT_EDITOR="$ed" git merge --continue
+  rc_is_not_0 || ok=1
+  if [ "$(wc -l < "$TEST_HOME/editor.log" 2>/dev/null | tr -d ' ')" != "2" ]; then
+    echo "  FAIL: the editor should have been called twice (git commit, git merge --continue)"
+    ok=1
+  fi
+  if [ "$(parents_of "$R")" != "1" ]; then
+    echo "  FAIL: neither of the two should have concluded the merge"
+    ok=1
+  fi
+
+  # The recipe: no paths, --no-edit. The editor is not called, and the message is git's.
+  run_in "$R" env GIT_EDITOR="$ed" git commit -q --no-edit
+  rc_is 0 || ok=1
+  if [ "$(wc -l < "$TEST_HOME/editor.log" | tr -d ' ')" != "2" ]; then
+    echo "  FAIL: --no-edit should not call the editor"
+    ok=1
+  fi
+  if [ "$(parents_of "$R")" != "2" ]; then
+    echo "  FAIL: the merge commit should have two parents, got $(parents_of "$R")"
+    ok=1
+  fi
+  run_in "$R" git log -1 --format=%s
+  has "Merge branch 'side'" || ok=1
+  run_in "$R" git log -1 --format=%b
+  has "# Conflicts:" "the list of conflicted files stays in the body, as comment lines" || ok=1
+  has "old.md" || ok=1
+  run_in "$R" git show HEAD:old.md
+  has "from base and side" || ok=1
+  if [ -n "$(status_of "$R")" ]; then
+    echo "  FAIL: nothing should be left after the merge is concluded, got: $(status_of "$R")"
+    ok=1
+  fi
+
+  # Another session stages a file while the merge waits: the commit without paths takes it,
+  # and the comparison with the other branch shows it first.
+  new_merge_repo foreign_in conflict
+  (cd "$R" && git merge -q --no-ff --no-edit side >/dev/null 2>&1) || true
+  printf 'from base and side\n' > "$R/old.md"; (cd "$R" && git add old.md)
+  printf 'two\n' >> "$R/theirs.txt";            (cd "$R" && git add theirs.txt)   # another session
+  extra="$(cd "$R" && comm -23 <(git diff --cached --name-only | sort) <(git diff --name-only HEAD...MERGE_HEAD | sort))"
+  if [ "$extra" != "theirs.txt" ]; then
+    echo "  FAIL: the file that is staged and is not of the other branch should be theirs.txt, got: '$extra'"
+    ok=1
+  fi
+  run_in "$R" git commit -q --no-edit
+  rc_is 0 || ok=1
+  run_in "$R" git show --name-only --format= --diff-merges=first-parent HEAD
+  has "theirs.txt" "the file another session staged is in the merge commit" || ok=1
+
+  # ... and --abort erases it, from the index and from the work tree, without an error.
+  new_merge_repo foreign_abort conflict
+  (cd "$R" && git merge -q --no-ff --no-edit side >/dev/null 2>&1) || true
+  printf 'two\n' >> "$R/theirs.txt"; (cd "$R" && git add theirs.txt)               # another session
+  run_in "$R" git merge --abort
+  rc_is 0 || ok=1
+  if [ "$(cat "$R/theirs.txt")" != "one" ]; then
+    echo "  FAIL: --abort was expected to put theirs.txt back (that is the loss the skill warns of), got: $(cat "$R/theirs.txt")"
+    ok=1
+  fi
+  if [ -n "$(status_of "$R")" ]; then
+    echo "  FAIL: nothing should be left after --abort, got: $(status_of "$R")"
+    ok=1
+  fi
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Run all tests ---
 test_commit_form
 test_stage_and_look
@@ -538,4 +811,7 @@ test_git_command_form
 test_git_rename
 test_git_worktree_version
 test_git_append_only
+test_merge_wording
+test_git_merge
+test_git_merge_conflict
 print_results

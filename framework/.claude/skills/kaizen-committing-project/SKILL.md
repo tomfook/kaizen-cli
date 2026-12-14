@@ -40,6 +40,7 @@ description: >-
 |---------|------|
 | プロジェクト内コード（`docs/`、ソース、設定ファイル等） | **このスキル** |
 | `knowledge/`（`$KAIZEN_KNOWLEDGE_DIR` への symlink 配下） | kaizen コマンド（`/kaizen-reflect-learning`、`/kaizen-update-docs` 等）が自動コミット。手動コミットが必要な場合は `kaizen-knowledge-commit.sh` に編集したファイルを渡す（→ `kaizen-editing-knowledge/FILE_OPERATIONS.md` の「knowledge/ のコミット」） |
+| マージコミット（`git merge` が作るコミット。衝突を解消したあとの確定を含む） | **下のチェックリストと、メッセージの書式（type・body）は当てない**。チェックリストは、取り込まれるコミットを作るときに当てるものである。手順は `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § マージコミット` |
 
 **判定方法**: ステージ対象が `knowledge/` 配下のみなら、このスキルではなく上記の kaizen コマンドまたは `kaizen-knowledge-commit.sh` を案内する。
 
@@ -94,6 +95,7 @@ description: >-
   | `git rm --cached` で追跡を外した。同じファイルに、自分のものでない未コミットの変更がある | `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § ステージした版と作業ツリーの版が違うファイル` |
   | 1 回の作業を、複数のコミットに分けたい | `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § コミットを分ける` |
   | どのブランチにコミットするかが決まっていない（既定のブランチに直接コミットしてよいか） | `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § ブランチ` |
+  | マージコミットを作る（`git merge`。衝突を解消したあとの確定を含む） | `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § マージコミット` |
 
 ---
 
@@ -183,9 +185,9 @@ git commit -F <message-file> -- <paths>
 
 | 禁止 | 理由 |
 |------|------|
-| **body なしのコミット** | 変更の背景が不明になる |
+| **body なしのコミット** | 変更の背景が不明になる。マージコミットには当てない（→ `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § マージコミット`） |
 | **`git add -A` / `git add .`**（`git add -A <dir>` のように、パスで絞った形も含む） | 機密情報や不要ファイルが混入する。加えて、他セッション・他端末が並行作業中に `git mv` のステージが残っていると、別セッションの `git add -A` で意図せずリネームが巻き込まれる |
-| **パスを付けない `git commit`** | ステージされているものをすべて確定する。個別に `git add` していても、ほかのセッションがステージした変更が自分のコミットに入る。唯一の例外は、`.claude/skills/kaizen-committing-project/COMMIT_CASES.md § ステージした版と作業ツリーの版が違うファイル` の手順 |
+| **パスを付けない `git commit`** | ステージされているものをすべて確定する。個別に `git add` していても、ほかのセッションがステージした変更が自分のコミットに入る。例外は 2 つだけである: `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § ステージした版と作業ツリーの版が違うファイル` の手順と、衝突を解消したマージの確定（`.claude/skills/kaizen-committing-project/COMMIT_CASES.md § マージコミット`） |
 | **`git mv` / `git rm` 直後の宙ぶらりん放置** | 上記と同根。ステージしたまま放置すると、次に誰かがパスを付けずにコミットしたときに巻き込まれる。`git add` には消えた側のパスを渡さず、`git commit` には渡す（→ `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § リネーム・移動・削除を含むコミット`） |
 | **symlink 配下（`knowledge/` 等）のステージ** | kaizen 側リポジトリの管理対象。kaizen コマンドか `kaizen-knowledge-commit.sh`（編集したファイルだけを渡す）を使う。knowledge/ のリポジトリで `git add -A` やパスなしの `git commit` を使わない — 他セッションが編集途中のファイルまで自分のコミットに入る |
 | **type の誤選択** | 変更履歴の分類が崩れる |
@@ -196,7 +198,7 @@ git commit -F <message-file> -- <paths>
 
 必要に応じて参照：
 
-- **場合別の確認とコミット手順**（追記だけの変更、リファクタ、リネーム・削除、追跡の解除、コミットの分割、ブランチ） → [COMMIT_CASES.md](COMMIT_CASES.md)
+- **場合別の確認とコミット手順**（追記だけの変更、リファクタ、リネーム・削除、追跡の解除、コミットの分割、ブランチ、マージコミット） → [COMMIT_CASES.md](COMMIT_CASES.md)
 - **コミットメッセージフォーマット** → [COMMIT_FORMAT.md](COMMIT_FORMAT.md)
 
 ---

@@ -152,7 +152,7 @@ Kaizen-CLI は4つのスキルを同梱しており、`/kaizen-init-project` が
 | `kaizen-init-project` | `/kaizen-init-project`（手動） | プロジェクト初期化 — [QUICKSTART.ja.md](./QUICKSTART.ja.md) 参照 |
 | `kaizen-reflect-learning` | `/kaizen-reflect-learning`（手動） | セッションの知見を `knowledge/` に反映する。スキルディレクトリになっているのは、2 つのサブエージェントが、メインのフローを読まずに判定基準だけを読めるようにするため |
 | `kaizen-editing-knowledge` | auto（`knowledge/`・`.claude/skills/` 編集時） | シンボリックリンク環境での編集ガードレール（編集前後のチェック・SSOT）。条件つきの手順は、条件が成立したときだけ読む分冊にある — 削除・移動・集約・分割と監査ログの切り出し、ファイル操作と Edit の失敗、独自スキルを作るときのガイド（`SKILL_DEVELOPMENT.md`） |
-| `kaizen-committing-project` | auto（コミットリクエスト時） | コミット品質チェック — Conventional Commits・機密情報スキャン・symlink 配下のステージ防止・レジストリの同期とずれの確認・ステージしたものの確認・パスを付けたコミット。一部の変更でだけ要る手順（リネーム、追跡の解除、コミットの分割、ブランチの選び方）は、分冊 `COMMIT_CASES.md` にある |
+| `kaizen-committing-project` | auto（コミットリクエスト時） | コミット品質チェック — Conventional Commits・機密情報スキャン・symlink 配下のステージ防止・レジストリの同期とずれの確認・ステージしたものの確認・パスを付けたコミット。一部の変更でだけ要る手順（リネーム、追跡の解除、コミットの分割、ブランチの選び方、マージコミット）は、分冊 `COMMIT_CASES.md` にある |
 
 ---
 
