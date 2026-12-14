@@ -12,7 +12,8 @@
 #   Arguments may come in any order. An unknown option, a second subdir, or a
 #   bad date is an error (exit 1) — never silently the default mode.
 #
-# Note: knowledge/projects/ is always excluded from scanning. The files under
+# Note: projects/ below the knowledge directory is always excluded from
+# scanning (a projects/ in the path above it does not count). The files under
 # projects/details/ and projects/learnings/ are registry data automatically
 # synced from each project's PROJECT_SUMMARY.md / LEARNINGS.md by
 # /kaizen-update-docs — they are not knowledge content and must not be audited.
@@ -150,12 +151,16 @@ if [ ! -d "$SCAN_PATH" ]; then
 fi
 
 TODAY_TS=$(date +%s)
-# meta/archive/ is matched below the knowledge directory only (its own, or a
-# registry's): a knowledge directory that itself sits under such a path is
-# still scanned.
-files=$(find "$SCAN_PATH" -name "*.md" -type f -not -path '*/projects/*' \
+# projects/ and meta/archive/ are matched below the knowledge directory only
+# (its own, or a registry's): a knowledge directory that itself sits under
+# such a path — ~/projects/knowledge is an ordinary place for one — is still
+# scanned. A pattern that starts with "*/" also matches the part of the path
+# above the knowledge directory, and the list comes out empty without an error.
+files=$(find "$SCAN_PATH" -name "*.md" -type f \
+    -not -path "$KNOWLEDGE_DIR/projects/*" -not -path "$KNOWLEDGE_DIR/*/projects/*" \
     -not -path "$KNOWLEDGE_DIR/meta/archive/*" -not -path "$KNOWLEDGE_DIR/*/meta/archive/*" | sort)
-archived_n=$(find "$SCAN_PATH" -name "*.md" -type f -not -path '*/projects/*' \
+archived_n=$(find "$SCAN_PATH" -name "*.md" -type f \
+    -not -path "$KNOWLEDGE_DIR/projects/*" -not -path "$KNOWLEDGE_DIR/*/projects/*" \
     \( -path "$KNOWLEDGE_DIR/meta/archive/*" -o -path "$KNOWLEDGE_DIR/*/meta/archive/*" \) | wc -l | tr -d ' ')
 
 # Where the dates come from. Decided once for the whole run: a mix (git for

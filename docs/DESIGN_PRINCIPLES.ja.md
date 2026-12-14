@@ -234,7 +234,7 @@ CLAUDE.md は200行未満を目安に。300行を超えたら詳細を docs/ に
 
 ここから 4 つの帰結が導かれる:
 
-1. **auditor は `projects/` を精査対象から外す** — `kaizen-check-knowledge.sh` と `kaizen-knowledge-auditor` は `find` の引数で `*/projects/*` を除外する（監査ログの古い側を凍結して置く `meta/archive/` も同じ）。除外しないと、レジストリコピーが鮮度警告や削減候補として浮上してしまう（編集すべきは上流のプロジェクト側ファイル）
+1. **auditor は `projects/` を精査対象から外す** — `kaizen-check-knowledge.sh` と `kaizen-knowledge-auditor` は `find` の引数で、knowledge ディレクトリの下の `projects/` を除外する（監査ログの古い側を凍結して置く `meta/archive/` も同じ）。パターンは knowledge ディレクトリを起点に書く — `*/projects/*` は knowledge ディレクトリより上のパスにも当たり、`~/projects/` の下に置かれた knowledge では、一覧がエラーなしで空になる。除外しないと、レジストリコピーが鮮度警告や削減候補として浮上してしまう（編集すべきは上流のプロジェクト側ファイル）
 2. **reflect-learning はここに書かない** — `kaizen-learning-reflector` Step 5 は出力先候補から `knowledge/projects/` を除外する。これにより Tier 1（セッション → knowledge）が Tier 2（プロジェクト → knowledge）の同期領域に侵入することを防ぐ
 3. **手動編集は失われる** — レジストリコピーや一覧表の行を手で編集しても、次回の `/kaizen-update-docs` で上書きされる。これは仕様。プロジェクト側ファイルだけが編集面である
 4. **ずれは仮定せず確かめる** — 同期のあとにプロジェクト側のファイルを編集すると、コピーは古くなる。そのときエラーは出ない。`kaizen-registry.sh status` は、プロジェクトのファイルとコピーを突き合わせ、一覧表が最新かどうかと、未コミットのコピーを報告する。コミット用スキルは、`docs/PROJECT_SUMMARY.md` か `docs/LEARNINGS.md` を含むコミットの前にこれを実行する
