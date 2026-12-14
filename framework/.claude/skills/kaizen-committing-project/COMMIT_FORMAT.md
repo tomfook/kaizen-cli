@@ -2,6 +2,8 @@
 
 Conventional Commits 形式のコミットメッセージ詳細リファレンス。
 
+マージコミット（`git merge` が作るコミット）には、この書式を当てない（→ `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § マージコミット`）。
+
 ---
 
 ## フォーマット構造
