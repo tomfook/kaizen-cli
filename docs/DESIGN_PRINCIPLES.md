@@ -268,9 +268,10 @@ To prevent the Tier 2 auditor from re-proposing already-promoted lessons every r
 
 Claude Code's auto memory (`~/.claude/projects/`) records personal preferences, temporary context, and one-time notes. It is not version-controlled, not shared, and not reviewed. The boundary between memory and documents is defined by three criteria: if information has **high restoration cost**, **future readers**, or **needs decision tracing**, it belongs in documents, not memory.
 
-`/kaizen-update-docs` enforces this boundary through periodic inventory: checking each memory file against the three criteria, verifying no duplicates exist at the destination (by actually reading the target file), and proposing promotion or deletion. This prevents two failure modes:
+`/kaizen-update-docs` enforces this boundary through periodic inventory: checking each memory file against the three criteria, verifying no duplicates exist at the destination (by actually reading the target file), and proposing promotion or deletion. This prevents three failure modes:
 - **Valuable information trapped in memory** — observations that should be permanent but remain in an unversioned, machine-local store
 - **SSOT violations** — the same information existing in both memory and documents
+- **A promoted rule that is no longer read** — what is read at the start of a session is the body of `CLAUDE.md` and the memory index; a file in `docs/` or `knowledge/` is not read just because it is there. A rule or instruction that has to hold in every session, copied only to `docs/` and then deleted from memory, stops being in force from the next session on, and nothing reports it. So the rule itself is written as one line in `CLAUDE.md` before its memory is deleted, and without that line the memory stays
 
 > Detailed criteria and examples: `knowledge/meta/DOCUMENTATION_GUIDELINES.md` § Auto Memory
 

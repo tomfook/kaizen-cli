@@ -562,6 +562,64 @@ test_term_before_edit() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 13: a rule that has to hold in every session is not deleted before it is read at start ---
+# A memory is in force in the next session because the line of its index is read
+# at the start. docs/ and knowledge/ are not: a rule moved only there, with the
+# memory deleted as the old step said, stops being read, and nothing reports it.
+test_memory_rule_stays_read() {
+  local test_name="memory inventory: a rule for every session goes to CLAUDE.md before its memory is deleted"
+  setup_test_env "$test_name"
+  local ok=0 step2 tpl lang f
+  step2="$(section 'Step 2: 作業履歴から更新候補を抽出')"
+  tpl="$(template)"
+
+  # The question comes before the destination is searched.
+  assert_output_contains "$step2" "**先に、読まれ方を分ける**: その memory は、毎回の作業に効かせる規則・指示か、必要になったときに引く記録か。" || ok=1
+  in_order "$step2" "**先に、読まれ方を分ける**" "配置先の候補ファイルを実際に読み、同内容が**既に存在するか確認**する:" \
+    "how the memory is read is decided before the destination is searched" || ok=1
+  assert_output_contains "$step2" \
+    "セッションの開始時に読まれるのは、\`CLAUDE.md\` の本文と、memory の索引（\`MEMORY.md\`）である。" || ok=1
+  assert_output_contains "$step2" \
+    "\`docs/\` と \`knowledge/\` のファイルは、置いただけでは開始時に読まれない" || ok=1
+  assert_output_contains "$step2" \
+    "- **毎回の作業に効かせる規則・指示は、配置先に \`CLAUDE.md\` を含める**: 規則の本文を 1 行で書く" || ok=1
+  assert_output_contains "$step2" "「詳細は〜を参照」だけの行は、規則を運ばない" \
+    "the line carries the rule itself, not only a link" || ok=1
+
+  # "Already written elsewhere" is not a leftover when the elsewhere is not read at start.
+  assert_output_contains "$step2" \
+    "存在するのが開始時に読まれない場所（\`docs/\`、\`knowledge/\`）だけなら、削除漏れではない" || ok=1
+
+  # The deletion waits for the line, and is not offered without it.
+  assert_output_contains "$step2" \
+    "毎回の作業に効かせる規則・指示は、規則の本文が \`CLAUDE.md\` に載ってから削除する" || ok=1
+  assert_output_contains "$step2" \
+    "その 1 行を提案しない回は、判定を「維持」にして理由を書き、削除を提案しない" || ok=1
+  assert_output_contains "$step2" "提案した 1 行が承認されなかった回は、削除が選ばれていても実行しない。" || ok=1
+  assert_output_contains "$step2" "エラーは出ない" || ok=1
+
+  # The proposal shows the judgment: an unrecorded step is skipped.
+  assert_output_contains "$tpl" \
+    "毎回の作業に効かせる規則・指示なら、\`CLAUDE.md\` に書く 1 行、または維持の理由" || ok=1
+
+  # Cutting CLAUDE.md down later does not move the rule back out.
+  assert_output_contains "$(section '切り出し時の記載形式')" \
+    "毎回の作業に効かせる規則・指示の行は、切り出さない" || ok=1
+
+  # The guidelines a project copies say the same, in both languages.
+  f="$KAIZEN_CLI_DIR/framework/templates/ja/knowledge/meta/DOCUMENTATION_GUIDELINES.md"
+  assert_file_contains "$f" "- 毎回の作業に効かせる規則・指示 → 上の配置先に加えて、CLAUDE.md に規則の本文を1行" || ok=1
+  assert_file_contains "$f" "毎回の作業に効かせる規則・指示は、規則の本文が CLAUDE.md に載ってから削除する。" || ok=1
+  assert_file_contains "$f" "毎回の作業に効かせる規則・指示の行は残す" || ok=1
+  f="$KAIZEN_CLI_DIR/framework/templates/en/knowledge/meta/DOCUMENTATION_GUIDELINES.md"
+  assert_file_contains "$f" "- A rule or instruction that has to hold in every session → in addition to the destination above, one line in \`CLAUDE.md\` that states the rule itself" || ok=1
+  assert_file_contains "$f" "delete its memory only after the rule itself is written in \`CLAUDE.md\`." || ok=1
+  assert_file_contains "$f" "the lines that state a rule for every session stay" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Run ---
 echo "=== /kaizen-update-docs: approval range, commit step, completion checklist ==="
 test_scope_in_template
@@ -576,4 +634,5 @@ test_rerun_and_numbers
 test_docs_both_languages
 test_flow_order
 test_term_before_edit
+test_memory_rule_stays_read
 print_results

@@ -231,7 +231,7 @@ When editing or adding `knowledge/` files:
 |-----------|--------|
 | **Under 200 lines** | Normal |
 | **200-300 lines** | Consider moving details to docs/ |
-| **Over 300 lines** | Must move details to docs/. CLAUDE.md should contain references only |
+| **Over 300 lines** | Must move details to docs/. CLAUDE.md should contain references only (the lines that state a rule for every session stay — a file in docs/ is not read at the start of a session just because it is there) |
 
 ### Document Role Boundaries
 
@@ -295,8 +295,11 @@ Use memory as a low-cost recording mechanism, and promote to documents once valu
 **Promotion destinations**:
 - Project-specific knowledge → `docs/LEARNINGS.md`, `CLAUDE.md`
 - Cross-project knowledge → the appropriate `knowledge/` file
+- A rule or instruction that has to hold in every session → in addition to the destination above, one line in `CLAUDE.md` that states the rule itself (a line that can be followed on its own; the background and the details go to the destination above, with a reference to them)
 
-**After promotion**: Delete the original memory file and its `MEMORY.md` entry (SSOT maintenance).
+What is read at the start of a session is the body of `CLAUDE.md` and the memory index (`MEMORY.md`). A file in `docs/` or `knowledge/` is not read at the start just because it is there.
+
+**After promotion**: Delete the original memory file and its `MEMORY.md` entry (SSOT maintenance). For a rule or instruction that has to hold in every session, delete its memory only after the rule itself is written in `CLAUDE.md`. When the only destination is `docs/` or `knowledge/`, do not delete it (from the next session on the rule is not read, and nothing reports it).
 
 ### Instructions for Claude
 
