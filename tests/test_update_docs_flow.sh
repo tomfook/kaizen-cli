@@ -188,7 +188,7 @@ test_noninteractive() {
     "| プロジェクト内のコミット（Step 7） | 起動した指示がコミットを求めている回だけ行う。求めていなければ行わず、未コミットのファイルを報告に並べる |" || ok=1
   assert_output_contains "$rules" "省けるのは、承認を待つことだけである。" || ok=1
   assert_output_contains "$rules" \
-    "Step 1 の計測、重複チェック（セッション中に書いた教訓への遡及を含む）、Step 4 の参照の確認は省かない。" || ok=1
+    "Step 1 の計測、重複チェック（セッション中に書いた教訓への遡及を含む）、Step 4 の節の読み返しと参照の確認は省かない。" || ok=1
 
   # In a session that can ask, a completion mark waits for the approval like everything else.
   assert_output_contains "$(section 'Step 2: 作業履歴から更新候補を抽出')" \
@@ -620,6 +620,58 @@ test_memory_rule_stays_read() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 14: the re-read of a rewritten section is a step of Step 4 ---
+# The rule used to sit only at the end of the section on reading the hits of the
+# reference check. That section is opened when the script prints hits: in a run
+# where the check cannot run, nothing leads there, and the re-read was skipped
+# with nothing in the report to show it.
+test_reread_in_step4() {
+  local test_name="Step 4: a section that was partly rewritten is extracted and read back, and the final report says so"
+  setup_test_env "$test_name"
+  local ok=0 step4 rules d="$KAIZEN_CLI_DIR/docs"
+  step4="$(section 'Step 4: 承認後に更新実行')"
+  rules="$(section '参照チェックの読み方')"
+
+  # The step, with the command, in the body of Step 4 and before the reference check.
+  assert_output_contains "$step4" "**節を書き換えたら、節全体を読み返す（必須）**" || ok=1
+  assert_output_contains "$step4" \
+    "bash \"\$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh\" <file> '<見出し名>'" || ok=1
+  in_order "$step4" "**節を書き換えたら、節全体を読み返す（必須）**" "**参照の確認（必須）**" \
+    "the re-read comes before the reference check" || ok=1
+  # It does not hang on the reference check, and it covers what that check makes one fix.
+  assert_output_contains "$step4" "参照の確認を実行できない回にも、この読み返しは行う" || ok=1
+  assert_output_contains "$step4" "下の参照の確認でヒットを直した節も、同じように読み返す" || ok=1
+  # A view by line range is not the re-read (the way the step was left twice).
+  assert_output_contains "$step4" "行範囲の表示で代えない" || ok=1
+  assert_output_contains "$step4" "空の出力を「節が空だった」と読まない" || ok=1
+
+  # The report line is always written, and tells three states apart.
+  assert_output_contains "$step4" \
+    "最後の報告に 1 行で書く: \`読み返した節: <ファイル § 見出し、… / 対象なし> — 読み返さなかった節: <ファイル § 見出し（理由）、… / なし>\`" || ok=1
+  assert_output_contains "$step4" "行の無い報告は、読み返さなかった回と見分けられない" || ok=1
+
+  # The section on reading the hits keeps a pointer, not a second copy of the step.
+  assert_output_contains "$rules" "**節を書き換えたら、節全体を読み返す**" || ok=1
+  assert_output_contains "$rules" "Step 4 の「節を書き換えたら、節全体を読み返す（必須）」" || ok=1
+  if grep -qF "kaizen-extract-section.sh\" <file> '<見出し名>'" <<<"$rules"; then
+    echo "  FAIL: the command of the re-read should be written once, in Step 4"
+    ok=1
+  fi
+
+  # A session that cannot ask does not skip it.
+  assert_output_contains "$(after_template)" \
+    "Step 1 の計測、重複チェック（セッション中に書いた教訓への遡及を含む）、Step 4 の節の読み返しと参照の確認は省かない。" || ok=1
+
+  # The documentation says it in both languages.
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "the final report names the sections that were read back" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "読み返した節は、最後の報告に並べる。" || ok=1
+  assert_file_contains "$d/QUICKSTART.md" '`読み返した節:` (sections read back)' || ok=1
+  assert_file_contains "$d/QUICKSTART.ja.md" '`読み返した節:` の行' || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Run ---
 echo "=== /kaizen-update-docs: approval range, commit step, completion checklist ==="
 test_scope_in_template
@@ -635,4 +687,5 @@ test_docs_both_languages
 test_flow_order
 test_term_before_edit
 test_memory_rule_stays_read
+test_reread_in_step4
 print_results
