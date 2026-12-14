@@ -67,7 +67,8 @@ Tag each candidate after user review:
 - **Freshness recording**: freshness warnings are always current via the mechanical check output, so the log only needs counts.
 - **A deferral is written together with its tracking place**: an `[Out-of-scope]` without one is a proposal nobody looks at until the next audit. The item is filed through `/kaizen-update-docs` (the project's `docs/NEXT_STEPS.md`)
 - **Model**: when an auditor ran on a lower model than usual, add a `- **model**: <model> (<reason>)` line to the entry, so that the verdicts are read with that in mind
-- **Do not delete**: keep older entries as material for trend analysis. If the file grows too large, archive into a separate file rather than trimming in place.
+- **Do not delete**: keep older entries as material for trend analysis. If the file grows too large (the mechanical check prints `ledger >100KB`), do not split it by section: move the entries of its old side, verbatim, to a file under `archive/` (`kaizen-rotate-ledger.py`; the files are listed under `## Archives`, above `## Log`)
+- **An archive file is frozen**: nothing is appended or corrected there. A correction is written as a new entry in this file
 
 ---
 

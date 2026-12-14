@@ -179,6 +179,75 @@ test_new_checks_are_present() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 7: a split and a ledger rotation go through the scripts, and the steps name what the scripts print ---
+
+test_split_and_rotation_steps() {
+  local test_name="editing skill: split and rotation use the scripts; options and output names in the steps are those of the scripts"
+  echo "--- [$test_name] ---"
+  local ok=0 s opt word
+  local split="$KAIZEN_CLI_DIR/framework/bin/kaizen-split-section.py"
+  local rotate="$KAIZEN_CLI_DIR/framework/bin/kaizen-rotate-ledger.py"
+  local refs="$KAIZEN_CLI_DIR/framework/bin/kaizen-check-refs.py"
+  local audit="$FW/commands/kaizen-audit-knowledge.md"
+
+  assert_file_contains "$SKILL" "監査ログの古いエントリを切り出す" "the reading condition of DELETION_MOVE.md covers the rotation" || ok=1
+
+  s="$(bash "$EXTRACT" "$SKILL_DIR/DELETION_MOVE.md" '節を別ファイルへ移す（逐語移設）')" || { echo "  FAIL: no section for the verbatim move"; ok=1; }
+  assert_output_contains "$s" 'python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-split-section.py"' || ok=1
+  assert_output_contains "$s" "既定は dry-run" || ok=1
+  assert_output_contains "$s" "--also knowledge/projects/learnings" "other projects' lessons are searched with the search script" || ok=1
+  assert_output_contains "$s" "python3 が無い環境" "the manual steps are given" || ok=1
+  for opt in --src --dst --title --heading --index --stub-section --apply; do
+    assert_output_contains "$s" "$opt" "the steps name $opt" || ok=1
+    assert_file_contains "$split" "'$opt'" "kaizen-split-section.py takes $opt" || ok=1
+  done
+  # The words the steps tell the reader to look for are printed by the script.
+  for word in 'crossing=' 'unstubbed=' 'unmatched' 'verify=round trip ok' 'status=' 'refused=' 'error=' 'incomplete='; do
+    assert_output_contains "$s" "$word" "the steps name $word" || ok=1
+    assert_file_contains "$split" "$word" "kaizen-split-section.py prints $word" || ok=1
+  done
+  assert_output_contains "$s" "Resolved to a heading stub" || ok=1
+  assert_file_contains "$refs" "Resolved to a heading stub" "kaizen-check-refs.py prints that block" || ok=1
+
+  s="$(bash "$EXTRACT" "$SKILL_DIR/DELETION_MOVE.md" '監査ログの切り出し（ローテーション）')" || { echo "  FAIL: no section for the rotation"; ok=1; }
+  assert_output_contains "$s" 'python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-rotate-ledger.py"' || ok=1
+  assert_output_contains "$s" "python3 が無い環境" "the manual steps are given" || ok=1
+  assert_output_contains "$s" "凍結" "an archive is frozen" || ok=1
+  for opt in --file --to --trigger-bytes --apply; do
+    assert_output_contains "$s" "$opt" "the steps name $opt" || ok=1
+    assert_file_contains "$rotate" "'$opt'" "kaizen-rotate-ledger.py takes $opt" || ok=1
+  done
+  for word in 'trigger=not met' 'suggest=--to' 'origin=' 'refused' 'status=applied' 'verify=round trip ok (files read back)'; do
+    assert_output_contains "$s" "$word" "the steps name $word" || ok=1
+  done
+  assert_file_contains "$rotate" "trigger=not met" || ok=1
+  assert_file_contains "$rotate" "suggest=--to" || ok=1
+  assert_file_contains "$rotate" "verify=round trip ok (files read back)" || ok=1
+
+  # The audit command sends an approved split or rotation here, by section.
+  s="$(bash "$EXTRACT" "$audit" 'Step 5: 編集の実行')"
+  assert_output_contains "$s" '`.claude/skills/kaizen-editing-knowledge/DELETION_MOVE.md § 節を別ファイルへ移す（逐語移設）`' || ok=1
+  assert_output_contains "$s" '`.claude/skills/kaizen-editing-knowledge/DELETION_MOVE.md § 監査ログの切り出し（ローテーション）`' || ok=1
+  assert_output_contains "$s" "framework/bin/kaizen-split-section.py" || ok=1
+  assert_output_contains "$s" "framework/bin/kaizen-rotate-ledger.py" || ok=1
+  assert_output_contains "$s" "手で切り貼りしない" || ok=1
+  s="$(bash "$EXTRACT" "$audit" 'Step 1.5: 機械チェックの実行')"
+  assert_output_contains "$s" "Resolved to a heading stub" "the command says how to read the stub list" || ok=1
+  assert_output_contains "$s" '`meta/archive/`（監査ログの隣）' "and the archive line" || ok=1
+  assert_file_contains "$FW/agents/kaizen-knowledge-auditor.md" "Resolved to a heading stub" "the auditor is told as well" || ok=1
+  assert_file_contains "$FW/agents/kaizen-knowledge-auditor.md" '`meta/archive/` の下のファイル' || ok=1
+
+  # The templates name the same convention in both languages.
+  for word in "kaizen-split-section.py" "kaizen-rotate-ledger.py" '`meta/archive/`'; do
+    assert_file_contains "$KAIZEN_CLI_DIR/framework/templates/en/knowledge/meta/DOCUMENTATION_GUIDELINES.md" "$word" || ok=1
+    assert_file_contains "$KAIZEN_CLI_DIR/framework/templates/ja/knowledge/meta/DOCUMENTATION_GUIDELINES.md" "$word" || ok=1
+  done
+  assert_file_contains "$KAIZEN_CLI_DIR/framework/templates/en/knowledge/meta/AUDIT_HISTORY.md" "kaizen-rotate-ledger.py" || ok=1
+  assert_file_contains "$KAIZEN_CLI_DIR/framework/templates/ja/knowledge/meta/AUDIT_HISTORY.md" "kaizen-rotate-ledger.py" || ok=1
+
+  record_result "$test_name" "$ok"
+}
+
 echo "=== kaizen-editing-knowledge skill structure tests ==="
 echo ""
 
@@ -188,5 +257,6 @@ test_rationale_pointers_resolve
 test_moved_sections_are_reachable
 test_no_recursive_grep_recipe
 test_new_checks_are_present
+test_split_and_rotation_steps
 
 print_results

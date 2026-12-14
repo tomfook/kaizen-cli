@@ -52,6 +52,7 @@ knowledge/meta/AUDIT_HISTORY.md
 ```
 
 - 同一ディレクトリの過去エントリがあれば、前回の削減提案・鮮度警告を確認
+- `## アーカイブ`（`## Archives`）の節に並ぶファイル（`meta/archive/` の下）は、切り出された古いエントリで、読まなくてよい（繰り返しの検出は、アクティブ側に残っているエントリで行う）
 - 前回と同じ指摘が再度検出された場合、Step 5 の「特記」に「繰り返し: XXX（前回: YYYY-MM-DD）」と記載
 
 ### 2. 対象ファイルの収集
@@ -59,7 +60,7 @@ knowledge/meta/AUDIT_HISTORY.md
 knowledge/ 配下の `.md` ファイルを一覧取得する。
 
 ```bash
-find "$(readlink -f knowledge)" -name "*.md" -type f -not -path '*/projects/*' | sort
+find "$(readlink -f knowledge)" -name "*.md" -type f -not -path '*/projects/*' -not -path '*/meta/archive/*' | sort
 ```
 
 - **ディレクトリ指定あり**: 指定ディレクトリに絞る（例: `meta/`）
@@ -67,6 +68,7 @@ find "$(readlink -f knowledge)" -name "*.md" -type f -not -path '*/projects/*' |
 - **指定なし**: knowledge/ 全体を対象
 - **除外**: 100行未満のファイルは精査対象外（コスト対効果が低い）
 - **除外**: INDEX.md ファイルはナビゲーション用のため対象外
+- **除外**: `meta/archive/` の下のファイル（凍結したファイル。監査ログから切り出した古いエントリの置き場で、追記も訂正もしない）
 - **除外**: `projects/` 配下のファイル（`projects/details/{id}.md` と `projects/learnings/{id}.md` は kaizen-update-docs が自動同期する registry データであり、knowledge content として精査する対象ではない。手動編集も禁止）
 
 #### 機械チェック結果の利用
@@ -75,6 +77,8 @@ find "$(readlink -f knowledge)" -name "*.md" -type f -not -path '*/projects/*' |
 
 - **サイズ欄**は、行数（600 超 / 800 超）とバイト（60KB 超 / 100KB 超）の 2 軸である。行数が基準内でも、バイトの警告が付いたファイルは、サイズの指摘として扱う（密度の高いファイルは、行数より先にバイトで読めなくなる）
 - **`ledger >100KB`** の付いた監査ログ（`meta/AUDIT_HISTORY.md`）には、分割を提案しない。古いエントリを別ファイルへ切り出す提案にする
+- ヘッダの **`archive`** の行は、`meta/archive/`（監査ログの隣）の下にある凍結したファイルの数である。精査の対象外で、サイズ・鮮度・参照は判定されていない（削減も修正も提案しない）
+- **Resolved to a heading stub** の行は、壊れてはいないが、見出しスタブ（本文が別のファイルへ移り、見出しと移設先の 1 行だけが残った場所）に着地している参照である。構造整合性の指摘として、参照する側の行を、スタブが指す先へ張り替える提案にする
 - **Long lines** の行は情報である。1 行に句を積み増して処方が行末に埋もれていないかを、その行を読んで判定する（分ける／据え置くの提案は、内容判定の一部）
 - **Changes since the last audit** の `A`・`D`・`R` の行は、前回の監査のあとに、監査の外で行われた構造変更である。AUDIT_HISTORY の前回記録と食い違うところ（消えたファイルへの指摘、分割で生まれたファイル）は、こちらを正とする。`not run (…)` は「変化なし」ではない
 - 最終行が `==== result: incomplete (…)` の回は、括弧の中に挙がった節が判定されていない。その節の「none」を根拠に「問題なし」と報告しない

@@ -57,7 +57,9 @@ echo "exit=$? file=$OUT"
 **出力の読み方**:
 
 - **サイズ欄**: 行数（600 超 / 800 超）とバイト（60KB 超 / 100KB 超）の 2 軸で警告が出る。行数は書いた量、バイトは読む側の負荷の目安で、密度の高いファイルは行数が基準内でもバイトで超える。どちらか一方でも付いていれば、サイズの指摘として扱う
-- **`ledger >100KB`**: 監査ログ（`meta/AUDIT_HISTORY.md`）は追記だけで増えるので、分割ではなく、古いエントリを別ファイルへ切り出す提案にする
+- **`ledger >100KB`**: 監査ログ（`meta/AUDIT_HISTORY.md`）は追記だけで増えるので、分割ではなく、古いエントリを別ファイルへ切り出す提案にする（実施は Step 5 の「監査ログの切り出し」）
+- **`archive`**（ヘッダの行）: `meta/archive/`（監査ログの隣）の下にある、凍結したファイルの数。切り出した古いエントリの置き場で、サイズ・鮮度・参照は判定されていない（判定しないと決めたもので、見落としではない）
+- **Resolved to a heading stub**（「Broken anchors / section references」の節の中）: 壊れてはいないが、本文が別のファイルへ移り、見出しと移設先の 1 行だけが残った場所（見出しスタブ）に着地している参照。張り替えの漏れで、ほかのどの検査にも出ない。張り替える候補として auditor に渡し、Step 3 のレポートに載せる
 - **Long lines**: 1 行が 3,000 バイトを超える行の一覧。情報であり、警告ではない（1 項目に句を積み増して、処方が行末に埋もれた行の候補。分けるかどうかは監査で決める）
 - **freshness source**: 日付の出どころ。`knowledge/` が git の管理下なら最終コミットの日付で、ファイル末尾の更新日の行は読まない。管理外なら更新日の行から取る。コミットの日付は機械的な一括編集でも若返るので、精査の優先度の目安として読む（内容を見直した日ではない）
 - **Changes since the last audit / Growth of files over 60KB**: 監査の外で行われたファイルの追加（`A`）・削除（`D`）・改名（`R`）と、大型ファイルの増分。起点は `meta/AUDIT_HISTORY.md` の、当日より前の最新エントリ。`not run (…)` は「変化なし」ではなく、起点が無い（初回の監査、git の管理外）ので判定していない。区画ごとに巡回して監査しているなら、対象の区画を前回監査した日を `--since YYYY-MM-DD` で渡す（構造変更の起点だけが動く）
@@ -136,6 +138,11 @@ ls "$(readlink -f knowledge/projects/learnings)"/*.md 2>/dev/null
 - 照合で覆った主張は、該当の候補に、訂正後の内容と「auditor の報告は誤り」を併記して提示する（黙って直さない。候補ごと落とすこともしない）
 - 照合していない主張を根拠にする候補には、「未照合」と添える
 - AUDIT_HISTORY の過去のエントリで `[却下確定]` / `[Rejected]` が付いた昇格候補は、提示から外し、外した件数を 1 行で書く
+- **過去のエントリは、切り出された分も含む**: `knowledge/meta/AUDIT_HISTORY.md` に `## アーカイブ`（`## Archives`）の節があれば、古いエントリは `meta/archive/` の下のファイルにある。`[却下確定]` と `[再提示]` の記録は、切り出したあとも有効である（アクティブ側だけを読むと、却下した候補がもう一度提示され、再提示の回数が数え直しになる）。その節がある台帳では、次を 1 回実行し、`knowledge/meta/archive/` のファイルに当たった行を読む。表示される行は途中で切れるので、`§` に出たエントリを `bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" <ファイル> '<見出し>'` で抽出して、候補の名前を確かめる（Step 6 の手順 6 で再提示の回数を数えるときも、同じ結果を使う）:
+
+  ```bash
+  bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" '[却下確定]' '[Rejected]' '[再提示]' '[Re-present]'
+  ```
 
 そのうえで、両 auditor の返却を次の構成に統合して提示する。**返却の全文を転載しない** — 判断に効く要点と数値に統合する（全文とサマリーを並べると、同じ内容を二度読ませる）:
 
@@ -193,6 +200,16 @@ ls "$(readlink -f knowledge/projects/learnings)"/*.md 2>/dev/null
 
 Skill 発動後、承認された各候補の反映方法（削減・統合・新規セクション追加・既存セクションへの追記）に従って knowledge/ ファイルを編集する。
 
+**承認された候補が、節の分割か、監査ログの切り出しのとき**は、手で切り貼りしない。同スキルの分冊（読む条件に当たる）の手順で、スクリプトを使う。どちらも既定は dry-run で、出力を読んでから `--apply` を足す:
+
+| 候補 | 手順 | スクリプト |
+|---|---|---|
+| 節を別のファイルへ分ける | `.claude/skills/kaizen-editing-knowledge/DELETION_MOVE.md § 節を別ファイルへ移す（逐語移設）` | `framework/bin/kaizen-split-section.py`（逐語で移し、旧い位置に見出しスタブを残し、`--index` で INDEX の逆引きを張り替える） |
+| 監査ログの古いエントリを切り出す | `.claude/skills/kaizen-editing-knowledge/DELETION_MOVE.md § 監査ログの切り出し（ローテーション）` | `framework/bin/kaizen-rotate-ledger.py`（`meta/archive/` へ逐語で切り出す。`trigger=not met` なら切らない） |
+
+- どちらも、元のバイト列を復元できることを確かめてから書く（`verify=round trip ok`）。`status=applied` 以外の回は、書かれていないか、不完全である
+- `python3` が無い環境では使えない。同じ節の末尾にある手作業の手順に従い、検算を自分で行ったことをユーザーに伝える
+
 **ファイルの移動・改名・削除、見出しの統廃合を含む編集のあと**は、リンクとアンカーだけをもう一度検査する（数秒。壊れた参照はエラーを出さない）:
 
 ```bash
@@ -238,7 +255,7 @@ Step 1.5 の時点には無かった行が「Broken relative links」「Broken a
      -m "kaizen audit: trim knowledge files and reflect cross-project learnings" \
      -- knowledge/meta/AUDIT_HISTORY.md knowledge/<編集したファイル> knowledge/<削除したファイル>
    ```
-   ファイルだけを渡す（ディレクトリは拒否される）。削除・移動したファイルは、消えた側のパスも渡す。`git add -A` やパスを付けない `git commit` は使わない — 他セッションが編集途中のファイルまで自分のコミットに入る。
+   ファイルだけを渡す（ディレクトリは拒否される）。削除・移動したファイルは、消えた側のパスも渡す。分割・切り出しをした回は、新しくできたファイル（分冊、`meta/archive/` の下のファイル）と、書き換えた INDEX も渡す。`git add -A` やパスを付けない `git commit` は使わない — 他セッションが編集途中のファイルまで自分のコミットに入る。
 2. 出力の `[kaizen-knowledge-commit]` ブロックの `status` で分岐:
 
    | 終了コード | `status` | 対応 |
