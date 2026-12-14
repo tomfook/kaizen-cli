@@ -765,6 +765,87 @@ EOF
   teardown_test_env
 }
 
+# --- Test 18: --corpus lists what resolves to a heading stub; archive/ is frozen ---
+
+test_corpus_stub_and_archive() {
+  local test_name="check-refs --corpus: a reference landing on a heading stub is listed apart; meta/archive/ is neither scanned nor gated"
+  setup_project "$test_name"
+  local ok=0
+
+  # The last section of a file is a stub, followed by the rule and the footer
+  # line: neither belongs to the section, so it is still a stub.
+  cat > "$K/aws/TAIL.md" <<'EOF'
+# Tail
+
+## Kept
+
+text
+
+## Moved Last
+
+→ [S3.md § 設定方法](./S3.md#設定方法) (2026-01-01)
+
+---
+
+**Last updated**: 2026-01-01
+EOF
+  cat > "$K/meta/SRC.md" <<'EOF'
+# Src
+
+- section form: `GUIDE.md § Moved section`
+- link form: [m](./GUIDE.md#moved-section)
+- stub before a footer: `aws/TAIL.md § Moved Last`
+- a real heading: `aws/TAIL.md § Kept`
+EOF
+  run_refs --corpus "$K"
+  assert_rc 0 "a stub is not a finding" || ok=1
+  if [ "$(printf '%s\n' "$REFS_OUT" | head -1)" != "none" ]; then
+    echo "  FAIL: nothing is broken, so the first line is still 'none'"
+    echo "$REFS_OUT" | sed 's/^/    | /'
+    ok=1
+  fi
+  has "**Resolved to a heading stub (not broken" || ok=1
+  has '- meta/SRC.md: `GUIDE.md § Moved section` (stub: →' || ok=1
+  has '- meta/SRC.md: `./GUIDE.md#moved-section` (stub: →' || ok=1
+  has '- meta/SRC.md: `aws/TAIL.md § Moved Last` (stub: → [S3.md § 設定方法]' "the footer line is not part of the last section" || ok=1
+  hasnt 'TAIL.md § Kept' "a heading with text is not a stub" || ok=1
+
+  # A link from the file into its own stub is not a reference left behind
+  printf '\n- [toc](#moved-section)\n' >> "$K/meta/GUIDE.md"
+  run_refs --corpus "$K"
+  hasnt "meta/GUIDE.md:" "the parent's own links are not listed" || ok=1
+
+  # meta/archive/: frozen text. What it cites may be gone; it is not judged.
+  mkdir -p "$K/meta/archive"
+  printf '# Old log\n\n- `aws/S3.md § Deleted Long Ago`\n- [x](../GUIDE.md#gone-anchor)\n' > "$K/meta/archive/LOG_2025.md"
+  printf '# Src\n\n- [old log](./archive/LOG_2025.md)\n' > "$K/meta/SRC.md"
+  run_refs --corpus "$K"
+  assert_rc 0 || ok=1
+  if [ "$REFS_OUT" != "none" ]; then
+    echo "  FAIL: an archive file must not be scanned"
+    echo "$REFS_OUT" | sed 's/^/    | /'
+    ok=1
+  fi
+  # Only that place: a directory merely called archive/ holds live files.
+  mkdir -p "$K/aws/archive"
+  printf '# Old notes\n\n- `aws/S3.md § Live But Broken`\n' > "$K/aws/archive/NOTES.md"
+  run_refs --corpus "$K"
+  has 'aws/archive/NOTES.md: `aws/S3.md § Live But Broken` (no matching heading)' "another archive/ is scanned" || ok=1
+  rm -r "$K/aws/archive"
+
+  # The gate: every line of a new archive file is "added"
+  git -C "$P" -c init.defaultBranch=main init -q
+  git -C "$P" add -A
+  run_refs --corpus "$K" --staged
+  assert_rc 0 "a staged archive file does not block the commit" || ok=1
+  hasnt "Deleted Long Ago" || ok=1
+  hasnt "gone-anchor" || ok=1
+  has "out of scope" "the archive file is counted as out of scope, not as checked" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Run all tests ---
 
 echo "=== kaizen-check-refs.py tests ==="
@@ -787,5 +868,6 @@ test_project_framework_paths
 test_real_repository_docs
 test_distributed_templates_clean
 test_corpus_staged_gate
+test_corpus_stub_and_archive
 
 print_results

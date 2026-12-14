@@ -226,6 +226,63 @@ test_ledger_label() {
   teardown_test_env
 }
 
+# --- Test 6b: archive/ holds frozen files; they are counted, not judged ---
+
+test_archive_left_out() {
+  local test_name="check-knowledge: files under meta/archive/ are left out of every section and counted in the header; another archive/ is not"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" out
+
+  create_test_knowledge "$kn"
+  # An INDEX row that is off by more than 50 lines: the INDEX files are taken
+  # from the same list as the inventory, so this section must still see them.
+  pad_file "$kn/meta/BIG.md" 100 10
+  printf '| [BIG.md](./BIG.md) | big | ~10 |\n' >> "$kn/meta/INDEX.md"
+  out=$(run_check "$kn") || ok=1
+  assert_output_not_contains "$out" "**archive**" "no archive line when there is no archive file" || ok=1
+  assert_output_contains "$out" '- meta/INDEX.md: `BIG.md` listed ~10 vs actual 100 (+90)' "the INDEX deviation is still found" || ok=1
+
+  # A frozen file: large, with a broken link, a broken section reference and
+  # an INDEX.md of its own. None of it is ours to fix.
+  mkdir -p "$kn/meta/archive"
+  pad_file "$kn/meta/archive/AUDIT_HISTORY_2025-01-01-2025-06-30.md" 900 130
+  printf -- '- [gone](./GONE.md)\n- `SOME.md § No Such Heading`\n' >> "$kn/meta/archive/AUDIT_HISTORY_2025-01-01-2025-06-30.md"
+  printf '# INDEX\n\n| [x](./GONE.md) | ~10 |\n' > "$kn/meta/archive/INDEX.md"
+  out=$(run_check "$kn") || ok=1
+  assert_output_contains "$out" "- **archive**: 2 file(s) under \`meta/archive/\` left out" "the header counts what was left out" || ok=1
+  assert_output_not_contains "$out" "| meta/archive/" "an archive file has no inventory row" || ok=1
+  assert_output_not_contains "$out" "GONE.md" "its links are not judged" || ok=1
+  assert_output_not_contains "$out" "No Such Heading" "its section references are not judged" || ok=1
+  assert_output_contains "$out" "==== result: scanned" || ok=1
+
+  out=$(run_check "$kn" --links-only) || ok=1
+  assert_output_contains "$out" "- **archive**: 2 file(s)" "links-only says it too" || ok=1
+  assert_output_not_contains "$out" "GONE.md" || ok=1
+
+  # Only the directory beside the ledger: a directory that is merely called
+  # archive/ holds live files and is scanned as usual. A registry's own
+  # meta/archive/ is left out as well.
+  mkdir -p "$kn/notes/archive" "$kn/team/meta/archive"
+  printf '# Old notes\n\n- [gone](./ALSO_GONE.md)\n' > "$kn/notes/archive/OLD.md"
+  printf '# Frozen\n\n- [gone](./GONE_TOO.md)\n' > "$kn/team/meta/archive/AUDIT_HISTORY_2025-01-01-2025-06-30.md"
+  out=$(run_check "$kn") || ok=1
+  assert_output_contains "$out" "| notes/archive/OLD.md |" "another archive/ has its inventory row" || ok=1
+  assert_output_contains "$out" "ALSO_GONE.md" "and its links are judged" || ok=1
+  assert_output_contains "$out" "- **archive**: 3 file(s)" "the archive of a registry is counted" || ok=1
+  assert_output_not_contains "$out" "GONE_TOO.md" || ok=1
+
+  # A knowledge directory that itself sits below .../meta/archive/ is still
+  # scanned: the path counts below the knowledge directory only.
+  mkdir -p "$TEST_HOME/meta/archive"
+  mv "$kn" "$TEST_HOME/meta/archive/kn"
+  out=$(run_check "$TEST_HOME/meta/archive/kn") || ok=1
+  assert_output_contains "$out" "| meta/SOME.md |" "files are still listed" || ok=1
+  assert_output_contains "$out" "- **archive**: 3 file(s)" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Test 7: long lines are listed (information only) ---
 
 test_long_lines() {
@@ -491,6 +548,7 @@ test_meta_files_included
 test_target_subdir_projects_yields_empty_inventory
 test_size_bytes_and_lines
 test_ledger_label
+test_archive_left_out
 test_long_lines
 test_freshness_footer_without_git
 test_git_freshness_and_changes_since_audit
