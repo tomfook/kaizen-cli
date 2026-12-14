@@ -4,10 +4,12 @@
 # Usage: bash tests/test_update_docs_flow.sh
 #
 # Most of what is fixed here is wording: the command is read by a model, and a
-# rule that is dropped from it fails silently. Two tests run the scripts the
+# rule that is dropped from it fails silently. Three tests run the scripts the
 # wording relies on, in isolated temp repositories: the order "sync, then
 # commit" (the commit checklist asks the registry whether what is committed
-# has been mirrored), and the search for an old word before anything is edited.
+# has been mirrored), the search for an old word before anything is edited, and
+# which commit the inventory line has to name when the knowledge repository
+# moves during a run.
 
 source "$(cd "$(dirname "$0")" && pwd)/helper.sh"
 
@@ -17,6 +19,7 @@ EXTRACT="$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh"
 REGISTRY="$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh"
 KC="$KAIZEN_CLI_DIR/framework/bin/kaizen-knowledge-commit.sh"
 REF_GREP="$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py"
+INVENTORY="$KAIZEN_CLI_DIR/framework/bin/kaizen-learnings-inventory.sh"
 
 export GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_NOSYSTEM=1
@@ -672,6 +675,124 @@ test_reread_in_step4() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 15: which record= goes onto the inventory line ---
+# The inventory script runs more than once in a run of the command (Step 1, the
+# run after the line is written, the last run of Step 4), and `record=` names
+# the commit the knowledge repository is at when it runs. On 2026-12-13 another
+# session committed to that repository between two runs, the two values
+# differed, and the command did not say which one to copy. The commit on the
+# line is where the next inventory starts to look for changes, so a commit that
+# was never compared with the lessons must not be written there.
+test_record_point() {
+  local test_name="inventory line: the record= copied is the one of the output the judgement was made from, and a later run does not replace it"
+  setup_test_env "$test_name"
+  local ok=0 step2 step4 k doc r1 r2 h1 h2 h3 d="$KAIZEN_CLI_DIR/docs"
+  step2="$(section 'Step 2: 作業履歴から更新候補を抽出')"
+  step4="$(section 'Step 4: 承認後に更新実行')"
+
+  # Step 2: one output, named by what was read from it. A second run of the
+  # command on the same day is another matter: it rewrites the line of the day.
+  assert_output_contains "$step2" "同じ日にコマンドをもう一度実行したら、その日の行を書き換える" || ok=1
+  assert_output_contains "$step2" \
+    "**写すのは、卒業の判定の範囲（\`scope=\`・\`changed:\`）を読んだ出力の \`record=\` である**" || ok=1
+  assert_output_contains "$step2" \
+    "ふつうは Step 1 の出力で、照合の前にこのブロックを取り直した回は、取り直した出力である" || ok=1
+  assert_output_contains "$step2" \
+    "1 回のコマンドの中で、あとにスクリプトを実行した回（行を書いたあとの確認、Step 4 の最後の計測）の \`record=\` が違っていても、行は書き換えない" || ok=1
+  assert_output_contains "$step2" \
+    "それを基準に書くと、そのコミットで入った変更は、次回の範囲から外れる" || ok=1
+  # The sync of Step 6 moves the repository as well, and is no reason to rewrite the line.
+  assert_output_contains "$step2" \
+    "Step 6 のコミットでも knowledge のリポジトリは進むが、行は書き換えない" || ok=1
+  # The line itself keeps its form (the reflect skill and the template point at it).
+  assert_output_contains "$step2" '- **棚卸し**: <record= の値> — ' || ok=1
+
+  # Step 4: the last run reports, and does not rewrite.
+  assert_output_contains "$step4" \
+    "この出力の \`record=\` で、行を書き換えない（写す値は、Step 2 の「棚卸しの記録を書く」で決まっている）" || ok=1
+  assert_output_contains "$step4" \
+    "この出力の \`baseline=\`（書いた行の値）と \`knowledge_head=\` を比べ、結果を添える" || ok=1
+  # Both states are written, and each names the value on the line (a report
+  # without the line cannot be told from a run that did not compare).
+  assert_output_contains "$step4" "\`knowledge の基準: <baseline= の値> — 最後の計測でも同じ\`" || ok=1
+  assert_output_contains "$step4" \
+    "\`knowledge の基準: <baseline= の値> — 最後の計測では <knowledge_head= の値>\`" || ok=1
+  assert_output_contains "$step4" "次回の棚卸しは、書いた値からの差分を見る" || ok=1
+
+  # The design principles say which commit the line keeps, in both languages.
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" \
+    "the line keeps the commit the comparison started from" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" \
+    "行に残すのは、突き合わせを始めた時点のコミットである。" || ok=1
+
+  # What the script prints, in a throwaway knowledge repository.
+  k="$TEST_HOME/k"
+  doc="$TEST_HOME/LEARNINGS.md"
+  mkdir -p "$k/meta" "$k/aws" "$k/projects/learnings"
+  echo a > "$k/meta/INDEX.md"
+  echo b > "$k/meta/GUIDE.md"
+  echo c > "$k/aws/s3.md"
+  echo d > "$k/aws/lambda.md"
+  echo e > "$k/aws/iam.md"
+  echo mirror > "$k/projects/learnings/demo.md"
+  git -C "$k" init -q
+  git -C "$k" config commit.gpgsign false
+  git -C "$k" add -A
+  git -C "$k" commit -q -m "init"
+  h1="$(git -C "$k" rev-parse --short HEAD)"
+  printf '%s\n' '# T' '' '## Inventory Log' '' '### One (2026-01-01)' '' '- **Lesson**: x' > "$doc"
+
+  # The run the judgement is made from.
+  run_in "$TEST_HOME" bash "$INVENTORY" --file "$doc" --knowledge "$k"
+  r1="$(printf '%s\n' "$OUT" | sed -n 's/^record=//p')"
+  has "record=$r1" || ok=1
+  has "(knowledge@$h1)" || ok=1
+
+  # Another session commits a knowledge file before the line is written.
+  echo "a lesson nobody compared yet" > "$k/aws/new.md"
+  git -C "$k" add aws/new.md
+  git -C "$k" commit -q -m "another session"
+  h2="$(git -C "$k" rev-parse --short HEAD)"
+  run_in "$TEST_HOME" bash "$INVENTORY" --file "$doc" --knowledge "$k"
+  r2="$(printf '%s\n' "$OUT" | sed -n 's/^record=//p')"
+  has "(knowledge@$h2)" || ok=1
+  if [ -z "$r1" ] || [ "$r1" = "$r2" ]; then
+    echo "  FAIL: the two runs should print different record= values ('$r1', '$r2')"
+    ok=1
+  fi
+
+  # The first value on the line: the last run shows both commits, and the file
+  # that came in between is in the scope of the next inventory.
+  printf '%s\n' '# T' '' '## Inventory Log' '' "- **Inventory**: $r1 — full. graduated 0" '' \
+    '### One (2026-01-01)' '' '- **Lesson**: x' > "$doc"
+  run_in "$TEST_HOME" bash "$INVENTORY" --file "$doc" --knowledge "$k"
+  has "baseline=knowledge@$h1" || ok=1
+  has "knowledge_head=knowledge@$h2" || ok=1
+  has "changed=1 of 6 file(s) since knowledge@$h1" || ok=1
+  has "changed: aws/new.md" || ok=1
+
+  # The later value on the line: the same file is in no scope any more.
+  printf '%s\n' '# T' '' '## Inventory Log' '' "- **Inventory**: $r2 — full. graduated 0" '' \
+    '### One (2026-01-01)' '' '- **Lesson**: x' > "$doc"
+  run_in "$TEST_HOME" bash "$INVENTORY" --file "$doc" --knowledge "$k"
+  has "baseline=knowledge@$h2" || ok=1
+  has "changed=0 of 6 file(s) since knowledge@$h2" || ok=1
+  assert_output_not_contains "$OUT" "changed: " "no file should be listed as changed" || ok=1
+
+  # A commit of a mirror (what Step 6 makes) moves the repository and adds nothing to the scope.
+  echo "more" >> "$k/projects/learnings/demo.md"
+  git -C "$k" add projects/learnings/demo.md
+  git -C "$k" commit -q -m "kaizen sync"
+  h3="$(git -C "$k" rev-parse --short HEAD)"
+  run_in "$TEST_HOME" bash "$INVENTORY" --file "$doc" --knowledge "$k"
+  has "baseline=knowledge@$h2" || ok=1
+  has "knowledge_head=knowledge@$h3" || ok=1
+  has "changed=0 of 6 file(s) since knowledge@$h2" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Run ---
 echo "=== /kaizen-update-docs: approval range, commit step, completion checklist ==="
 test_scope_in_template
@@ -688,4 +809,5 @@ test_flow_order
 test_term_before_edit
 test_memory_rule_stays_read
 test_reread_in_step4
+test_record_point
 print_results
