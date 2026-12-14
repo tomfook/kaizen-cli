@@ -4,12 +4,13 @@
 # Usage: bash tests/test_update_docs_flow.sh
 #
 # Most of what is fixed here is wording: the command is read by a model, and a
-# rule that is dropped from it fails silently. Three tests run the scripts the
-# wording relies on, in isolated temp repositories: the order "sync, then
+# rule that is dropped from it fails silently. Four tests run the scripts the
+# wording relies on, in isolated temp directories: the order "sync, then
 # commit" (the commit checklist asks the registry whether what is committed
-# has been mirrored), the search for an old word before anything is edited, and
+# has been mirrored), the search for an old word before anything is edited,
 # which commit the inventory line has to name when the knowledge repository
-# moves during a run.
+# moves during a run, and the search that stands in for the reference check in
+# a project that is not a git repository.
 
 source "$(cd "$(dirname "$0")" && pwd)/helper.sh"
 
@@ -20,6 +21,8 @@ REGISTRY="$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh"
 KC="$KAIZEN_CLI_DIR/framework/bin/kaizen-knowledge-commit.sh"
 REF_GREP="$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py"
 INVENTORY="$KAIZEN_CLI_DIR/framework/bin/kaizen-learnings-inventory.sh"
+SEARCH="$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh"
+CHECK_REFS="$KAIZEN_CLI_DIR/framework/bin/kaizen-check-refs.py"
 
 export GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_NOSYSTEM=1
@@ -793,6 +796,150 @@ test_record_point() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 16: where the reference check cannot run, the substitute is written ---
+# Outside a git work tree kaizen-ref-grep.py judges nothing (status=skipped).
+# The command used to say only "report that it could not run", and, a few lines
+# above, "do not assemble a grep on the spot": two runs in a project that was
+# not a repository yet assembled one. The substitute is a script that is
+# already there, and its options are the part that has to be right: `--also
+# docs` does not read CLAUDE.md, one of the two things the command edits.
+test_skipped_substitute() {
+  local test_name="Step 4: where ref-grep cannot run, the names the edit removed are searched for with the search script, and the report says the check did not run"
+  setup_test_env "$test_name"
+  local ok=0 step4 rules n i P K d="$KAIZEN_CLI_DIR/docs"
+  step4="$(section 'Step 4: 承認後に更新実行')"
+  rules="$(after_template)"
+
+  # The step: when, which words, which command (written once, in Step 4).
+  assert_output_contains "$step4" "- **実行できない回は、語で探す**: git の管理外（\`status=skipped\`）と、\`python3\` が無い環境では、上のスクリプトは何も判定しない。" || ok=1
+  assert_output_contains "$step4" "今回の編集で消えた・書き換わった名前（改名した見出しの旧名、動かした・消したファイルの名前、訂正した語）" || ok=1
+  assert_output_contains "$step4" \
+    '  bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --also . --also "<このセッションの memory ディレクトリ>" <語> [<語>...]' || ok=1
+  assert_output_contains "$step4" "2 つ目の \`--also\` は Step 1 の \`--memory\` と同じパス" || ok=1
+  assert_output_contains "$step4" "直したあとで、同じ検索をもう一度実行する。" || ok=1
+  n="$(grep -cF 'kaizen-search-knowledge.sh" --also . ' "$UPDATE_DOCS" || true)"
+  [ "$n" = "1" ] || { echo "  FAIL: the substitute command should be written once in the command (found $n)"; ok=1; }
+  in_order "$step4" "**参照の確認（必須）**" "**実行できない回は、語で探す**" || ok=1
+  in_order "$step4" "**実行できない回は、語で探す**" "**最後に、Step 1 の計測をもう一度実行する**" \
+    "the substitute comes before the last measurement" || ok=1
+  # Why "." and not "docs", how a cut list shows, where the hits are read, and a project without knowledge/.
+  assert_output_contains "$step4" "\`--also docs\` では、\`CLAUDE.md\` に残った語が出ない" || ok=1
+  assert_output_contains "$step4" "\`the first N of M files\`" || ok=1
+  assert_output_contains "$step4" "\`more line(s)\`" || ok=1
+  assert_output_contains "$step4" "\`--max-files\`・\`--max-lines\` を上げてやり直す" || ok=1
+  assert_output_contains "$step4" "下の「参照チェックの読み方」の「張り替えるか、据え置くか」で分ける" || ok=1
+  assert_output_contains "$step4" "\`knowledge/\` の無いプロジェクトでは \`status=partial\`（終了コード 1）になる。" || ok=1
+  assert_output_contains "$step4" "この検索は省かない" || ok=1
+  assert_output_contains "$step4" "\`.claude/skills/kaizen-reflect-learning/CRITERIA.md § knowledge/ の検索方法\`" || ok=1
+  # What the search does not replace, and the one direction another script still covers.
+  assert_output_contains "$step4" "代わりになるのは、語の残りを探す部分だけである。" || ok=1
+  assert_output_contains "$step4" 'python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-check-refs.py" --project .' || ok=1
+  assert_output_contains "$step4" "行の途中に吸収された見出しと、行番号での参照は、判定されていない" || ok=1
+  # The report: a second form of the same line, which cannot be read as a clean result.
+  assert_output_contains "$step4" \
+    "\`参照チェック: 実行できず（<git の管理外 / python3 なし>） — 語で探した: <語、… / 語なし> → 張り替え N 件 / 据え置き N 件 / 確認待ち N 件。参照の実在: <MISS N 件 / 未確認>\`" || ok=1
+  assert_output_contains "$step4" "（「該当なし」と書かない）" || ok=1
+  assert_output_contains "$step4" "その場で組まない" || ok=1
+
+  # Before the approval, the same command.
+  assert_output_contains "$rules" "Step 4 の「実行できない回は、語で探す」のコマンドで探す" || ok=1
+  # The commit checklist leads to the same command.
+  assert_file_contains "$COMMITTING" \
+    "\`.claude/commands/kaizen-update-docs.md § Step 4: 承認後に更新実行\` の「実行できない回は、語で探す」" || ok=1
+
+  # The documentation says it in both languages.
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "Outside a git work tree there is no change to start from" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "git の管理外では、起点になる変更が無い。" || ok=1
+  assert_file_contains "$d/QUICKSTART.md" 'kaizen-search-knowledge.sh --also .' || ok=1
+  assert_file_contains "$d/QUICKSTART.ja.md" 'kaizen-search-knowledge.sh --also .' || ok=1
+
+  # --- The scripts, in a project that is not a git repository ---
+  P="$TEST_HOME/proj"
+  K="$TEST_HOME/kn"
+  mkdir -p "$P/docs" "$K/aws" "$K/projects/details"
+  printf '# Project\n\nThe queue is called tray-omega51.\n' > "$P/CLAUDE.md"
+  printf '# Guide\n\n## Setup\n\nStart tray-omega51 first. See `docs/NOTES.md § Nowhere` and `knowledge/aws/S3.md § Queues`.\n' > "$P/docs/GUIDE.md"
+  printf '# Notes\n\n## Log\n\n' > "$P/docs/NOTES.md"
+  for i in 1 2 3 4 5 6 7; do printf 'run %s used tray-omega51\n' "$i" >> "$P/docs/NOTES.md"; done
+  printf 'QUEUE = "tray-omega51"\n' > "$P/app.py"
+  printf '# S3\n\n## Queues\n\ntray-omega51 is a queue.\n' > "$K/aws/S3.md"
+  printf '# Mirror\n\ntray-omega51 again.\n' > "$K/projects/details/proj.md"
+  ln -s "$K" "$P/knowledge"
+  mkdir -p "$TEST_HOME/memory"
+  printf -- '---\nname: queue\n---\n\nAlways start tray-omega51 first.\n' > "$TEST_HOME/memory/queue.md"
+
+  # The command of the step: the project's files (CLAUDE.md among them), knowledge/ and the memory files, in one run.
+  run_in "$P" bash "$SEARCH" --also . --also "$TEST_HOME/memory" tray-omega51
+  rc_is 0 || ok=1
+  has "status=ok" || ok=1
+  has '[K] "tray-omega51": 6 file(s)' || ok=1
+  has "  $TEST_HOME/memory/queue.md" "a memory file that still carries the word is listed" || ok=1
+  has "  ./CLAUDE.md" || ok=1
+  has "  ./docs/GUIDE.md" || ok=1
+  has "  ./docs/NOTES.md" || ok=1
+  has "  ./app.py" "a file that is not Markdown is searched as well" || ok=1
+  has "  knowledge/aws/S3.md" "knowledge/ is read through the link" || ok=1
+  assert_output_not_contains "$OUT" "projects/details" "the mirrors are not searched, and the link is not walked a second time" || ok=1
+  # The lines of a file are cut at five, and the output says so.
+  has "[H] ./docs/NOTES.md (7 line(s))" || ok=1
+  has "2 more line(s) (raise --max-lines)" || ok=1
+  run_in "$P" bash "$SEARCH" --also . --max-lines 100 tray-omega51
+  assert_output_not_contains "$OUT" "more line(s)" "with --max-lines raised, every line is printed" || ok=1
+  has "  L11 (§ Log): run 7 used tray-omega51" || ok=1
+
+  # The files are cut at ten, and the output says so; [K] still lists them all.
+  for i in 1 2 3 4 5 6 7 8; do printf '# F\n\ntray-omega51\n' > "$P/docs/F$i.md"; done
+  run_in "$P" bash "$SEARCH" --also . tray-omega51
+  has '[K] "tray-omega51": 13 file(s)' || ok=1
+  has "[H] (the first 10 of 13 files" || ok=1
+  has "  ./docs/NOTES.md" "[K] lists a file whose lines were cut from [H]" || ok=1
+  for i in 1 2 3 4 5 6 7 8; do rm -f "$P/docs/F$i.md"; done
+
+  # What the issue first proposed: --also docs does not read CLAUDE.md.
+  run_in "$P" bash "$SEARCH" --also docs tray-omega51
+  rc_is 0 || ok=1
+  has "  docs/GUIDE.md" || ok=1
+  assert_output_not_contains "$OUT" "CLAUDE.md" "--also docs leaves CLAUDE.md out" || ok=1
+
+  if command -v python3 >/dev/null 2>&1; then
+    # The check itself: nothing judged, and the note names the same command (no "by hand").
+    run_in "$P" python3 "$REF_GREP" --project . --term tray-omega51
+    rc_is 3 || ok=1
+    has "status=skipped" || ok=1
+    has "kaizen-search-knowledge.sh --also . <word>" "the note names the command of the step" || ok=1
+    has "kaizen-check-refs.py --project" || ok=1
+    has ".claude/commands/kaizen-update-docs.md § 参照チェックの読み方" "the note leads to the rules for reading a hit" || ok=1
+    assert_output_not_contains "$OUT" "by hand" || ok=1
+    has "--also <memory dir>" || ok=1
+    # Whether the references resolve is judged without git, by the command as the step writes it.
+    run_in "$P" python3 "$CHECK_REFS" --project .
+    rc_is 1 || ok=1
+    has 'MISS docs/GUIDE.md:5  `docs/NOTES.md § Nowhere`' || ok=1
+    has "total: scanned 3 file(s) / references OK 1 / OK~ 0 / MISS 1" "a reference into knowledge/ resolves through the link" || ok=1
+  else
+    echo "  (the ref-grep and check-refs cases are skipped: python3 not available)"
+  fi
+
+  # A project without knowledge/: partial, and the project's files are still searched.
+  rm "$P/knowledge"
+  run_in "$P" bash "$SEARCH" --also . tray-omega51
+  rc_is 1 || ok=1
+  has "status=partial" || ok=1
+  has "not-scanned: knowledge/" || ok=1
+  has "  ./CLAUDE.md" || ok=1
+  has "  ./docs/GUIDE.md" || ok=1
+  if command -v python3 >/dev/null 2>&1; then
+    # Without knowledge/ the reference check still runs; a reference into knowledge/ has no target.
+    run_in "$P" python3 "$CHECK_REFS" --project .
+    rc_is 1 || ok=1
+    has 'MISS docs/GUIDE.md:5  `knowledge/aws/S3.md § Queues` (referenced file not found)' || ok=1
+    has "total: scanned 3 file(s) / references OK 0 / OK~ 0 / MISS 2" || ok=1
+  fi
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Run ---
 echo "=== /kaizen-update-docs: approval range, commit step, completion checklist ==="
 test_scope_in_template
@@ -810,4 +957,5 @@ test_term_before_edit
 test_memory_rule_stays_read
 test_reread_in_step4
 test_record_point
+test_skipped_substitute
 print_results
