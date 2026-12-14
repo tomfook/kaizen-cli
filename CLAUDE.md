@@ -55,6 +55,7 @@ Rules that prevent bugs or design violations. For design rationale, see [DESIGN_
 - Commit messages: Conventional Commits format
 - File size: Keep Markdown that Claude reads (knowledge, skills, commands, agents, templates, docs) under 800 lines — it is loaded into context in full. Scripts and tests are executed, not read whole: 1,500 lines is a soft ceiling that flags accretion, not a reason to split a single-file tool.
 - SSOT: Each piece of information lives in exactly one place
+- Tracking issue: when a merge closes an issue that is listed in tracking issue #42, tick its checkbox in the body of #42 as part of the same request
 
 ## Reference Documentation
 
