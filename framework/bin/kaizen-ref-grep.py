@@ -347,8 +347,13 @@ class Run:
             raise Stop(3, ["[%s]" % TAG, "project=%s" % self.root,
                            "reason=not a git work tree (or the git command is missing): the directions start "
                            "from git diff, so nothing was judged",
-                           "note=without git, look for an old heading, file name, or word by hand; for a word "
-                           "that may also be in knowledge/, use kaizen-search-knowledge.sh --also docs <word>",
+                           "note=without git, name what the edit removed or changed (an old heading, a file "
+                           "name, a corrected word) and run, from the project root: kaizen-search-knowledge.sh "
+                           "--also . <word> — it reads the project's files (CLAUDE.md among them) and knowledge/; add "
+                           "--also <memory dir> when the session has one. "
+                           "Whether the references in docs/ and CLAUDE.md resolve: kaizen-check-refs.py --project "
+                           "<root>, which needs no git. How to read a hit: .claude/commands/kaizen-update-docs.md "
+                           "§ 参照チェックの読み方",
                            "status=skipped"])
         try:
             self.cr = load_check_refs()

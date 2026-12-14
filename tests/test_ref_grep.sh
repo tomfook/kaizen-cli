@@ -744,6 +744,9 @@ test_not_judged() {
   has "[kaizen-ref-grep]" || ok=1
   has "reason=not a git work tree" || ok=1
   has "status=skipped" || ok=1
+  # The note names a command, not a search "by hand" (the command is run in tests/test_update_docs_flow.sh).
+  has "kaizen-search-knowledge.sh --also . <word>" || ok=1
+  hasnt "by hand" "the substitute is a script that exists" || ok=1
   hasnt "d1=" "no direction is reported when none was run" || ok=1
   hasnt "status=clean" || ok=1
 
