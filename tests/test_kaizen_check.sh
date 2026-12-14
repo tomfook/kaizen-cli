@@ -3,7 +3,9 @@
 # Usage: bash tests/test_kaizen_check.sh
 #
 # Covers: knowledge/projects/ is excluded from every scan (registry sync
-# data, not knowledge content); size in bytes beside the line count; the
+# data, not knowledge content), while a projects/ in the path above the
+# knowledge directory does not count — for the script and for the file list
+# of the knowledge-auditor definition; size in bytes beside the line count; the
 # ledger label; long lines; freshness from git log, with the footer line as
 # the fallback outside git; changes since the last audit; broken and outward
 # links; --links-only; exit codes and arguments.
@@ -167,6 +169,94 @@ row_of() {  # row_of <output> <relpath> — the inventory row of one file
 
 section_of() {  # section_of <output> <heading prefix> — one "### " section
   awk -v h="$2" 'index($0, "### ") == 1 { on = (index($0, h) == 1) } on' <<<"$1"
+}
+
+# --- Test 4b: projects/ counts below the knowledge directory only ---
+
+# seed_below_projects <knowledge_dir> — a knowledge directory with registry
+# copies at its top and inside a registry, a frozen file, and one live file
+# that carries a broken link and a broken section reference.
+seed_below_projects() {
+  local kn="$1"
+  create_test_knowledge "$kn"
+  mkdir -p "$kn/team/meta/archive" "$kn/team/projects/details"
+  printf '# Registry copy\n\n- [gone](./REG_GONE.md)\n' > "$kn/team/projects/details/p.md"
+  printf '# Frozen\n' > "$kn/team/meta/archive/AUDIT_HISTORY_2025-01-01-2025-06-30.md"
+  printf '# Team note\n\n- [gone](./LIVE_GONE.md)\n- `SOME.md § No Such Heading`\n' > "$kn/team/meta/NOTE.md"
+}
+
+test_projects_above_knowledge_dir() {
+  local test_name="check-knowledge: a knowledge directory below a path called projects/ is scanned; projects/ inside it is still left out"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_HOME/projects/kn" out
+
+  mkdir -p "$TEST_HOME/projects"
+  seed_below_projects "$kn"
+  out=$(run_check "$kn") || ok=1
+  assert_output_contains "$out" "| meta/SOME.md |" "files are listed although the path above holds projects/" || ok=1
+  assert_output_contains "$out" "| team/meta/NOTE.md |" "the file of a registry is listed" || ok=1
+  assert_output_not_contains "$out" "projects/details/foo.md" "projects/ at the top is left out" || ok=1
+  assert_output_not_contains "$out" "team/projects/details/p.md" "projects/ of a registry is left out" || ok=1
+  assert_output_not_contains "$out" "REG_GONE.md" "the links of a registry copy are not judged" || ok=1
+  assert_output_contains "$out" "- **archive**: 1 file(s)" "the archive count sees the frozen file" || ok=1
+  assert_output_contains "$out" '`./LIVE_GONE.md` not found' "the link check sees the listed files" || ok=1
+  if command -v python3 >/dev/null 2>&1; then
+    assert_output_contains "$out" "No Such Heading" "the section references of a listed file are judged" || ok=1
+  fi
+  assert_output_contains "$out" "==== result: scanned" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# --- Test 4c: the file list of the auditor follows the same rule ---
+
+# The auditor collects its files with a recipe written in its definition. The
+# block is taken from the definition and run as it stands: what counts is what
+# the line does, in a project whose knowledge link points below projects/.
+test_auditor_recipe_below_projects() {
+  local test_name="knowledge-auditor: the file list of the definition keeps its files when the knowledge directory sits below projects/"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_HOME/projects/kn" def recipe out
+  def="$KAIZEN_CLI_DIR/framework/.claude/agents/kaizen-knowledge-auditor.md"
+
+  recipe="$(awk '
+    index($0, "### 2. ") == 1 { on = 1; next }
+    on && /^```/ { if (infence) exit; infence = 1; next }
+    on && infence { print }' "$def")"
+  if [ -z "$recipe" ]; then
+    echo "  FAIL: no code block under the heading '### 2. ' of the auditor definition"
+    ok=1
+  elif ! readlink -f "$TEST_HOME" >/dev/null 2>&1; then
+    echo "  NOTE: readlink -f is not available here — the recipe of the auditor was not run"
+  else
+    mkdir -p "$TEST_HOME/projects" "$TEST_HOME/work"
+    seed_below_projects "$kn"
+    mkdir -p "$kn/meta/archive" "$kn/notes/archive"
+    printf '# Frozen\n' > "$kn/meta/archive/AUDIT_HISTORY_2025-01-01-2025-06-30.md"
+    printf '# Old notes\n' > "$kn/notes/archive/OLD.md"
+    ln -s "$kn" "$TEST_HOME/work/knowledge"
+    out="$(cd "$TEST_HOME/work" && bash -c "$recipe" 2>&1)" || ok=1
+    assert_output_contains "$out" "/meta/SOME.md" "files are listed although the path above holds projects/" || ok=1
+    assert_output_contains "$out" "/team/meta/NOTE.md" || ok=1
+    assert_output_contains "$out" "/notes/archive/OLD.md" "another archive/ is listed" || ok=1
+    assert_output_not_contains "$out" "/projects/details/foo.md" "projects/ at the top is left out" || ok=1
+    assert_output_not_contains "$out" "/team/projects/details/p.md" "projects/ of a registry is left out" || ok=1
+    assert_output_not_contains "$out" "/meta/archive/AUDIT_HISTORY" "meta/archive/ is left out, at the top and in a registry" || ok=1
+
+    # The same for the other pattern: a knowledge directory below .../meta/archive/.
+    mkdir -p "$TEST_HOME/meta/archive"
+    mv "$kn" "$TEST_HOME/meta/archive/kn"
+    rm "$TEST_HOME/work/knowledge"
+    ln -s "$TEST_HOME/meta/archive/kn" "$TEST_HOME/work/knowledge"
+    out="$(cd "$TEST_HOME/work" && bash -c "$recipe" 2>&1)" || ok=1
+    assert_output_contains "$out" "/kn/meta/SOME.md" "files are listed although the path above holds meta/archive/" || ok=1
+    assert_output_not_contains "$out" "/kn/meta/archive/" "its own meta/archive/ is still left out" || ok=1
+    assert_output_not_contains "$out" "/projects/details/" || ok=1
+  fi
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
 }
 
 # --- Test 5: size is shown in KB; the byte warning stands beside the line warning ---
@@ -546,6 +636,8 @@ test_projects_details_excluded
 test_projects_learnings_excluded
 test_meta_files_included
 test_target_subdir_projects_yields_empty_inventory
+test_projects_above_knowledge_dir
+test_auditor_recipe_below_projects
 test_size_bytes_and_lines
 test_ledger_label
 test_archive_left_out

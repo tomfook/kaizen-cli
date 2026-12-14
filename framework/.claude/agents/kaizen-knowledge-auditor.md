@@ -60,8 +60,13 @@ knowledge/meta/AUDIT_HISTORY.md
 knowledge/ 配下の `.md` ファイルを一覧取得する。
 
 ```bash
-find "$(readlink -f knowledge)" -name "*.md" -type f -not -path '*/projects/*' -not -path '*/meta/archive/*' | sort
+KN="$(readlink -f knowledge)"
+find "$KN" -name "*.md" -type f \
+  -not -path "$KN/projects/*" -not -path "$KN/*/projects/*" \
+  -not -path "$KN/meta/archive/*" -not -path "$KN/*/meta/archive/*" | sort
 ```
+
+- 除外のパターンは、knowledge ディレクトリ（`$KN`）を起点に書く。`*/projects/*` のように `*/` で始めると、knowledge ディレクトリより上のパスにも当たる（`~/projects/…` の下に置かれた knowledge では、一覧がエラーなしで空になる）。ディレクトリを絞るときも、変えるのは `find` の起点だけで、パターンの `$KN` は変えない
 
 - **ディレクトリ指定あり**: 指定ディレクトリに絞る（例: `meta/`）
 - **ファイル指定あり**（単一ファイル集中精査）: そのファイルだけを対象にする。下の「100行未満」の除外は適用しない（対象として名指しされている）。2.5 のファイル間スキャンは、このファイルの節と、ほかのファイルとの間に限って行う
