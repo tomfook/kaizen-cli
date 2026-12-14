@@ -251,12 +251,14 @@ EOF
 
   # An independent reading of "verbatim": every line of the original that is
   # not blank is in exactly one of the two files (headings compared without #).
+  # Patterns carry their opening parenthesis: inside $( ), bash 3.2 (macOS)
+  # reads a bare `pattern)` as the end of the substitution.
   local missing
   missing=$(grep -v '^[[:space:]]*$' "$TEST_HOME/orig.md" | sed 's/^#* //' | while IFS= read -r line; do
     n=$(cat "$d/BIG.md" "$d/PART.md" | sed 's/^#* //' | grep -cxF -- "$line" || true)
     case "$line" in
-      First|Third) [ "$n" -eq 2 ] || echo "$line=$n" ;;   # heading: stub + new file
-      *) [ "$n" -eq 1 ] || echo "$line=$n" ;;
+      (First|Third) [ "$n" -eq 2 ] || echo "$line=$n" ;;   # heading: stub + new file
+      (*) [ "$n" -eq 1 ] || echo "$line=$n" ;;
     esac
   done)
   [ -z "$missing" ] || { echo "  FAIL: lines lost or doubled: $missing"; ok=1; }
