@@ -1072,8 +1072,10 @@ test_command_step() {
   assert_output_contains "$rules" "直すのは 2 つ目だけ" || ok=1
   assert_output_contains "$rules" "番号を直さず、関数名か見出し名での参照に書き換える" || ok=1
   assert_output_contains "$rules" "**提案に無かった箇所がヒットしたとき**" || ok=1
+  # The re-read of a rewritten section is a step of Step 4; the rules keep a pointer to it.
   assert_output_contains "$rules" "**節を書き換えたら、節全体を読み返す**" || ok=1
-  assert_output_contains "$rules" 'kaizen-extract-section.sh" <file> ' || ok=1
+  assert_output_contains "$rules" "Step 4 の「節を書き換えたら、節全体を読み返す（必須）」" || ok=1
+  assert_output_contains "$step4" 'kaizen-extract-section.sh" <file> ' || ok=1
 
   # The commit checklist runs the same script and points at the same section.
   assert_file_contains "$COMMITTING" 'python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py" --project .' || ok=1
