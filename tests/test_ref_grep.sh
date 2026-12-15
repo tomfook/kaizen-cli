@@ -558,7 +558,9 @@ EOF
   run_rg --project "$P"
   rc_is 1 || ok=1
   has "changed: M docs/NOTES.md" || ok=1
-  hasnt "output/REPORT.md" "an untracked file outside docs/ is not one of the project docs" || ok=1
+  hasnt "changed: A output/REPORT.md" "an untracked file outside docs/ is not one of the project docs" || ok=1
+  not_in_dir d4 "output/REPORT.md" "its references are not judged" || ok=1
+  has "untracked: output/REPORT.md" "it is listed as a file that may be this session's" || ok=1
   has "changed=2 file(s) (markdown 2, other 0)" || ok=1
   has "changed: A docs/FRESH.md" "an untracked file under docs/ counts as new" || ok=1
   in_dir d4 'MISS docs/NOTES.md:28  `docs/GUIDE.md § Also nowhere`' || ok=1
@@ -931,16 +933,20 @@ test_paths() {
   printf '# Guide\n\n## Old name\n\nText.\n' > "$top/app/docs/GUIDE.md"
   printf '# Notes\n\nRead Old name.\n' > "$top/app/docs/メモ.md"
   printf '# Other\n\n## Elsewhere\n\nRead Old name.\n' > "$top/other/docs/OTHER.md"
+  echo 'echo 1' > "$top/app/run.sh"
   git -C "$top" init -q
   git -C "$top" add -A
   git -C "$top" commit -q -m base
   swap_line "$top/app/docs/GUIDE.md" "## Old name" "## New name" || ok=1
   swap_line "$top/other/docs/OTHER.md" "## Elsewhere" "## Moved" || ok=1
   echo "追記。" >> "$top/app/docs/メモ.md"
+  echo 'echo 2' >> "$top/app/run.sh"
 
   run_rg --project "$top/app"
   rc_is 1 || ok=1
-  has "changed=2 file(s) (markdown 2, other 0)" || ok=1
+  has "changed=3 file(s) (markdown 2, other 1)" || ok=1
+  has "rewritten: docs/GUIDE.md § New name (line 3, -1 +1, " || ok=1
+  has "other_changed: run.sh (-0 +1)" "the counts are found under the path inside the project" || ok=1
   has "changed: M docs/GUIDE.md" || ok=1
   has "changed: M docs/メモ.md" "a path that git quotes by default is read as it is" || ok=1
   hasnt "OTHER.md" "the rest of the repository is not this project" || ok=1
@@ -1080,9 +1086,17 @@ test_command_step() {
   assert_output_contains "$rules" "Step 4 の「節を書き換えたら、節全体を読み返す（必須）」" || ok=1
   assert_output_contains "$step4" 'kaizen-extract-section.sh" <file> ' || ok=1
 
+  # The rows that are not hits are named where the hits are explained, so that nobody classifies them.
+  assert_output_contains "$rules" "\`rewritten:\`・\`other_changed:\`・\`untracked:\` は、方向ではなく、読む先の一覧である" || ok=1
+
   # The commit checklist runs the same script and points at the same section.
   assert_file_contains "$COMMITTING" 'python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py" --project .' || ok=1
   assert_file_contains "$COMMITTING" '`.claude/commands/kaizen-update-docs.md § 参照チェックの読み方`' || ok=1
+  # A commit asked for directly does not go through Step 4: the checklist carries the re-read itself.
+  item="$(bash "$EXTRACT" "$COMMITTING" 'コミット前チェックリスト')" || ok=1
+  assert_output_contains "$item" "**\`rewritten:\` と \`other_changed:\` の行を読む**（ヒットではないので、\`fired=none\` の回にも出る）" || ok=1
+  assert_output_contains "$item" "\`.claude/commands/kaizen-update-docs.md § Step 4: 承認後に更新実行\` の「節を書き換えたら、節全体を読み返す（必須）」" || ok=1
+  assert_output_contains "$item" "コミットの報告に、そこにある \`読み返した節:\` の 1 行を書く" || ok=1
   assert_file_contains "$COMMITTING" "走査するのは Markdown だけである" \
     "the manual grep stays for what the script does not search" || ok=1
 
@@ -1091,6 +1105,279 @@ test_command_step() {
     assert_file_contains "$KAIZEN_CLI_DIR/framework/templates/$item/knowledge/meta/DOCUMENTATION_GUIDELINES.md" \
       'python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py" --project .' || ok=1
   done
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 20: the sections this change rewrote ---
+# The report of /kaizen-update-docs names the sections that were read back. The
+# list used to come from memory: a report said "none left out" while two
+# rewritten sections had only been seen in the diff. The script counts them, and
+# the report is held against that count. Each case below plants one edit.
+make_sections_repo() {
+  P="$TEST_HOME/sec"
+  rm -rf "$P"
+  mkdir -p "$P/docs" "$P/lib" "$P/tests"
+  printf '%s\n' '---' 'status: a' '---' '' '# S' '' 'Intro.' '' '## One' '' 'a1' 'a2' '' '## Two' '' 'b1' 'b2' '' \
+    '## Three' '' 'c1' '' '```text' '# not a heading' '```' '' 'c2 日本語' '' '## Same' '' 'd1' '' '## Same' '' 'd2' > "$P/docs/S.md"
+  printf '%s\n' '# Lib' '' '## Use' '' 'u1' 'u2' > "$P/lib/README.md"
+  printf '%s\n' 'echo 1' 'echo 2' > "$P/tests/t.sh"
+  printf '%s\n' 'echo gone' > "$P/tests/gone.sh"
+  printf '%s\n' '*.log' > "$P/.gitignore"
+  git -C "$P" init -q
+  git -C "$P" add -A
+  git -C "$P" commit -q -m base
+}
+
+# rewritten_is <label> <expected rows, newline separated, without the numbers> — compares the whole list
+rewritten_is() {
+  local got
+  got="$(printf '%s\n' "$RG_OUT" | sed -n 's/^rewritten: \(.*\) (line .*$/\1/p')"
+  if [ "$got" = "$2" ]; then return 0; fi
+  echo "  FAIL: $1 — rewritten sections:"
+  printf '%s\n' "$got" | sed 's/^/    got  | /'
+  printf '%s\n' "$2" | sed 's/^/    want | /'
+  return 1
+}
+
+test_rewritten() {
+  local test_name="ref-grep rewritten: the sections that lost or replaced a line, each with its size — not the ones that only gained lines"
+  setup_test_env "$test_name"
+  local ok=0 n i
+  make_sections_repo
+
+  run_rg --project "$P"
+  has "rewritten=0 section(s)" || ok=1
+  has "other_changed=0 file(s)" || ok=1
+
+  # One line replaced. The row is not a hit: the run stays clean.
+  swap_line "$P/docs/S.md" "a1" "A1" || ok=1
+  run_rg --project "$P"
+  rc_is 0 || ok=1
+  rewritten_is "a replaced line" "docs/S.md § One" || ok=1
+  n="$(bash "$EXTRACT" "$P/docs/S.md" One 2>/dev/null | wc -c | tr -d ' ')"
+  has "rewritten=1 section(s), $n B (0 more section(s) only gained lines)" "the size is what the extraction prints" || ok=1
+  has "rewritten: docs/S.md § One (line 9, -1 +1, $n B)" || ok=1
+  has "fired=none" "a rewritten section is work to do, not a finding" || ok=1
+  has "status=clean" || ok=1
+
+  # Committed: only --base sees it.
+  git -C "$P" commit -q -am edit
+  run_rg --project "$P"
+  has "rewritten=0 section(s)" || ok=1
+  run_rg --project "$P" --base HEAD~1
+  rewritten_is "a committed edit with --base" "docs/S.md § One" || ok=1
+
+  # The last line of a section is deleted: the section above the gap, not the one below it.
+  make_sections_repo
+  drop_line "$P/docs/S.md" "a2" || ok=1
+  run_rg --project "$P"
+  rewritten_is "the last line of a section deleted" "docs/S.md § One" || ok=1
+  has "(line 9, -1 +0, " || ok=1
+
+  # The first line of a section is deleted.
+  make_sections_repo
+  drop_line "$P/docs/S.md" "b1" || ok=1
+  run_rg --project "$P"
+  rewritten_is "the first line of a section deleted" "docs/S.md § Two" || ok=1
+
+  # Sections without a blank line between them: both deletions leave the same gap in the new file.
+  for i in x2 y1; do
+    make_sections_repo
+    printf '%s\n' '## X' 'x1' 'x2' '## Y' 'y1' 'y2' > "$P/docs/T.md"
+    git -C "$P" add -A && git -C "$P" commit -q -m tight
+    drop_line "$P/docs/T.md" "$i" || ok=1
+    run_rg --project "$P"
+    n="docs/T.md § X"
+    [ "$i" = x2 ] || n="docs/T.md § Y"
+    rewritten_is "no blank line between the sections, $i deleted" "$n" || ok=1
+  done
+
+  # A line is deleted, and a section is added right after the line that stayed: the new one lost nothing.
+  make_sections_repo
+  printf '%s\n' '## X' 'x1' 'x2' '## Y' 'y1' 'y2' > "$P/docs/T.md"
+  git -C "$P" add -A && git -C "$P" commit -q -m tight
+  printf '%s\n' '## X' 'x2' '## New' 'n1' '## Y' 'y1' 'y2' > "$P/docs/T.md"
+  run_rg --project "$P"
+  rewritten_is "a deletion and a new section side by side" "docs/T.md § X" || ok=1
+  has "(1 more section(s) only gained lines)" || ok=1
+
+  # A heading is deleted and its text stays: the text belongs to the section above now.
+  make_sections_repo
+  drop_line "$P/docs/S.md" "## Two" || ok=1
+  run_rg --project "$P"
+  rewritten_is "a heading deleted, its text left" "docs/S.md § One" || ok=1
+
+  # A heading is renamed.
+  make_sections_repo
+  swap_line "$P/docs/S.md" "## Two" "## Second" || ok=1
+  run_rg --project "$P"
+  rewritten_is "a heading renamed" "docs/S.md § Second" || ok=1
+
+  # A whole section is deleted: nothing of it is left to read.
+  make_sections_repo
+  awk '/^## Two$/ { skip = 1 } /^## Three$/ { skip = 0 } !skip' "$P/docs/S.md" > "$P/x" && mv "$P/x" "$P/docs/S.md"
+  run_rg --project "$P"
+  has "rewritten=0 section(s), 0 B (0 more section(s) only gained lines)" || ok=1
+  has 'gone: heading "Two"' "the deletion itself is direction 1's" || ok=1
+
+  # The tail of one section and the head of the next are replaced in one hunk: both.
+  make_sections_repo
+  awk '$0 == "a2" { print "A2"; next } $0 == "## Two" { print "## Zwei"; next } $0 == "b1" { print "B1"; next } { print }' \
+    "$P/docs/S.md" > "$P/x" && mv "$P/x" "$P/docs/S.md"
+  run_rg --project "$P"
+  rewritten_is "two neighbours" "docs/S.md § One"$'\n'"docs/S.md § Zwei" || ok=1
+
+  # The last line of a section makes room for a new section: the section that lost the line is
+  # listed; the new one is in the diff whole.
+  make_sections_repo
+  awk '$0 == "a2" { print "## New"; print ""; print "n1"; next } { print }' "$P/docs/S.md" > "$P/x" && mv "$P/x" "$P/docs/S.md"
+  run_rg --project "$P"
+  rewritten_is "a line replaced by a new section" "docs/S.md § One" || ok=1
+  has "(1 more section(s) only gained lines)" || ok=1
+
+  # Lines added, a section added, a blank line removed: no section to read back.
+  make_sections_repo
+  awk '$0 == "c1" { print; print "c1b"; next } $0 == "## Three" { print "## New"; print ""; print "n1"; print "" } { print }' \
+    "$P/docs/S.md" > "$P/x" && mv "$P/x" "$P/docs/S.md"
+  awk 'NR == 10 { next } { print }' "$P/docs/S.md" > "$P/x" && mv "$P/x" "$P/docs/S.md"
+  run_rg --project "$P"
+  has "rewritten=0 section(s), 0 B (2 more section(s) only gained lines)" || ok=1
+
+  # Before the first heading, inside a code fence, and under a heading the file uses twice.
+  make_sections_repo
+  swap_line "$P/docs/S.md" "status: a" "status: b" || ok=1
+  swap_line "$P/docs/S.md" "# not a heading" "# still not a heading" || ok=1
+  swap_line "$P/docs/S.md" "d2" "D2" || ok=1
+  run_rg --project "$P"
+  rewritten_is "preamble, fence, repeated heading" \
+    "docs/S.md (before the first heading)"$'\n'"docs/S.md § Three"$'\n'"docs/S.md § Same" || ok=1
+  has "(line 33, -1 +1, 4 B; 2 headings with this text: Read the file)" \
+    "the extraction refuses a heading that is not unique" || ok=1
+  has "(before the first heading) (line 1, -1 +1, " || ok=1
+
+  # Any tracked Markdown file, not only docs/ — and a file that was renamed and edited.
+  make_sections_repo
+  swap_line "$P/lib/README.md" "u1" "U1" || ok=1
+  git -C "$P" mv docs/S.md docs/T.md
+  swap_line "$P/docs/T.md" "c1" "C1" || ok=1
+  run_rg --project "$P"
+  rewritten_is "outside docs/, and a renamed file" "docs/T.md § Three"$'\n'"lib/README.md § Use" || ok=1
+  run_rg --project "$P" --exclude lib
+  rewritten_is "--exclude" "docs/T.md § Three" || ok=1
+
+  # A knowledge directory reached through the symlink of a project.
+  make_sections_repo
+  ln -s "$P" "$TEST_HOME/link"
+  swap_line "$P/lib/README.md" "u2" "U2" || ok=1
+  run_rg --project "$TEST_HOME/link"
+  rewritten_is "through a symlink" "lib/README.md § Use" || ok=1
+
+  # A git setting that joins hunks does not widen the list.
+  make_sections_repo
+  git -C "$P" config diff.interHunkContext 50
+  swap_line "$P/docs/S.md" "a1" "A1" || ok=1
+  swap_line "$P/docs/S.md" "c1" "C1" || ok=1
+  run_rg --project "$P"
+  rewritten_is "diff.interHunkContext" "docs/S.md § One"$'\n'"docs/S.md § Three" || ok=1
+  has "§ One (line 9, -1 +1, " "the counts are this section's" || ok=1
+
+  # A file whose diff is switched off in .gitattributes is not "nothing rewritten".
+  make_sections_repo
+  echo '*.md -diff' > "$P/.gitattributes"
+  swap_line "$P/docs/S.md" "a1" "A1" || ok=1
+  run_rg --project "$P"
+  rewritten_is "-diff in .gitattributes" "docs/S.md § One" || ok=1
+
+  # Every row is something to read: --max does not cut the list.
+  make_sections_repo
+  : > "$P/docs/L.md"
+  for i in 1 2 3 4 5 6; do printf '## H%s\n\nold%s\n\n' "$i" "$i" >> "$P/docs/L.md"; done
+  git -C "$P" add -A && git -C "$P" commit -q -m long
+  sed 's/^old/new/' "$P/docs/L.md" > "$P/x" && mv "$P/x" "$P/docs/L.md"
+  run_rg --project "$P" --max 2
+  has "rewritten=6 section(s)" || ok=1
+  rewritten_is "--max 2" "$(for i in 1 2 3 4 5 6; do echo "docs/L.md § H$i"; done)" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 21: the changed files that have no section to read back, and the untracked ones ---
+test_other_changed() {
+  local test_name="ref-grep other_changed / untracked: code and new files are listed for reading; what git does not track is counted apart"
+  setup_test_env "$test_name"
+  local ok=0 rows i
+  make_sections_repo
+
+  swap_line "$P/tests/t.sh" "echo 1" "echo one" || ok=1
+  echo 'echo 3' >> "$P/tests/t.sh"
+  rm "$P/tests/gone.sh"
+  printf 'echo new\n' > "$P/tests/new.sh"
+  printf 'x\n' > "$P/skip.log"
+  printf '# N\n\ntext\n' > "$P/docs/N.md"
+  printf '# Added\n\ntext\n' > "$P/lib/ADDED.md"
+  git -C "$P" add lib/ADDED.md
+  printf 'a\0b' > "$P/lib/b.bin"
+  git -C "$P" add lib/b.bin
+  swap_line "$P/docs/S.md" "a1" "A1" || ok=1
+  run_rg --project "$P"
+  rc_is 0 || ok=1
+  rows="$(printf '%s\n' "$RG_OUT" | grep '^other_changed: ' || true)"
+  has "other_changed=3 file(s)" || ok=1
+  assert_output_contains "$rows" "other_changed: tests/t.sh (-1 +2)" || ok=1
+  assert_output_contains "$rows" "other_changed: lib/ADDED.md (new, -0 +3)" || ok=1
+  assert_output_contains "$rows" "other_changed: lib/b.bin (new, binary)" || ok=1
+  assert_output_not_contains "$rows" "tests/new.sh" || ok=1
+  assert_output_not_contains "$rows" "docs/N.md" || ok=1
+  has "untracked=2 file(s) (git diff does not show them: Read the ones this session wrote)" || ok=1
+  has "untracked: tests/new.sh" || ok=1
+  has "untracked: docs/N.md" || ok=1
+  assert_output_not_contains "$rows" "gone.sh" "nothing is left to read of a deleted file" || ok=1
+  hasnt "skip.log" "an ignored file is not part of the change" || ok=1
+  assert_output_not_contains "$rows" "docs/S.md" "a file with rewritten sections is in the other list" || ok=1
+
+  # What git tracks is never folded; a directory full of untracked files is, with the number left out.
+  make_sections_repo
+  swap_line "$P/tests/t.sh" "echo 1" "echo one" || ok=1
+  for i in 1 2 3 4; do echo "$i" > "$P/lib/data$i.csv"; done
+  echo 'echo more' >> "$P/tests/gone.sh"
+  run_rg --project "$P" --max 1
+  has "other_changed=2 file(s)" "files that were lying around do not enter the count the report is held against" || ok=1
+  has "other_changed: tests/gone.sh (-0 +1)" || ok=1
+  has "other_changed: tests/t.sh (-1 +1)" || ok=1
+  has "untracked=4 file(s)" || ok=1
+  has "untracked_more=3 (raise --max to list them)" || ok=1
+  [ "$(printf '%s\n' "$RG_OUT" | grep -c '^untracked: ')" = "1" ] || { echo "  FAIL: --max 1 should list one untracked file"; ok=1; }
+
+  # A project as /kaizen-init-project leaves it: links to knowledge/ and to the distributed files.
+  make_sections_repo
+  mkdir -p "$P/.claude/commands" "$TEST_HOME/elsewhere"
+  ln -s "$TEST_HOME/elsewhere" "$P/knowledge"
+  ln -s "$UPDATE_DOCS" "$P/.claude/commands/kaizen-update-docs.md"
+  ln -s "$UPDATE_DOCS" "$P/docs/LINK.md"
+  run_rg --project "$P"
+  has "other_changed=0 file(s)" || ok=1
+  has "untracked=0 file(s)" "a symlink is not a file this session wrote" || ok=1
+
+  # A renamed file keeps its counts, under the new name.
+  make_sections_repo
+  seq 1 20 > "$P/tests/long.sh"
+  git -C "$P" add -A && git -C "$P" commit -q -m long
+  git -C "$P" mv tests/long.sh tests/renamed.sh
+  echo 21 >> "$P/tests/renamed.sh"
+  run_rg --project "$P"
+  has "other_changed=1 file(s)" || ok=1
+  has "other_changed: tests/renamed.sh (-0 +1)" || ok=1
+
+  # No commit yet: every file is new.
+  rm -rf "$P/.git"
+  git -C "$P" init -q
+  git -C "$P" add docs tests
+  run_rg --project "$P"
+  has "rewritten=0 section(s)" || ok=1
+  has "other_changed: docs/S.md (new)" || ok=1
 
   teardown_test_env
   record_result "$test_name" "$ok"
@@ -1116,5 +1403,7 @@ test_paths
 test_borrows_not_copies
 test_command_names_real_lines
 test_command_step
+test_rewritten
+test_other_changed
 
 print_results
