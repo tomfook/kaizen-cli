@@ -34,7 +34,7 @@ skills/ との重複（クロスバウンダリ SSOT 違反）や構造整合性
 
 ### 1. DOCUMENTATION_GUIDELINES.md を読む
 
-精査の観点（6項目）を把握する。
+「精査の基準」（Review Criteria）の 5 項目を把握する。精査の観点は、これに 1 項目を足した 6 項目である（一覧は Step 3）。
 
 ```
 knowledge/meta/DOCUMENTATION_GUIDELINES.md
@@ -156,7 +156,7 @@ find "$KN" -name "*.md" -type f \
 
 ファイルごとに以下の観点で削減候補を抽出する。
 
-**精査の観点6項目**（DOCUMENTATION_GUIDELINES.md準拠）:
+**精査の観点6項目**（1〜5 は DOCUMENTATION_GUIDELINES.md の「精査の基準」（Review Criteria）の 5 項目、6 はこの定義で足す項目）:
 
 1. 重複の削除
 2. 冗長な出力例の削減
@@ -340,7 +340,7 @@ find "$KN" -name "*.md" -type f \
 
 1. 上記候補をユーザーに提示し、承認を得ること
 2. 承認された候補について kaizen-editing-knowledge Skill を発動してから編集
-3. 「ログ用サマリー」ブロックを `knowledge/meta/AUDIT_HISTORY.md` の末尾（`**Last updated**:` / `**最終更新**:` 行の直前）に追記し、日付を更新
+3. 「ログ用サマリー」ブロックを、`knowledge/meta/AUDIT_HISTORY.md` の `## ログ`（`## Log`）の節の、既存のエントリより上に追記する（新しいものが上）。末尾の日付の行も更新する
 4. 精査の採用/却下が確定したら、追記したエントリに `- **実施結果**: ...` 行を追加。各候補は以下のタグで分類する: `[採用/Adopted]`（削減反映）/ `[保護/Protected]`（削減対象から除外）/ `[補完/Supplemented]`（追補対応）/ `[スコープ外/Out-of-scope]`（持ち越し。追跡先を併記する）/ `[過剰/Overreach]`（候補自体が過剰反映）
 5. 編集後 knowledge/ を自動コミット
 ```

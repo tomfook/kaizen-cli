@@ -1,7 +1,8 @@
 #!/bin/bash
 # Tests for the flow of /kaizen-audit-knowledge: what the main agent checks
 # before it shows a report, where a proposal that is not carried out goes,
-# and how the mechanical check reaches the auditor.
+# how the mechanical check reaches the auditor, where a new entry of the audit
+# log goes, and how a correction reaches the project it is meant for.
 # Usage: bash tests/test_audit_flow.sh
 #
 # What is fixed here is wording: the command is read by a model, and a rule
@@ -179,6 +180,191 @@ test_archived_tags_are_still_read() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 8: one place for a new entry, the same in every file that states it ---
+
+# ledger_of <file> <date>... — a ledger over the rotation trigger, entries in the given order
+ledger_of() {
+  local f="$1" d pad
+  shift
+  pad="$(printf '%45000s' '' | tr ' ' x)"
+  {
+    printf '# L\n\n---\n\n## Log\n\n'
+    for d in "$@"; do printf '### %s — knowledge/\n\n- **scope**: %s\n\n' "$d" "$pad"; done
+    printf -- '---\n\n**Last updated**: 2026-12-15\n'
+  } > "$f"
+}
+
+test_one_place_for_a_new_entry() {
+  local test_name="audit: a new entry goes above the existing ones, and the five files say so in the same words"
+  echo "--- [$test_name] ---"
+  local ok=0 s f d out
+  local ja='`## ログ`（`## Log`）の節の、既存のエントリより上に追記する（新しいものが上）'
+  local ja_t="$TEMPLATES/ja/knowledge/meta/AUDIT_HISTORY.md" en_t="$TEMPLATES/en/knowledge/meta/AUDIT_HISTORY.md"
+
+  for f in "$AUDIT" "$K_AUDITOR" "$L_AUDITOR" "$ja_t"; do
+    assert_file_contains "$f" "$ja" || ok=1
+  done
+  assert_file_contains "$en_t" 'Add new entries in the `## Log` section, above the existing entries (newest first)' || ok=1
+  # The old place is gone from all of them.
+  for f in "$AUDIT" "$K_AUDITOR" "$L_AUDITOR" "$ja_t" "$en_t"; do
+    s="$(cat "$f")"
+    assert_output_not_contains "$s" "行の直前" "$(basename "$f") no longer names the last line as the place" || ok=1
+    assert_output_not_contains "$s" "right before" "$(basename "$f") no longer names the last line as the place" || ok=1
+  done
+  # The comment in the log section does not say the opposite.
+  assert_file_contains "$ja_t" '<!-- 新しいエントリは、このコメントのすぐ下に追加する（新しいものが上） -->' || ok=1
+  assert_file_contains "$en_t" '<!-- Add new entries right below this comment (newest first) -->' || ok=1
+
+  s="$(section 'Step 6: AUDIT_HISTORY.md への記録')"
+  assert_output_contains "$s" "2 ブロックをひと続きで置く" "the two entries of one run stay together" || ok=1
+  in_order "$s" '   - 上に `kaizen-knowledge-auditor` のログサマリーブロック' '   - その下に `kaizen-learning-auditor` のログサマリーブロック' \
+    "knowledge first, learning second" || ok=1
+  assert_output_contains "$s" "古い順に並んでいる台帳" "a ledger that grew the other way keeps its order" || ok=1
+  assert_output_contains "$s" "下の例外も含めて、位置はこの手順で決まる" "the step wins over the other places that name the position" || ok=1
+
+  # The claim behind that rule: one order can be rotated, whichever it is; a mixed one is refused.
+  if command -v python3 >/dev/null 2>&1; then
+    d="$(mktemp -d)"
+    mkdir -p "$d/meta"
+    ledger_of "$d/meta/newest.md" 2026-12-01 2026-11-01 2026-10-01
+    ledger_of "$d/meta/oldest.md" 2026-10-01 2026-11-01 2026-12-01
+    ledger_of "$d/meta/mixed.md" 2026-12-01 2026-10-01 2026-11-01
+    for f in newest oldest; do
+      out="$(python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-rotate-ledger.py" --file "$d/meta/$f.md" --to 2026-10-01 2>&1)" || true
+      assert_output_contains "$out" "status=dry-run" "$f first can be rotated" || ok=1
+    done
+    out="$(python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-rotate-ledger.py" --file "$d/meta/mixed.md" --to 2026-11-01 2>&1)" || true
+    assert_output_contains "$out" "status=dry-run" "the old entries of this mixed ledger are still one run" || ok=1
+    out="$(python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-rotate-ledger.py" --file "$d/meta/mixed.md" --to 2026-10-01 2>&1)" || true
+    assert_output_contains "$out" "status=refused" "a mixed ledger is refused" || ok=1
+    rm -rf "$d"
+  else
+    echo "  note: python3 not found — the rotation was not run"
+  fi
+
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 9: the number of review criteria ---
+
+test_number_of_criteria() {
+  local test_name="audit: the auditor's six criteria are the five of the guidelines and one more, and the docs say so"
+  echo "--- [$test_name] ---"
+  local ok=0 s n
+
+  # What the guidelines hold, counted.
+  s="$(bash "$EXTRACT" "$TEMPLATES/ja/knowledge/meta/DOCUMENTATION_GUIDELINES.md" '精査の基準')"
+  n="$(printf '%s\n' "$s" | grep -cE '^[0-9]+\. ' || true)"
+  [ "$n" = 5 ] || { echo "  FAIL: the Japanese guidelines list $n criteria (the auditor says 5)"; ok=1; }
+  s="$(bash "$EXTRACT" "$TEMPLATES/en/knowledge/meta/DOCUMENTATION_GUIDELINES.md" 'Review Criteria')"
+  n="$(printf '%s\n' "$s" | grep -cE '^[0-9]+\. ' || true)"
+  [ "$n" = 5 ] || { echo "  FAIL: the English guidelines list $n criteria (the auditor says 5)"; ok=1; }
+
+  # What the auditor holds.
+  s="$(bash "$EXTRACT" "$K_AUDITOR" '3. 各ファイルのスキャン')"
+  n="$(printf '%s\n' "$s" | grep -cE '^[0-9]+\. ' || true)"
+  [ "$n" = 6 ] || { echo "  FAIL: the auditor lists $n criteria (want 6)"; ok=1; }
+  assert_output_contains "$s" "1〜5 は DOCUMENTATION_GUIDELINES.md の「精査の基準」（Review Criteria）の 5 項目、6 はこの定義で足す項目" \
+    "the list says where each criterion comes from" || ok=1
+  s="$(bash "$EXTRACT" "$K_AUDITOR" '1. DOCUMENTATION_GUIDELINES.md を読む')"
+  assert_output_contains "$s" "5 項目" "the first step promises what the file holds" || ok=1
+  assert_output_not_contains "$s" "6項目" "the first step no longer promises six" || ok=1
+
+  assert_file_contains "$KAIZEN_CLI_DIR/docs/DESIGN_PRINCIPLES.md" \
+    'six review criteria (five from `DOCUMENTATION_GUIDELINES.md`, and one of its own: content that is self-evident to an AI model)' || ok=1
+  assert_file_contains "$KAIZEN_CLI_DIR/docs/DESIGN_PRINCIPLES.ja.md" \
+    '6つの精査基準（`DOCUMENTATION_GUIDELINES.md` の 5 つと、エージェントの定義で足す 1 つ — AI モデルにとって自明な内容）' || ok=1
+
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 10: the language of a ledger that is created ---
+
+test_language_of_a_new_ledger() {
+  local test_name="audit: the language of a new ledger is read from the guidelines, then from .lang, then English"
+  echo "--- [$test_name] ---"
+  local ok=0 s
+
+  s="$(section 'Step 6: AUDIT_HISTORY.md への記録')"
+  assert_output_not_contains "$s" "レジストリの言語に合わせる" "the rule that left two answers is gone" || ok=1
+  assert_output_contains "$s" '`knowledge/meta/DOCUMENTATION_GUIDELINES.md` に「精査の基準」の見出しがあれば `ja`、「Review Criteria」の見出しがあれば `en`' \
+    "the first test is a heading, not a judgement" || ok=1
+  assert_output_contains "$s" 'どちらも無ければ `knowledge/.lang` の値、そのファイルも無ければ `en`' "the fallbacks are named" || ok=1
+  assert_output_contains "$s" "既にある台帳の言語は変えない" "the rule is for a new ledger" || ok=1
+  assert_output_contains "$s" "英語の台帳に書くとき" "the Japanese labels of the summary in an English ledger" || ok=1
+  assert_output_contains "$s" '（英語の台帳では `- **outcome**: ...`）' "and the label of the result line" || ok=1
+  assert_file_contains "$TEMPLATES/en/knowledge/meta/AUDIT_HISTORY.md" "with the labels shown here (the auditors write them in Japanese)" || ok=1
+  # The two headings the rule reads are the ones the templates have.
+  assert_file_contains "$TEMPLATES/ja/knowledge/meta/DOCUMENTATION_GUIDELINES.md" "### 精査の基準" || ok=1
+  assert_file_contains "$TEMPLATES/en/knowledge/meta/DOCUMENTATION_GUIDELINES.md" "### Review Criteria" || ok=1
+
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 11: a correction to the lesson of another project ---
+
+test_correction_for_another_project() {
+  local test_name="audit: a correction to another project's lesson is written in the ledger by project id, and that project's /kaizen-update-docs reads it"
+  echo "--- [$test_name] ---"
+  local ok=0 s d out
+  local update="$KAIZEN_CLI_DIR/framework/.claude/commands/kaizen-update-docs.md"
+  local line='- **訂正依頼**: → project `<project-id>` — 「<エントリの見出し>」: <直す内容>（根拠: <knowledge/ のファイルと節>）'
+
+  # The writing side.
+  s="$(section 'Step 6: AUDIT_HISTORY.md への記録')"
+  assert_output_contains "$s" "$line" "the line has one form" || ok=1
+  assert_output_contains "$s" "ミラー（\`knowledge/projects/learnings/\`）は直さない" "the mirror is not the place" || ok=1
+  assert_output_contains "$s" '監査を実行したプロジェクトの `docs/NEXT_STEPS.md` も、追跡先にならない' "nor the project that ran the audit" || ok=1
+  assert_output_contains "$s" "監査を実行したプロジェクト自身の教訓なら" "its own lesson takes the ordinary way" || ok=1
+  assert_output_contains "$s" "同じ依頼が既にあるか" "an open request is not written twice" || ok=1
+  assert_output_contains "$s" "**訂正依頼は採らない**" "a declined request is not written again" || ok=1
+  assert_file_contains "$TEMPLATES/ja/knowledge/meta/AUDIT_HISTORY.md" "$line" || ok=1
+  assert_file_contains "$TEMPLATES/en/knowledge/meta/AUDIT_HISTORY.md" \
+    '- **correction request**: → project `<project-id>` — "<heading of the entry>": <what to correct> (basis: <file and section in knowledge/>)' || ok=1
+
+  # The reading side.
+  s="$(bash "$EXTRACT" "$update" 'Step 2: 作業履歴から更新候補を抽出')"
+  assert_output_contains "$s" "**監査からの訂正依頼**" "the step exists" || ok=1
+  assert_output_contains "$s" "kaizen-search-knowledge.sh\" --max-files 100 --max-lines 100 '→ project \`<project.id>\`'" "the search is written out, with its limits raised" || ok=1
+  assert_output_contains "$s" "監査ログは書き換えない" "the ledger is not edited by the receiver" || ok=1
+  assert_output_contains "$s" '`- **訂正依頼は採らない**: <監査の日付> — <理由>`' "a refusal is kept in the entry" || ok=1
+  assert_output_contains "$s" "| 済み。何もしない |" "a request that was handled is recognized" || ok=1
+  in_order "$s" "**卒業の照合方法**" "**監査からの訂正依頼**" || ok=1
+  s="$(bash "$EXTRACT" "$update" 'Step 3: 更新提案を一括表示')"
+  assert_output_contains "$s" "- **監査からの訂正依頼**: " "the evidence has a line for it" || ok=1
+  assert_output_contains "$s" '対象外（`knowledge/` か `docs/LEARNINGS.md` が無い）' "and a value for a project it does not apply to" || ok=1
+
+  # The claim behind the search: it finds the id and not a longer one, in the
+  # ledger and in meta/archive/, in both languages; the example does not count.
+  d="$(mktemp -d)"
+  mkdir -p "$d/kn/meta/archive" "$d/kn/projects/learnings"
+  printf '# L\n\n## Log\n\n### 2026-12-15 — projects/learnings/\n\n%s\n%s\n\n### 2026-12-01 — projects/learnings/\n\n%s\n' \
+    '- **訂正依頼**: → project `demo` — 「A (2026-01-01)」: 値を直す' \
+    '- **訂正依頼**: → project `demo-two` — 「B」: 別のプロジェクト' \
+    "$line" > "$d/kn/meta/AUDIT_HISTORY.md"
+  printf '# L (archive)\n\n## Log\n\n### 2026-01-10 — projects/learnings/\n\n%s\n' \
+    '- **correction request**: → project `demo` — "C": fix the value' > "$d/kn/meta/archive/AUDIT_HISTORY_2026-01-10-2026-01-10.md"
+  out="$(bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --knowledge "$d/kn" --max-files 100 --max-lines 100 '→ project `demo`' 2>&1)" || true
+  assert_output_contains "$out" '[K] "→ project `demo`": 2 file(s)' "the ledger and the archive, and no distributed file" || ok=1
+  assert_output_contains "$out" "(§ 2026-12-15 — projects/learnings/): - **訂正依頼**: → project \`demo\` — 「A (2026-01-01)」" || ok=1
+  assert_output_contains "$out" "(§ 2026-01-10 — projects/learnings/): - **correction request**" || ok=1
+  assert_output_not_contains "$out" "demo-two" "a longer id is not a hit" || ok=1
+  assert_output_not_contains "$out" "2026-12-01" "the form with the placeholder is not a hit" || ok=1
+  # The line is not a broken reference: the commit of the audit is not blocked by it.
+  if command -v python3 >/dev/null 2>&1; then
+    out="$(python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-check-refs.py" --corpus "$d/kn" 2>&1)" || true
+    assert_output_not_contains "$out" "MISS" "the reference check has nothing to say about it" || ok=1
+  fi
+  rm -rf "$d"
+
+  assert_file_contains "$KAIZEN_CLI_DIR/docs/DESIGN_PRINCIPLES.md" "A correction to a lesson of another project" || ok=1
+  assert_file_contains "$KAIZEN_CLI_DIR/docs/DESIGN_PRINCIPLES.ja.md" "ほかのプロジェクトの教訓への訂正" || ok=1
+  assert_file_contains "$KAIZEN_CLI_DIR/docs/QUICKSTART.md" "a correction to a lesson of another project" || ok=1
+  assert_file_contains "$KAIZEN_CLI_DIR/docs/QUICKSTART.ja.md" "ほかのプロジェクトの教訓への訂正" || ok=1
+
+  record_result "$test_name" "$ok"
+}
+
 echo "=== /kaizen-audit-knowledge flow tests ==="
 echo ""
 
@@ -189,5 +375,9 @@ test_primary_source_check_before_the_report
 test_untaken_proposals_are_tracked
 test_launch_failure_rule
 test_archived_tags_are_still_read
+test_one_place_for_a_new_entry
+test_number_of_criteria
+test_language_of_a_new_ledger
+test_correction_for_another_project
 
 print_results
