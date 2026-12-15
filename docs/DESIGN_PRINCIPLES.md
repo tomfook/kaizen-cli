@@ -219,7 +219,7 @@ Rules are added to `CLAUDE.md` one at a time, each for a good reason, and nothin
 | **Remove** | Its premise is gone (the feature or file no longer exists, another rule contains it) | Propose the removal, listed apart from what "yes" covers |
 | **Keep** | Neither | Leave it as it is |
 
-- **"Detected" means that a violation makes the test fail, not that the rule names a test.** We put 37 violations into copies of this repository and ran the tests each rule named: 30 were detected and 7 were not. Most of the 7 were something *added* that a rule forbids (a search recipe written into another command), because a test that looks for a sentence notices when the sentence goes away, not when its opposite appears somewhere else. A part that is not detected stays in the sentence that is kept.
+- **"Detected" means that a violation makes the test fail, not that the rule names a test.** We put 40 violations into copies of this repository and ran the tests. Of 20 that *added* something a rule forbids (a search recipe written into another command), 8 were not detected; of 20 that removed, reversed, or changed something, 1 was not. Whether the direction is the cause was not isolated, but a test that looks for a sentence has nothing to say about a text added somewhere else, so both directions are tried. A part that is not detected stays in the sentence that is kept.
 - **The marks start a review; they are not a limit.** A rule is not removed because of its size, and a new one is not turned away. A rule that came from a failure is protected for the same reason as failure-based knowledge (see the next section).
 
 ### Knowledge Quality: Accumulation and Pruning
