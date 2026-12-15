@@ -636,6 +636,21 @@ test_call_sites() {
 **検索コマンド自体の失敗**
 EOF
 
+  # A cut [H] list has two answers, and which one depends on what the search
+  # is for: a search that has to read every hit loses hits when its words are
+  # narrowed. The row names both notes of the script and both options.
+  local row7
+  row7="$(grep -F '| 7 | **`head -N` による打ち切り**' "$criteria" || true)"
+  assert_output_contains "$row7" '`the first N of M files`' || ok=1
+  assert_output_contains "$row7" '`more line(s)`' || ok=1
+  assert_output_contains "$row7" "切れたときの対処は、検索の目的で分ける" || ok=1
+  assert_output_contains "$row7" "記述が 1 つ見つかれば足りる検索は、語を絞って再実行する" || ok=1
+  assert_output_contains "$row7" "ヒットした行をすべて読む検索" || ok=1
+  assert_output_contains "$row7" '語を絞らず、`--max-files`・`--max-lines` を上げて再実行する' || ok=1
+  # The notes the row quotes are the ones the script prints.
+  assert_file_contains "$BIN/kaizen-search-knowledge.sh" 'narrow the keywords, or raise --max-files' || ok=1
+  assert_file_contains "$BIN/kaizen-search-knowledge.sh" 'more line(s) (raise --max-lines)' || ok=1
+
   # No caller keeps its own recipe for the same search.
   local hits
   hits="$(grep -rnF -e '"$(readlink -f knowledge)/"' -e '"$(readlink -f knowledge)" --exclude-dir' "$FW" || true)"
