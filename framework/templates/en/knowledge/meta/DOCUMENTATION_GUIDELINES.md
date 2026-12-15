@@ -227,11 +227,13 @@ When editing or adding `knowledge/` files:
 
 ### CLAUDE.md Size Rules
 
+Both lines and bytes count, and the heavier one decides (a line count does not show the size of a file of a few very long lines).
+
 | Threshold | Action |
 |-----------|--------|
-| **Under 200 lines** | Normal |
-| **200-300 lines** | Consider moving details to docs/ |
-| **Over 300 lines** | Must move details to docs/. CLAUDE.md should contain references only (the lines that state a rule for every session stay — a file in docs/ is not read at the start of a session just because it is there) |
+| **Under 200 lines and under 12,000 bytes** | Normal |
+| **200-300 lines or 12,000-18,000 bytes** | Review the rules one by one (shorten, remove, keep) and consider moving details to docs/ |
+| **Over 300 lines or over 18,000 bytes** | Must move details to docs/. CLAUDE.md should contain references only (the lines that state a rule for every session stay — a file in docs/ is not read at the start of a session just because it is there) |
 
 ### Document Role Boundaries
 
@@ -373,4 +375,4 @@ The "Inventory Log" section of `docs/LEARNINGS.md` keeps one line per day an inv
 
 ---
 
-**Last updated**: 2026-12-13
+**Last updated**: 2026-12-15
