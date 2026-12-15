@@ -248,6 +248,56 @@ test_split_and_rotation_steps() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 8: a section rewritten by a script is read back like one rewritten by Edit ---
+# The condition used to name Edit only. A section rewritten by a script matched
+# the other check alone (read the diff), and a diff shows the changed lines and
+# a few around them: an old rule left elsewhere in the section stays unseen.
+
+test_reread_covers_scripts() {
+  local test_name="editing skill: the re-read of a rewritten section covers scripts and Bash, and a diff does not stand in for it"
+  echo "--- [$test_name] ---"
+  local ok=0 s repo out
+  local new_h='Edit・スクリプト・Bash で既存の節を書き換えたら、節全体を抽出して読み返す'
+
+  # The skeleton: the condition, the command, and what does not replace the re-read.
+  s="$(bash "$EXTRACT" "$SKILL" "$new_h" 2>/dev/null)" || { echo "  FAIL: SKILL.md has no section '$new_h'"; ok=1; }
+  assert_output_contains "$s" "kaizen-extract-section.sh\" <file> '<見出し名>'" || ok=1
+  assert_output_contains "$s" "置換範囲の外に旧本文が残る" || ok=1
+  assert_output_contains "$s" '`git diff` に出るのも、変えた行とその前後だけ' "the reason does not rest on old_string alone" || ok=1
+  assert_output_contains "$s" "残した文が、変えた文と食い違っていないこと" "what the re-read looks for" || ok=1
+  assert_output_contains "$s" '**禁止**: 読み返しを、行範囲の表示（`sed -n`、その場の `awk`、行を指定した Read）で代えること' || ok=1
+  assert_output_contains "$s" "最初の見出しより前の行" "the one part that cannot be extracted" || ok=1
+
+  # The diff stays a check of its own, and says what it does not show.
+  s="$(bash "$EXTRACT" "$SKILL" 'スクリプトで書き換えたら、差分を読む' 2>/dev/null)" || { echo "  FAIL: SKILL.md has no section on reading the diff"; ok=1; }
+  assert_output_contains "$s" '`git diff` を読む' || ok=1
+  assert_output_contains "$s" "上の抽出の代わりにはならない" || ok=1
+
+  # The supporting file that a script writer reads gives both checks, and the scope.
+  s="$(bash "$EXTRACT" "$SKILL_DIR/FILE_OPERATIONS.md" 'Bash・スクリプトで書いたあとの Edit' 2>/dev/null)" || { echo "  FAIL: FILE_OPERATIONS.md has no section on writing with a script"; ok=1; }
+  assert_output_contains "$s" "片方で、もう片方を代えない" || ok=1
+  assert_output_contains "$s" '**`git diff`**: 何が変わったか' || ok=1
+  assert_output_contains "$s" "変わらずに残ったものが、変えたものと食い違っていないか" || ok=1
+  assert_output_contains "$s" "対象は、既存の行を書き換えた・消した節である" "the same scope as Step 4 of /kaizen-update-docs" || ok=1
+  assert_output_contains "$s" 'まだ追跡されていない新しいファイルは `git diff` に出ない' || ok=1
+  # Deleting lines by range is a rewrite as well: it does not end at the diff.
+  s="$(bash "$EXTRACT" "$SKILL_DIR/FILE_OPERATIONS.md" 'Edit の `old_string` は打ち直さずコピーする' 2>/dev/null)" || ok=1
+  assert_output_contains "$s" '消したあとで `git diff` を読み、節を抽出して読み返す' || ok=1
+
+  # What the text says about git, in a throwaway repository: a new file is not
+  # in the diff, and nothing says so.
+  repo="$(mktemp -d)"
+  git -C "$repo" init -q
+  printf 'text\n' > "$repo/new.md"
+  out="$(git -C "$repo" diff 2>&1)" || { echo "  FAIL: git diff failed in the throwaway repository"; ok=1; }
+  [ -z "$out" ] || { echo "  FAIL: git diff prints something for an untracked file: $out"; ok=1; }
+  out="$(git -C "$repo" status --short)"
+  assert_output_contains "$out" "?? new.md" "the file is there, and untracked" || ok=1
+  rm -rf "$repo"
+
+  record_result "$test_name" "$ok"
+}
+
 echo "=== kaizen-editing-knowledge skill structure tests ==="
 echo ""
 
@@ -258,5 +308,6 @@ test_moved_sections_are_reachable
 test_no_recursive_grep_recipe
 test_new_checks_are_present
 test_split_and_rotation_steps
+test_reread_covers_scripts
 
 print_results
