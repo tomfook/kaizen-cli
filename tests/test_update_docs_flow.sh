@@ -377,7 +377,7 @@ test_rerun_and_numbers() {
   assert_output_contains "$step2" \
     "選択肢と別枠の項目には、測っていない件数・サイズ・削減量を書かない（「実測して報告する」と書く）" || ok=1
   # The one estimate the template keeps is labeled as one.
-  assert_output_contains "$(template)" "**更新後の予想行数**: XXX行（予想。確定値は Step 4 の最後の実行で取る）" || ok=1
+  assert_output_contains "$(template)" "**更新後の予想サイズ**: XXX行 / XXXバイト（予想。確定値は Step 4 の最後の実行で取る）" || ok=1
 
   teardown_test_env
   record_result "$test_name" "$ok"
@@ -1099,6 +1099,70 @@ test_reread_and_narrowed_scope() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 18: the rules of CLAUDE.md have a way out ---
+# A rule is added to CLAUDE.md one at a time and is never asked about again. The
+# review starts at a mark on either axis; which of the three states applies has
+# to follow from the text of the command alone, because a change to the
+# guidelines template does not reach an existing knowledge directory.
+test_claude_md_rules_review() {
+  local test_name="CLAUDE.md review: shorten, remove and keep follow from the command, the rule itself stays, and a removal is not part of yes"
+  setup_test_env "$test_name"
+  local ok=0 step1 step2 review step3 tpl apart manage lang f mark
+  step1="$(section 'Step 1: 現状把握')"
+  step2="$(section 'Step 2: 作業履歴から更新候補を抽出')"
+  step3="$(section 'Step 3: 更新提案を一括表示')"
+  tpl="$(template)"
+
+  # When it starts: either axis, at either level.
+  assert_output_contains "$step1" '`consider`（200 行以上、または 12,000 バイト以上）と `over`（300 行超、または 18,000 バイト超）は、行数とバイトの重い方で決まり' || ok=1
+  assert_output_contains "$step1" 'どちらの回も、Step 2 の「`CLAUDE.md` の見直し」を行い' || ok=1
+
+  # The three states, each with its condition and its action.
+  review="$(awk '/^\*\*`CLAUDE.md` の見直し\*\*/ { on = 1 } /^\*\*PROJECT_SUMMARY.md 専用チェック/ { on = 0 } on' <<<"$step2")"
+  assert_output_contains "$review" '（`claude_md=` が `consider` か `over` の回は必ず。`ok` の回は不要）' || ok=1
+  assert_output_contains "$review" '| **縮める** | テスト・lint・スクリプトが、その規則への違反を検出している | 規則の本文（何をする・しないか）と、詳細への参照だけを残す。' || ok=1
+  assert_output_contains "$review" '| **外す** | 前提が無くなった（対象の機能・ファイルが無い、別の規則に含まれた） | 削除を、Step 3 の別枠の項目で提案する |' || ok=1
+  assert_output_contains "$review" '| **残す** | 上のどちらでもない | 変えない |' || ok=1
+
+  # "Detected" is a fact about the test, and what is not detected stays written.
+  assert_output_contains "$review" '違反を 1 つ入れるとテストが落ちるかで決める' || ok=1
+  assert_output_contains "$review" '「テストで強制」と書いてあることや、テストの名前では決めない' || ok=1
+  assert_output_contains "$review" '**検出されない部分（「〜を書かない」のような禁止に多い）は、残す文に入れる**' || ok=1
+  assert_output_contains "$review" '「詳細は〜を参照」だけの行は、規則を運ばない' || ok=1
+  assert_output_contains "$review" '参照先に `docs/LEARNINGS.md` のエントリを使わない（棚卸しで消える）' || ok=1
+
+  # A mark, not a limit.
+  assert_output_contains "$review" '目安は、見直しのきっかけであって上限ではない。サイズだけを理由に、規則を外さない。新しい規則を書くのも見送らない。' || ok=1
+  assert_output_contains "$review" '分からなければ全件を見る' "a later run narrows the review only from a known commit" || ok=1
+
+  # The proposal: both numbers, the evidence, and the removal under a letter.
+  assert_output_contains "$tpl" '**現在のサイズ**: XXX行 / XXXバイト、判定 [ok / consider by … / over by …]' || ok=1
+  assert_output_contains "$tpl" '- **`CLAUDE.md` の見直し**: [規則 N 件: 縮める N / 外す N / 残す N。' || ok=1
+  apart="$(awk '/^### 別枠の項目/ { on = 1; next } /^### / { on = 0 } on' <<<"$tpl")"
+  assert_output_contains "$apart" '`CLAUDE.md` の規則を外す: [規則（無くなった前提）] | 外すと、次のセッションから効かなくなる | 規則を残す |' || ok=1
+  assert_output_contains "$step3" '**`CLAUDE.md` の規則を外すことも「はい」に含めない**' || ok=1
+
+  # The marks are written out in the command, and are those of the script and
+  # of the guidelines in both languages.
+  manage="$(section 'docs/ 推奨構成・CLAUDE.md 管理ルール')"
+  for mark in '200行未満' '12,000バイト未満' '300行' '18,000バイト'; do
+    assert_output_contains "$manage" "$mark" || ok=1
+  done
+  f="$KAIZEN_CLI_DIR/framework/bin/kaizen-docs-inventory.sh"
+  for mark in 'CLAUDE_CONSIDER=200' 'CLAUDE_MUST=300' 'CLAUDE_CONSIDER_BYTES=12000' 'CLAUDE_MUST_BYTES=18000'; do
+    assert_file_contains "$f" "$mark" || ok=1
+  done
+  f="$KAIZEN_CLI_DIR/framework/templates/ja/knowledge/meta/DOCUMENTATION_GUIDELINES.md"
+  assert_file_contains "$f" '| **200行未満 かつ 12,000バイト未満** |' || ok=1
+  assert_file_contains "$f" '| **300行超 または 18,000バイト超** |' || ok=1
+  f="$KAIZEN_CLI_DIR/framework/templates/en/knowledge/meta/DOCUMENTATION_GUIDELINES.md"
+  assert_file_contains "$f" '| **Under 200 lines and under 12,000 bytes** |' || ok=1
+  assert_file_contains "$f" '| **Over 300 lines or over 18,000 bytes** |' || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Run ---
 echo "=== /kaizen-update-docs: approval range, commit step, completion checklist ==="
 test_scope_in_template
@@ -1118,4 +1182,5 @@ test_reread_in_step4
 test_record_point
 test_skipped_substitute
 test_reread_and_narrowed_scope
+test_claude_md_rules_review
 print_results

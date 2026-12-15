@@ -70,7 +70,7 @@ test_reading_totals() {
   rc_is 0 || ok=1
   has "[kaizen-docs-inventory]" || ok=1
   has "claude_md=10 line(s), " || ok=1
-  has "; ok (190 line(s) below 200)" || ok=1
+  has "; ok (190 line(s) below 200, " || ok=1
   has "doc: 5 line(s), " || ok=1
   has " byte(s) docs/GUIDE.md" || ok=1
   has "doc: 3 line(s), 31 byte(s) docs/NOTES.md" "a last line without a newline is a line" || ok=1
@@ -110,36 +110,96 @@ test_reading_totals() {
 }
 
 # --- Test 2: the CLAUDE.md marks ---
+
+# bytes_file <path> <bytes> — one line of exactly <bytes> bytes, newline included
+bytes_file() {
+  awk -v n="$2" 'BEGIN { for (i = 1; i < n; i++) printf "x"; print "" }' > "$1"
+}
+
 test_claude_md_marks() {
-  local test_name="docs inventory: CLAUDE.md is read against the 200 / 300 line marks"
+  local test_name="docs inventory: CLAUDE.md is read against its line marks and its byte marks, and the heavier axis is named"
   setup_test_env "$test_name"
   local ok=0 p="$TEST_HOME/proj"
   mkdir -p "$p"
 
+  # Lines alone (the fixture lines are short).
   lines_file "$p/CLAUDE.md" 199
   run_doc --project "$p"
   rc_is 0 || ok=1
   has "claude_md=199 line(s), " || ok=1
-  has "; ok (1 line(s) below 200)" || ok=1
+  has "; ok (1 line(s) below 200, " || ok=1
 
   lines_file "$p/CLAUDE.md" 200
   run_doc --project "$p"
   rc_is 0 "200 lines is a suggestion, not a defect" || ok=1
-  has "; consider (200 or more" || ok=1
-  has "100 line(s) left before 300" || ok=1
+  has "; consider by lines (200 line(s) or more, 100 line(s) left before 300 " || ok=1
   has "status=ok" || ok=1
 
   lines_file "$p/CLAUDE.md" 300
   run_doc --project "$p"
   rc_is 0 || ok=1
-  has "; consider (" || ok=1
-  has "0 line(s) left before 300" || ok=1
+  has "; consider by lines (200 line(s) or more, 0 line(s) left before 300 " || ok=1
 
   lines_file "$p/CLAUDE.md" 301
   run_doc --project "$p"
   rc_is 1 || ok=1
-  has "; over (1 line(s) past 300" || ok=1
+  has "; over by lines (1 line(s) past 300 " || ok=1
   has "status=attention" || ok=1
+
+  # Bytes alone: one line, so the line count is far inside its marks. This is
+  # the file a line count passes at any size.
+  bytes_file "$p/CLAUDE.md" 11999
+  run_doc --project "$p"
+  rc_is 0 || ok=1
+  has "claude_md=1 line(s), 11999 byte(s); ok (199 line(s) below 200, 1 byte(s) below 12000)" || ok=1
+
+  bytes_file "$p/CLAUDE.md" 12000
+  run_doc --project "$p"
+  rc_is 0 "12000 bytes is a suggestion, not a defect" || ok=1
+  has "claude_md=1 line(s), 12000 byte(s); consider by bytes (12000 byte(s) or more, 6000 byte(s) left before 18000 " || ok=1
+  hasnt "; ok (" "a file past a byte mark is not ok" || ok=1
+  has "status=ok" || ok=1
+
+  bytes_file "$p/CLAUDE.md" 18000
+  run_doc --project "$p"
+  rc_is 0 || ok=1
+  has "; consider by bytes (12000 byte(s) or more, 0 byte(s) left before 18000 " || ok=1
+
+  bytes_file "$p/CLAUDE.md" 18001
+  run_doc --project "$p"
+  rc_is 1 || ok=1
+  has "claude_md=1 line(s), 18001 byte(s); over by bytes (1 byte(s) past 18000 " || ok=1
+  has "status=attention" || ok=1
+
+  # Both axes: the heavier one decides, and only the axes at that level are named.
+  bytes_file "$TEST_HOME/long" 12000; lines_file "$TEST_HOME/short" 199
+  cat "$TEST_HOME/long" "$TEST_HOME/short" > "$p/CLAUDE.md"
+  run_doc --project "$p"
+  has "; consider by lines and bytes (200 line(s) or more, 100 line(s) left before 300; 12000 byte(s) or more, " || ok=1
+  bytes_file "$TEST_HOME/long" 18001; lines_file "$TEST_HOME/short" 199
+  cat "$TEST_HOME/long" "$TEST_HOME/short" > "$p/CLAUDE.md"
+  run_doc --project "$p"
+  rc_is 1 "lines at 'consider' do not soften bytes at 'over'" || ok=1
+  has "claude_md=200 line(s), " || ok=1
+  has "; over by bytes (" || ok=1
+  bytes_file "$TEST_HOME/long" 18001; lines_file "$TEST_HOME/short" 300
+  cat "$TEST_HOME/long" "$TEST_HOME/short" > "$p/CLAUDE.md"
+  run_doc --project "$p"
+  rc_is 1 || ok=1
+  has "; over by lines and bytes (1 line(s) past 300; " || ok=1
+
+  # The size could not be taken: not judged, never ok.
+  local shim="$TEST_HOME/shim"
+  mkdir -p "$shim"
+  printf '#!/bin/sh\nexit 1\n' > "$shim/wc"
+  chmod +x "$shim/wc"
+  lines_file "$p/CLAUDE.md" 10
+  DOC_RC=0
+  DOC_OUT=$(PATH="$shim:$PATH" bash "$DOCS_INV" --project "$p" 2>&1) || DOC_RC=$?
+  rc_is 3 || ok=1
+  has "unread: CLAUDE.md" || ok=1
+  hasnt "claude_md=" "a size that could not be taken has no verdict" || ok=1
+  has "status=incomplete" || ok=1
 
   teardown_test_env
   record_result "$test_name" "$ok"

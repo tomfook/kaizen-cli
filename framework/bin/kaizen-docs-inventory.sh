@@ -19,8 +19,9 @@
 # same thing are for the reader to decide after reading.
 #
 # What is measured here, and what is not:
-#   - CLAUDE.md               lines and bytes, against the 200 / 300 line marks
-#                             of DOCUMENTATION_GUIDELINES.md
+#   - CLAUDE.md               lines and bytes, each against its own two marks
+#                             (200 / 300 lines, 12000 / 18000 bytes); the
+#                             heavier of the two axes decides, and is named
 #   - docs/*.md               lines and bytes of each file, and the total — the
 #                             denominator for "what was read". Subdirectories
 #                             are summed per directory, not listed per file.
@@ -37,7 +38,8 @@
 # Output: a [kaizen-docs-inventory] block, then the [kaizen-learnings-inventory]
 # block.
 #   project=<absolute path>
-#   claude_md=<n> line(s), <b> byte(s); <ok | consider | over> (<detail>)
+#   claude_md=<n> line(s), <b> byte(s); ok (<detail>)
+#   claude_md=<n> line(s), <b> byte(s); <consider | over> by <lines | bytes | lines and bytes> (<detail>)
 #   claude_md=absent
 #   doc: <n> line(s), <b> byte(s) docs/<file>.md
 #   docs=<n> file(s), <m> line(s) directly under docs/ | absent
@@ -80,8 +82,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LEARNINGS_INV="$SCRIPT_DIR/kaizen-learnings-inventory.sh"
 CHECK_REFS="$SCRIPT_DIR/kaizen-check-refs.py"
 
+# The marks for CLAUDE.md. It is loaded in full at the start of every session, so
+# the marks are about what each session pays, not about what fits in one read
+# (that is what the 60KB / 100KB of kaizen-check-knowledge.sh are for). The byte
+# marks are the line marks at 60 bytes a line, a little above the 42-56 of a
+# CLAUDE.md with one short statement per line: a file of a few very long lines
+# passes a line count at any size.
 CLAUDE_CONSIDER=200
 CLAUDE_MUST=300
+CLAUDE_CONSIDER_BYTES=12000
+CLAUDE_MUST_BYTES=18000
 
 usage() {
     cat >&2 <<'EOF'
@@ -155,20 +165,39 @@ READ_FILES=0
 READ_LINES=0
 if [ ! -e "CLAUDE.md" ]; then
     echo "claude_md=absent"
-elif ! n="$(count_lines "CLAUDE.md")" || [ -z "$n" ]; then
+elif ! n="$(count_lines "CLAUDE.md")" || [ -z "$n" ] \
+    || ! b="$(count_bytes "CLAUDE.md")" || [ -z "$b" ]; then
+    # Without both numbers the size is not judged: "ok" on one axis is not ok.
     echo "unread: CLAUDE.md"
     INCOMPLETE=1
 else
-    b="$(count_bytes "CLAUDE.md")"
-    if [ "$n" -gt "$CLAUDE_MUST" ]; then
-        detail="over ($((n - CLAUDE_MUST)) line(s) past $CLAUDE_MUST — move details to docs/ and keep references here)"
-        ATTENTION=1
-    elif [ "$n" -ge "$CLAUDE_CONSIDER" ]; then
-        detail="consider ($CLAUDE_CONSIDER or more — consider moving details to docs/; $((CLAUDE_MUST - n)) line(s) left before $CLAUDE_MUST)"
-    else
-        detail="ok ($((CLAUDE_CONSIDER - n)) line(s) below $CLAUDE_CONSIDER)"
-    fi
-    echo "claude_md=$n line(s), ${b:-?} byte(s); $detail"
+    over_l=0; over_b=0; near_l=0; near_b=0
+    [ "$n" -gt "$CLAUDE_MUST" ] && over_l=1
+    [ "$b" -gt "$CLAUDE_MUST_BYTES" ] && over_b=1
+    [ "$n" -ge "$CLAUDE_CONSIDER" ] && near_l=1
+    [ "$b" -ge "$CLAUDE_CONSIDER_BYTES" ] && near_b=1
+    past_l="$((n - CLAUDE_MUST)) line(s) past $CLAUDE_MUST"
+    past_b="$((b - CLAUDE_MUST_BYTES)) byte(s) past $CLAUDE_MUST_BYTES"
+    left_l="$CLAUDE_CONSIDER line(s) or more, $((CLAUDE_MUST - n)) line(s) left before $CLAUDE_MUST"
+    left_b="$CLAUDE_CONSIDER_BYTES byte(s) or more, $((CLAUDE_MUST_BYTES - b)) byte(s) left before $CLAUDE_MUST_BYTES"
+    case "$over_l$over_b" in
+        11) detail="over by lines and bytes ($past_l; $past_b" ;;
+        10) detail="over by lines ($past_l" ;;
+        01) detail="over by bytes ($past_b" ;;
+        *)
+            case "$near_l$near_b" in
+                11) detail="consider by lines and bytes ($left_l; $left_b" ;;
+                10) detail="consider by lines ($left_l" ;;
+                01) detail="consider by bytes ($left_b" ;;
+                *) detail="ok ($((CLAUDE_CONSIDER - n)) line(s) below $CLAUDE_CONSIDER, $((CLAUDE_CONSIDER_BYTES - b)) byte(s) below $CLAUDE_CONSIDER_BYTES" ;;
+            esac ;;
+    esac
+    case "$detail" in
+        over*) detail="$detail — move details to docs/ and keep each rule and a reference here)"; ATTENTION=1 ;;
+        consider*) detail="$detail — consider moving details to docs/)" ;;
+        *) detail="$detail)" ;;
+    esac
+    echo "claude_md=$n line(s), $b byte(s); $detail"
     READ_FILES=$((READ_FILES + 1))
     READ_LINES=$((READ_LINES + n))
 fi
