@@ -34,6 +34,7 @@ Usage:
   --pending    direction 6: this change settled a point that was open. Lists
                the lines of docs/ and CLAUDE.md with a waiting-state word.
   --max        lines listed per direction (default 25); the rest is counted.
+               The rewritten: and other_changed: rows are never folded.
 
 What counts as what:
   changed files    `git diff --name-status -M <base>` below <root>, plus the
@@ -74,8 +75,35 @@ Directions (d1 … d7):
       and line-number references (`x.py:123`, `x.py#L123`, `x.py L123`)
       whose target is gone, shorter than the number, or changed in this run.
 
+What is left to read (not a direction: no row below is a finding, so fired=,
+status= and the exit code do not depend on it). An old sentence that stayed in
+a section whose other sentences changed is neither a heading nor a reference;
+only reading the section finds it. The script says which sections those are, so
+that the list does not come from the memory of whoever made the edit. Whether
+a section was read is not something it can tell.
+  rewritten:       a section, in any changed *.md that has an old version, that
+                   lost a line — removed, replaced, or handed over by a heading
+                   that is gone. Sections are flat (up to the next heading of
+                   any level), as kaizen-extract-section.sh prints them. A
+                   section that only gained lines is counted, not listed, and
+                   one that consists of new lines only, or is gone as a whole,
+                   has nothing to compare with: the diff shows all of it.
+                   Blank lines do not count.
+  other_changed:   the other changed files that still exist: not Markdown, or
+                   new. They have no section to compare; the diff is what there
+                   is to read.
+  untracked:       files git neither tracks nor ignores. `git diff` does not
+                   show them. Which of them this session wrote is not something
+                   the script can tell (a data file that was always there is in
+                   the list too), so they are counted apart. Symlinks are left
+                   out: what they point at is not a file of this project.
+
 Output: a [kaizen-ref-grep] block.
   changed= / changed:      what the run started from
+  rewritten= / rewritten:  sections to read back whole: first line, lines lost
+                           and gained, size of the text in bytes
+  other_changed= / other_changed:  files to read in the diff
+  untracked= / untracked:  files to Read, if this session wrote them
   gone= / gone:            what d1 searched for
   d<N>=<n> hit(s) | none (<why>) | not-run (<why>) | not-judged (<why>)
   d<N>: <file>:<line>: [<what>] <text>
@@ -140,6 +168,7 @@ SYMBOLS = (
      re.compile(r'^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?|class)\s+([A-Za-z_$][\w$]*)')),
 )
 SYMBOL_GLOBS = ['*' + ext for exts, _ in SYMBOLS for ext in exts]
+HUNK = re.compile(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@', re.M)
 SYMBOL_MIN = 3   # shorter names match everywhere
 
 
@@ -222,6 +251,52 @@ class Doc:
             end = self.heads[k + 1][0] - 1 if k + 1 < len(self.heads) else len(self.lines)
             out.append((title, n + 1, end))
         return out
+
+    def blocks(self):
+        """[(title or None, first line, last line)] — the sections with their heading
+        line, after the part before the first heading (title None) when there is one."""
+        out = [(title, a - 1, b) for title, a, b in self.sections()]
+        end = out[0][1] - 1 if out else len(self.lines)
+        if any(l.strip() for l in self.lines[:end]):
+            out.insert(0, (None, 1, end))
+        return out
+
+
+def rewritten_blocks(old, new, hunks):
+    """Which blocks of new lost a line of old. hunks: [(old start, old count,
+    new start, new count)] as `diff -U0` gives them.
+
+    A lost line is charged to where the rest of its old block went: the blocks
+    that hold the nearest surviving line before it and after it. The position
+    of the hunk alone does not say that — a line deleted at the end of a section
+    and one deleted at the start of the next leave the same gap.
+    Returns ([(title, first, last, lost, gained)], number of blocks that only gained)."""
+    lost, gained, to_new = set(), set(), {}
+    shift, pos = 0, 1
+    for a, n, c, m in hunks + [(len(old.lines), 0, 0, 0)]:
+        first = a if n else a + 1     # with a count of 0, git names the line before the gap
+        for k in range(pos, min(first, len(old.lines) + 1)):
+            to_new[k] = k + shift
+        lost.update(k for k in range(first, first + n) if old.lines[k - 1].strip())
+        gained.update(k for k in range(c, c + m) if new.lines[k - 1].strip())
+        pos, shift = first + n, shift + m - n
+    blocks = new.blocks()
+    owner = {k: i for i, (_, a, b) in enumerate(blocks) for k in range(a, b + 1)}
+    charged = Counter()
+    for _, a, b in old.blocks():
+        alive = [k for k in range(a, b + 1) if k in to_new and old.lines[k - 1].strip()]
+        for k in (k for k in range(a, b + 1) if k in lost):
+            near = [x for x in alive if x < k][-1:] + [x for x in alive if x > k][:1]
+            for i in {owner[to_new[x]] for x in near}:
+                charged[i] += 1
+    rows, grew = [], 0
+    for i, (title, a, b) in enumerate(blocks):
+        plus = sum(1 for k in range(a, b + 1) if k in gained)
+        if charged[i]:
+            rows.append((title, a, b, charged[i], plus))
+        elif plus:
+            grew += 1
+    return rows, grew
 
 
 def clean_title(title):
@@ -397,6 +472,8 @@ class Run:
                     break
         known = {c[0] for c in changed}
         out = self.git.run('ls-files', '--others', '--exclude-standard', '-z') or ''
+        self.untracked = [p for p in out.split('\0') if p and not p.endswith('/') and not self.excluded(p)
+                          and not (self.root / p).is_symlink()]
         self.untracked_docs = [p for p in out.split('\0') if p and self.is_project_doc(p)]
         for p in self.untracked_docs:
             if p not in known:
@@ -441,6 +518,63 @@ class Run:
                     self.corpus.append(Doc(self.cr, shown, text, path))
                     n += 1
                 self.memory_line = 'memory=%d file(s)' % n
+
+    # -- what is left to read -----------------------------------------------------
+    DIFF = ('diff', '--no-color', '--no-ext-diff', '--no-textconv', '-M', '--relative')
+
+    def say_rewritten(self, pairs):
+        rows, grew, total = [], 0, 0
+        for rel, st, old, new, old_rel in pairs:
+            if old is None or new is None:
+                continue
+            out = self.git.run(*(self.DIFF + ('--text', '-U0', '--inter-hunk-context=0', self.base, '--')
+                                 + ((old_rel, rel) if old_rel else (rel,))))
+            if out is None:
+                continue        # in git_failed:
+            hunks = [(int(a), int(n or 1), int(c), int(m or 1)) for a, n, c, m in HUNK.findall(out)]
+            found, more = rewritten_blocks(old, new, hunks)
+            grew += more
+            titles = Counter(t for _, _, t in new.heads)
+            raw = new.text.split('\n')
+            for title, a, b, minus, plus in found:
+                body = '\n'.join(raw[a - 1 if title is None else a:b]) + ('\n' if b < len(raw) else '')
+                size = len(body.encode('utf-8'))
+                total += size
+                what = '(before the first heading)' if title is None else '§ ' + title
+                note = ('; %d headings with this text: Read the file' % titles[title]
+                        if title is not None and titles[title] > 1 else '')
+                rows.append('rewritten: %s %s (line %d, -%d +%d, %d B%s)' % (rel, what, a, minus, plus, size, note))
+        self.say("rewritten=%d section(s), %d B (%d more section(s) only gained lines)" % (len(rows), total, grew))
+        for r in rows:
+            self.say(r)
+
+    def say_other_changed(self):
+        counts = {}
+        if not self.zero_commit:
+            tok = (self.git.run(*(self.DIFF + ('--numstat', '-z', self.base, '--', '.'))) or '').split('\0')
+            i = 0
+            while i < len(tok) and tok[i]:
+                plus, minus, name = tok[i].split('\t', 2)
+                if not name and i + 2 < len(tok):       # a rename: the two names follow
+                    name, i = tok[i + 2], i + 2
+                counts[name] = 'binary' if plus == '-' else '-%s +%s' % (minus, plus)
+                i += 1
+        untracked = set(self.untracked) | set(self.untracked_docs)
+        rows = []
+        for rel, st, _ in self.changed:
+            if st == 'D' or rel in untracked or (rel.endswith('.md') and st != 'A'):
+                continue
+            rows.append('other_changed: %s (%s)' % (rel, ', '.join(
+                x for x in ('new' if st == 'A' else '', counts.get(rel, '')) if x) or 'changed'))
+        self.say("other_changed=%d file(s)" % len(rows))
+        for r in rows:
+            self.say(r)
+        self.say("untracked=%d file(s)%s" % (len(self.untracked), '' if not self.untracked else
+                                             ' (git diff does not show them: Read the ones this session wrote)'))
+        for rel in self.untracked[:self.opt['max']]:
+            self.say("untracked: %s" % rel)
+        if len(self.untracked) > self.opt['max']:
+            self.say("untracked_more=%d (raise --max to list them)" % (len(self.untracked) - self.opt['max']))
 
     # -- searches --------------------------------------------------------------
     def title_hits(self, title, what, owner=None, owner_names=(), skip=None):
@@ -590,6 +724,9 @@ class Run:
                 if text is not None:
                     old = Doc(cr, old_rel or rel, text)
             pairs.append((rel, st, old, new, old_rel))
+
+        self.say_rewritten(pairs)
+        self.say_other_changed()
 
         # ---- d1: the referenced side changed
         gone = []      # printable

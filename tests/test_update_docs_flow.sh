@@ -635,7 +635,7 @@ test_memory_rule_stays_read() {
 test_reread_in_step4() {
   local test_name="Step 4: a section that was partly rewritten is extracted and read back, and the final report says so"
   setup_test_env "$test_name"
-  local ok=0 step4 rules d="$KAIZEN_CLI_DIR/docs"
+  local ok=0 step4 rules k d="$KAIZEN_CLI_DIR/docs"
   step4="$(section 'Step 4: 承認後に更新実行')"
   rules="$(section '参照チェックの読み方')"
 
@@ -652,9 +652,32 @@ test_reread_in_step4() {
   assert_output_contains "$step4" "行範囲の表示で代えない" || ok=1
   assert_output_contains "$step4" "空の出力を「節が空だった」と読まない" || ok=1
 
-  # The report line is always written, and tells three states apart.
+  # What to read comes from the script, not from the memory of whoever made the edit.
+  assert_output_contains "$step4" "**対象は、記憶で挙げず、スクリプトの一覧から取る**" || ok=1
+  assert_output_contains "$step4" "\`rewritten:\` の行の節を、すべて読む" || ok=1
+  assert_output_contains "$step4" "\`other_changed:\` の行（Markdown でないファイルと、新しいファイル）は" || ok=1
+  assert_output_contains "$step4" "読んだかどうかは、スクリプトには分からない" || ok=1
+  assert_output_contains "$step4" "今回の作業で作ったものだけを選んで Read する（\`rewritten\` と \`other_changed\` の件数には入らない）" || ok=1
+  # The heading is copied from the row, not chosen again, and the two rows that cannot be extracted have a way.
+  assert_output_contains "$step4" "見出し名は、\`rewritten:\` の行の \`§\` のあとから、末尾の \`(line …)\` の手前までを、そのまま渡す" || ok=1
+  assert_output_contains "$step4" "\`(before the first heading)\` の行" || ok=1
+  assert_output_contains "$step4" "\`Read the file\` と出る" || ok=1
+  # What counts as read: not a filtered view, not the diff, not the text of before the last edit.
+  assert_output_contains "$step4" "**全文を読んだと数えるのは、節の最後までが、切れずに出た回だけである**" || ok=1
+  assert_output_contains "$step4" "\`head\`・\`tail\`・\`grep\`・\`cut\` を通した出力" || ok=1
+  assert_output_contains "$step4" "読んだあとでもう一度書き換えた節は、読み直す" || ok=1
+  assert_output_contains "$step4" "出力が途中で切れる長い節は、ファイル全体を Read で最後まで読む" || ok=1
+  assert_output_contains "$step4" "下で禁じる行範囲の表示には当たらない" "reading a long file on to its end is not a view by line range" || ok=1
+
+  # The report line is always written, and holds what was read against the count of the script.
   assert_output_contains "$step4" \
-    "最後の報告に 1 行で書く: \`読み返した節: <ファイル § 見出し、… / 対象なし> — 読み返さなかった節: <ファイル § 見出し（理由）、… / なし>\`" || ok=1
+    "最後の報告に 1 行で書く: \`読み返した節: rewritten <N> 件のうち、全文を読んだ <M> 件 — 読み返さなかった節: <ファイル § 見出し（理由）、… / なし>。差分を読んだファイル: other_changed <N> 件のうち <M> 件 — 読まなかったファイル: <ファイル（理由）、… / なし>。今回作った未追跡のファイル: <Read したファイル、… / なし>\`" || ok=1
+  assert_output_contains "$step4" "件数の差は、読まなかったものとして挙げた数と一致する" || ok=1
+  assert_output_contains "$step4" "\`rewritten\` の件数の代わりに \`一覧なし\` と書く" || ok=1
+  # Every name the step and the checklist use is printed by the script.
+  for k in "rewritten=" "rewritten: " "other_changed=" "other_changed: " "(before the first heading)" ": Read the file" "untracked=" "untracked: "; do
+    assert_file_contains "$REF_GREP" "$k" "kaizen-ref-grep.py should print $k" || ok=1
+  done
   assert_output_contains "$step4" "行の無い報告は、読み返さなかった回と見分けられない" || ok=1
 
   # The section on reading the hits keeps a pointer, not a second copy of the step.
@@ -670,8 +693,8 @@ test_reread_in_step4() {
     "Step 1 の計測、重複チェック（セッション中に書いた教訓への遡及を含む）、Step 4 の節の読み返しと参照の確認は省かない。" || ok=1
 
   # The documentation says it in both languages.
-  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "the final report names the sections that were read back" || ok=1
-  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "読み返した節は、最後の報告に並べる。" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "the final report holds what was read against that count" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "最後の報告には、一覧の件数のうち何件を全文で読んだかを書く。" || ok=1
   assert_file_contains "$d/QUICKSTART.md" '`読み返した節:` (sections read back)' || ok=1
   assert_file_contains "$d/QUICKSTART.ja.md" '`読み返した節:` の行' || ok=1
 
