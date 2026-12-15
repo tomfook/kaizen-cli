@@ -4,13 +4,14 @@
 # Usage: bash tests/test_update_docs_flow.sh
 #
 # Most of what is fixed here is wording: the command is read by a model, and a
-# rule that is dropped from it fails silently. Four tests run the scripts the
+# rule that is dropped from it fails silently. Five tests run the scripts the
 # wording relies on, in isolated temp directories: the order "sync, then
 # commit" (the commit checklist asks the registry whether what is committed
 # has been mirrored), the search for an old word before anything is edited,
 # which commit the inventory line has to name when the knowledge repository
-# moves during a run, and the search that stands in for the reference check in
-# a project that is not a git repository.
+# moves during a run, the search that stands in for the reference check in
+# a project that is not a git repository, and the diff that decides which
+# entries a narrowed inventory judges again.
 
 source "$(cd "$(dirname "$0")" && pwd)/helper.sh"
 
@@ -940,6 +941,141 @@ test_skipped_substitute() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 17: what a second run may leave unread, and how a narrowed scope is decided ---
+# Step 1 let a second run in the same session list the files it did not read
+# again, and did not say when that is allowed: a run after the conversation had
+# been compacted left half of the files unread and searched them for words
+# instead. Step 2 narrowed the graduation check to "the entries the changed
+# files could cover", which a file name cannot decide. Both now name what is
+# looked at. The diff is the part git has to get right: it starts at the commit
+# of the inventory line, it is empty for a file git does not track yet, and
+# the heading it shows can be the one below the changed line.
+test_reread_and_narrowed_scope() {
+  local test_name="Step 1 and Step 2: a file is left unread only while its text is in the context, and a narrowed scope is decided from the diff of the changed files"
+  setup_test_env "$test_name"
+  local ok=0 step1 step2 tpl store k P r1 base d="$KAIZEN_CLI_DIR/docs"
+  step1="$(section 'Step 1: 現状把握')"
+  step2="$(section 'Step 2: 作業履歴から更新候補を抽出')"
+  tpl="$(template)"
+
+  # Step 1: the two conditions, and what does not stand in for the read.
+  assert_output_contains "$step1" \
+    "- **同じセッションの 2 回目で読み直しを省けるのは、次の 2 つがどちらも成り立つファイルだけである**。" || ok=1
+  assert_output_contains "$step1" "**全文を読んだあとで、そのファイルが変わっていない**" || ok=1
+  assert_output_contains "$step1" "\`git status\` に出ないことでは決めない" || ok=1
+  assert_output_contains "$step1" "**読んだ本文が、いまの文脈に原文のまま残っている**" || ok=1
+  assert_output_contains "$step1" "圧縮があったかどうかではなく、本文がいまあるかどうかで決める" || ok=1
+  assert_output_contains "$step1" "引用できないファイルは読み直す" || ok=1
+  assert_output_contains "$step1" "語の検索を、読み直しの代わりにしない" || ok=1
+  assert_output_contains "$step1" "迷ったら読み直す" || ok=1
+  in_order "$step1" "同じセッションの 2 回目で読み直さなかったファイルも、ここに書く" \
+    "**同じセッションの 2 回目で読み直しを省けるのは" || ok=1
+
+  # Step 2: the row points at the rule, and the rule names the command, its
+  # start, and how an empty diff and a heading are read.
+  assert_output_contains "$step2" "決め方は、下の「関係しうるエントリの決め方」" || ok=1
+  assert_output_contains "$step2" "**関係しうるエントリの決め方**" || ok=1
+  assert_output_contains "$step2" "ファイル名だけで決めない" || ok=1
+  assert_output_contains "$step2" \
+    'git -C knowledge diff <baseline= の knowledge@ のあとのコミット> -- <changed: の行のパス>' || ok=1
+  assert_output_contains "$step2" "一覧を自分で取り直さない" || ok=1
+  assert_output_contains "$step2" "**差分が空のファイルは、「変わっていない」ではない**" || ok=1
+  assert_output_contains "$step2" "節は、変わった行より上にある直近の見出しである" || ok=1
+  assert_output_contains "$step2" \
+    'bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" --list knowledge/<changed: の行のパス>' || ok=1
+  assert_output_contains "$step2" "差分に語があっただけでは、卒業としない" || ok=1
+  in_order "$step2" "範囲を絞れるのは、卒業の判定が" "**関係しうるエントリの決め方**" || ok=1
+  in_order "$step2" "**関係しうるエントリの決め方**" "**卒業の照合方法**" \
+    "the scope is decided before the entries are compared" || ok=1
+  # The evidence shows whether the diffs were read.
+  assert_output_contains "$tpl" "差分を読んだのは、\`changed:\` の N 件のうち M 件" || ok=1
+
+  # The design principles say both, in both languages.
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" \
+    "only while its text is still in the conversation" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" \
+    "読んだ本文がいまの会話に残っているファイルだけである" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" \
+    "not from the file names, which do not say what changed" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" \
+    "ファイル名は、中の何が変わったかを言わない" || ok=1
+
+  # What git prints, in a throwaway knowledge repository that the project
+  # reaches through a symlink (the registry is a subdirectory of the repository).
+  store="$TEST_HOME/store"
+  k="$store/reg"
+  P="$TEST_HOME/proj"
+  mkdir -p "$k/meta" "$k/aws" "$k/projects/learnings" "$P/docs"
+  printf '%s\n' '# Guide' '' '## Alpha' '' 'one' 'two' 'three' 'four' 'five' 'six' '' \
+    '## Beta' '' 'b1' 'b2' 'b3' 'b4' 'b5' 'b6' '' '## Gamma' '' 'g1' > "$k/meta/GUIDE.md"
+  echo a > "$k/meta/INDEX.md"
+  echo c > "$k/aws/s3.md"
+  echo d > "$k/aws/lambda.md"
+  echo e > "$k/aws/iam.md"
+  echo f > "$k/aws/sqs.md"
+  echo mirror > "$k/projects/learnings/demo.md"
+  git -C "$store" init -q
+  git -C "$store" config commit.gpgsign false
+  git -C "$store" add -A
+  git -C "$store" commit -q -m "init"
+  ln -s "$k" "$P/knowledge"
+  printf '%s\n' '# T' '' '## Inventory Log' '' '### One (2026-01-01)' '' '- **Lesson**: x' > "$P/docs/LEARNINGS.md"
+  run_in "$P" bash "$INVENTORY"
+  r1="$(printf '%s\n' "$OUT" | sed -n 's/^record=//p')"
+  printf '%s\n' '# T' '' '## Inventory Log' '' "- **Inventory**: $r1 — full. graduated 0" '' \
+    '### One (2026-01-01)' '' '- **Lesson**: x' > "$P/docs/LEARNINGS.md"
+
+  # Since then: a committed edit, a committed new file, an uncommitted edit, a
+  # file git does not track yet, and a mirror.
+  printf '%s\n' '# Guide' '' '## Alpha' '' 'one' 'two' 'three' 'four' 'five' 'six' '' \
+    '## Beta' '' 'b1' 'b2' 'b3' 'b4' 'b5' 'b6' 'b7 added line' '' '## Gamma' '' 'g1' > "$k/meta/GUIDE.md"
+  git -C "$store" commit -q -am "edit beta"
+  printf '%s\n' '# New' '' '## Fresh' 'text' > "$k/aws/new.md"
+  git -C "$store" add reg/aws/new.md
+  git -C "$store" commit -q -m "new file"
+  echo 'g2 uncommitted' >> "$k/meta/GUIDE.md"
+  printf '%s\n' '# U' '## Untracked section' 'u' > "$k/aws/untracked.md"
+  echo more >> "$k/projects/learnings/demo.md"
+
+  run_in "$P" bash "$INVENTORY"
+  has "scope=narrowed" || ok=1
+  has "changed: meta/GUIDE.md" || ok=1
+  has "changed: aws/new.md" || ok=1
+  has "changed: aws/untracked.md" || ok=1
+  assert_output_not_contains "$OUT" "changed: projects/" "a mirror is not in the list" || ok=1
+  base="$(printf '%s\n' "$OUT" | sed -n 's/^baseline=knowledge@//p')"
+  [ -n "$base" ] || { echo "  FAIL: the inventory printed no baseline="; ok=1; }
+
+  # The command of Step 2, with the path copied from the changed: line.
+  run_in "$P" git -C knowledge diff "$base" -- meta/GUIDE.md
+  rc_is 0 || ok=1
+  has "+b7 added line" || ok=1
+  has "+g2 uncommitted" "an uncommitted change is in the diff, as it is in the list" || ok=1
+  # The changed line is in Beta; the hunk shows only the heading below it.
+  has "@@ -17,7 +17,9 @@" || ok=1
+  has " ## Gamma" || ok=1
+  assert_output_not_contains "$OUT" "## Beta" "the heading of the changed section is not in the hunk" || ok=1
+  run_in "$P" bash "$EXTRACT" --list knowledge/meta/GUIDE.md
+  rc_is 0 || ok=1
+  has "12: ## Beta" || ok=1
+  has "22: ## Gamma" "line 20, the added line, is above this heading" || ok=1
+
+  run_in "$P" git -C knowledge diff "$base" -- aws/new.md
+  has "+## Fresh" "a new file that was committed is in the diff" || ok=1
+
+  # A file git does not track yet: listed, and its diff is empty without an error.
+  run_in "$P" git -C knowledge diff "$base" -- aws/untracked.md
+  rc_is 0 || ok=1
+  [ -z "$OUT" ] || { echo "  FAIL: the diff of an untracked file should be empty, got: $OUT"; ok=1; }
+  # So is the diff of a path that was mistyped.
+  run_in "$P" git -C knowledge diff "$base" -- aws/untrakced.md
+  rc_is 0 || ok=1
+  [ -z "$OUT" ] || { echo "  FAIL: the diff of a mistyped path should be empty, got: $OUT"; ok=1; }
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Run ---
 echo "=== /kaizen-update-docs: approval range, commit step, completion checklist ==="
 test_scope_in_template
@@ -958,4 +1094,5 @@ test_memory_rule_stays_read
 test_reread_in_step4
 test_record_point
 test_skipped_substitute
+test_reread_and_narrowed_scope
 print_results
