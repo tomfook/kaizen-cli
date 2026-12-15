@@ -8,7 +8,10 @@
 # a subagent that reads the main agent's flow still returns a verdict, and a
 # verifier fed the reflector's summary still "verifies". These tests pin the
 # information flow instead:
-#   - the subagents read the criteria file and nothing else of the skill
+#   - the subagents read the criteria file and nothing else of the skill, except
+#     the one section of the flow that the payload names as not followed (and
+#     only from the preparation to Step 3, before the routing starts)
+#   - the payload can be handed over as a file, and that file carries no verdict
 #   - the verifier is given the main agent's fact payload verbatim
 #   - criteria and flow each live in one file
 #   - every section the three files point to in CRITERIA.md exists
@@ -522,6 +525,136 @@ test_offscript_and_candidates() {
   teardown_test_env
 }
 
+# --- Test 12: the one exception to "the main flow is not read" ---
+
+test_own_flow_exception() {
+  local test_name="reflect: a step of the flow itself can be checked, one section at a time, and no routing is opened"
+  setup_test_env "$test_name"
+  local ok=0 f reading prep line heading body open=0 closed_hits=0 before_hits=0 in_range=0
+  local X="$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh"
+  local ROUTING='要熟考|NEXT_STEPS|代替先|起票'
+
+  # The rule is written once, in the section both agents are sent to.
+  reading="$(bash "$X" "$CRITERIA_MD" '手順から外れた箇所の読み方' 2>/dev/null)" || ok=1
+  assert_output_contains "$reading" '**指された手順が、reflect 自身のフロー（同じディレクトリの `SKILL.md`）のとき**' || ok=1
+  assert_output_contains "$reading" 'kaizen-extract-section.sh" <ペイロードに書かれたパス>' || ok=1
+  assert_output_contains "$reading" 'ファイル全体を Read・grep しない' || ok=1
+  assert_output_contains "$reading" '`--subtree` は付けない' || ok=1
+  # The script takes a title, not a heading line, and an agent cannot see where
+  # in the flow a title stands: both were found by running an agent on the rule.
+  assert_output_contains "$reading" '見出しは、行頭の `#` を外して渡す' || ok=1
+  assert_output_contains "$reading" '位置を確かめずに開いてよい' || ok=1
+  assert_output_contains "$reading" '開いてよいのは、事前準備〜Step 3 の節だけ' || ok=1
+  assert_output_contains "$reading" '「開いていない（理由）」' || ok=1
+  assert_file_contains "$CRITERIA_MD" '例外は 1 つだけ' || ok=1
+
+  for f in "$REFLECTOR" "$VERIFIER"; do
+    assert_file_contains "$f" 'ペイロードの ⑥ が `SKILL.md` の節を指しているときだけ' \
+      "$(basename "$f") should name the exception where it says the flow is not read" || ok=1
+    assert_file_contains "$f" '/ 開いていない（理由）]' \
+      "$(basename "$f") should have a value for a step that was not opened" || ok=1
+  done
+  # A second, unconditional "do not open" would contradict the exception again.
+  assert_file_lacks "$VERIFIER" '読む基準は CRITERIA.md だけ。`SKILL.md` は開かない' || ok=1
+
+  # The main agent's side: what item 6 may name, and who reads what stays closed.
+  prep="$(bash "$X" "$SKILL_MD" '必須ペイロード（7項目）' 2>/dev/null)" || ok=1
+  assert_output_contains "$prep" '**外れた手順が、本ファイル（reflect 自身のフロー）のとき**' || ok=1
+  assert_output_contains "$prep" '見出しの全文を書く（行頭の `#` は付けない' || ok=1
+  assert_output_contains "$prep" '事前準備〜Step 3 の外の節（「このSkillの範囲」と、Step 4 から後ろのすべて。番号の無い節も含む）なら、見出しを書かず' || ok=1
+  assert_file_contains "$SKILL_MD" '例外は、ペイロードの項目 6 だけ' \
+    "the ban on naming SKILL.md in the prompt should allow item 6" || ok=1
+  assert_file_contains "$SKILL_MD" '| **手順から外れた箇所**: 「開いていない」と返った' || ok=1
+  assert_file_contains "$SKILL_MD" '「独立の確認なし」' || ok=1
+
+  # Where the line is drawn: nothing that can be opened carries routing, and the
+  # pattern does hit outside the range, on both sides of it (the section on the
+  # scope of the skill comes before the preparation and names the routing table).
+  while IFS= read -r line; do
+    heading="$(printf '%s\n' "$line" | sed -E 's/^[0-9]+: #+ //')"
+    case "$heading" in
+      '事前準備'*) in_range=1 ;;
+      'Step 4:'*) in_range=2 ;;
+    esac
+    body="$(bash "$X" "$SKILL_MD" "$heading" 2>/dev/null </dev/null)" || {
+      echo "  FAIL: section cannot be extracted: $heading"
+      ok=1
+      continue
+    }
+    if [ "$in_range" -eq 1 ]; then
+      open=$((open + 1))
+      if grep -qE "$ROUTING" <<<"$body"; then
+        echo "  FAIL: a section the subagents may open carries routing: $heading"
+        printf '%s\n' "$body" | grep -nE "$ROUTING" | sed 's/^/    | /'
+        ok=1
+      fi
+    elif grep -qE "$ROUTING" <<<"$body"; then
+      closed_hits=$((closed_hits + 1))
+      [ "$in_range" -eq 0 ] && before_hits=$((before_hits + 1))
+    fi
+  done < <(bash "$X" --list "$SKILL_MD")
+  if [ "$open" -lt 6 ] || [ "$closed_hits" -lt 4 ] || [ "$before_hits" -lt 1 ]; then
+    echo "  FAIL: expected 6+ open sections and 4+ closed ones with routing (1+ before the range), got $open, $closed_hits, $before_hits"
+    ok=1
+  fi
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# --- Test 13: the payload as a file ---
+
+test_payload_file() {
+  local test_name="reflect: the payload can be handed over as a file that holds the payload only"
+  setup_test_env "$test_name"
+  local ok=0 way snippet out path f
+
+  way="$(bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" "$SKILL_MD" 'ペイロードの渡し方' 2>/dev/null)" || {
+    echo "  FAIL: SKILL.md should have the section 'ペイロードの渡し方'"
+    way=""
+    ok=1
+  }
+  assert_output_contains "$way" 'Step 1 と Step 3 で**同じ原文**を渡す' || ok=1
+  assert_output_contains "$way" '**ファイルに書いて、パスを渡す**' || ok=1
+  assert_output_contains "$way" '**プロンプトに貼る**' || ok=1
+  assert_output_contains "$way" '**ファイルに書くのは、ペイロードだけ**' || ok=1
+  assert_output_contains "$way" '「spawn 後に判明した事実」は、同じファイルの末尾に追記する' || ok=1
+
+  # The command in the section makes a private directory outside the project and
+  # leaves the file itself to be created (the Write tool refuses an unread file).
+  snippet="$(printf '%s\n' "$way" | sed -n '/^```bash$/,/^```$/p' | sed '1d;$d')"
+  if [ -z "$snippet" ]; then
+    echo "  FAIL: the section should show the command that makes the place"
+    ok=1
+  else
+    mkdir -p "$TEST_HOME/tmp"
+    out="$(TMPDIR="$TEST_HOME/tmp" bash -c "$snippet" 2>&1)" || ok=1
+    path="${out#file=}"
+    case "$path" in
+      "$TEST_HOME/tmp/"*/payload.md) ;;
+      *) echo "  FAIL: expected file=<TMPDIR>/…/payload.md, got: $out"; ok=1 ;;
+    esac
+    if [ ! -d "$(dirname "$path")" ] || [ -e "$path" ]; then
+      echo "  FAIL: the directory should exist and the file should not: $path"
+      ok=1
+    fi
+    # No directory, no path: a failed mktemp must not print "file=/payload.md".
+    out="$(TMPDIR="$TEST_HOME/no-such-dir" bash -c "$snippet" 2>/dev/null)" || true
+    if [ -n "$out" ]; then
+      echo "  FAIL: nothing should be printed when the directory cannot be made, got: $out"
+      ok=1
+    fi
+  fi
+
+  for f in "$REFLECTOR" "$VERIFIER"; do
+    assert_file_contains "$f" 'ファイルのパスで渡されたら、Read で最後まで読む' || ok=1
+    assert_file_contains "$f" 'ペイロードを読めない場合は判定しない' || ok=1
+  done
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Run ---
 
 echo "=== reflect-learning structure tests ==="
@@ -536,5 +669,7 @@ test_purpose_criteria
 test_deliberate_lane
 test_claims_and_size
 test_offscript_and_candidates
+test_own_flow_exception
+test_payload_file
 
 print_results
