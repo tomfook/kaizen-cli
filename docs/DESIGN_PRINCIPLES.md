@@ -96,9 +96,22 @@ If all three are Yes → add it to knowledge/.
 
 **Kaizen-CLI suggests. The user decides.**
 
-- suggest-next **suggests** next actions. The user chooses what to execute. What it held back is shown as well, each with the rule that held it and what would release it, so that "considered and left out" can be told from "never considered". It calls something rejected only when a record says so (the project's docs or an issue) — an item nobody picked is not a rejection. The step that collects the context and the step that checks a candidate name the same records in the same words, so that neither rests on something the other does not count
+- suggest-next **suggests** next actions. The user chooses what to execute. What it held back is shown as well, each with the rule that held it and what would release it, so that "considered and left out" can be told from "never considered". It calls something rejected only when a record says so and gives the reason (the project's docs or an issue) — an item nobody picked is not a rejection, and neither is one that was put off. The step that collects the context and the step that checks a candidate name the same records in the same words, so that neither rests on something the other does not count
 - reflect-learning **extracts and presents** insights. Updates to knowledge/ require user approval
 - Skills provide **checklists and guidelines**. They do not auto-execute tasks
+
+**A decision is provisional until its reason and its scope are written and the user has approved it.** A record is read more often than it is written, and each reader sees the sentence, not the circumstances. Without its reason, a one-time choice cannot be told from a rule; without its scope, it is applied wherever it seems to fit. This repository had a case: "800 lines per file" was meant for the Markdown that Claude reads, the scope was not written, and it was applied to scripts as well until it was corrected. So the two kinds are kept apart:
+
+| | Provisional (the default) | Precedent |
+|---|---|---|
+| **What is written** | Scope, and what would reopen it | Reason and scope |
+| **Where** | Where it was made (a code comment, a pull request, an issue); postponed work goes to `## Deferred` in `docs/NEXT_STEPS.md` | The design decisions in `docs/PROJECT_SUMMARY.md`, `CLAUDE.md`, `knowledge/` |
+| **How it is read** | Decided again on the spot, not cited as a ground | Followed; a deviation states why |
+
+- **Kept apart by place, not by label.** A label is lost when the sentence is copied, and `docs/PROJECT_SUMMARY.md` is copied to the registry, where other projects read it. `/kaizen-update-docs` therefore does not propose a decision for the design decisions or `CLAUDE.md` when its reason or scope cannot be written, and names the place for a provisional one instead. A standing instruction from the user is a reason in itself; its scope is what the user said, no wider
+- **Being cited often, or having always been done that way, does not make a precedent.** The same holds for a rejection: however many times an item was passed over, it becomes a rejection when the user decides so with a reason. The audit works the same way: from the third time a candidate is shown, the user may confirm its rejection, and the reason is recorded
+- **An item that was put off can come back.** `/kaizen-suggest-next` holds it back while the condition to revisit it has not occurred. Once it has, or when none was written, the item may be proposed with the earlier record beside it — if it ties in with the work of the session, as for any other proposal, so that the same items do not fill every run
+- **Existing records are not sorted in bulk.** When one is read, its reason decides: with a reason, check that it still holds and follow it; without one, treat it as provisional. The rules in `CLAUDE.md` are the exception: they are followed either way, and leave only through the review below ("Rules in CLAUDE.md")
 
 ### Context Separation for Independent Verification
 
@@ -215,7 +228,7 @@ Rules are added to `CLAUDE.md` one at a time, each for a good reason, and nothin
 
 | State | Condition | Action |
 |-------|-----------|--------|
-| **Shorten** | A test, a lint, or a script detects a violation of the rule | Keep the sentence that states the rule and a reference. Move the history, the reasons, and the details to `docs/` |
+| **Shorten** | A test, a lint, or a script detects a violation of the rule | Keep the sentence that states the rule, with its scope, and a reference. Move the history, the reasons, and the details to `docs/` |
 | **Remove** | Its premise is gone (the feature or file no longer exists, another rule contains it) | Propose the removal, listed apart from what "yes" covers |
 | **Keep** | Neither | Leave it as it is |
 

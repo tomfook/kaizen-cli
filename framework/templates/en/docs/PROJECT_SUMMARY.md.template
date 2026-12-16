@@ -24,7 +24,13 @@ project:
 
 ## Design Decisions
 
-(Record important design decisions and their rationale)
+(Record the decisions that later work should follow, each with its reason and its scope)
+
+<!-- Format:
+- **[What was decided]** (YYYY-MM-DD) — Reason: [why] / Scope: [where it applies, and until when]
+
+A decision whose reason or scope cannot be written is provisional. Do not put it here, not even labeled as provisional: this file is copied to the registry and read from other projects. Leave it where it was made (a code comment, a pull request, an issue), or, for postponed work, in the Deferred section of docs/NEXT_STEPS.md with the condition to revisit it.
+-->
 
 ## Notes
 

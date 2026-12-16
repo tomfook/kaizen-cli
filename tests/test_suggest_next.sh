@@ -79,7 +79,9 @@ test_held_back_section() {
   has_in "$rest" "欄は省かない" || ok=1
   has_in "$rest" "該当が無ければ「なし」と書く" || ok=1
   has_in "$rest" "実地検証待ちの領域への上積みを避けて、抑止した候補" || ok=1
-  has_in "$rest" "「棄却・先送り済み」として外した候補" || ok=1
+  has_in "$rest" "「理由のある棄却」として外した候補" || ok=1
+  has_in "$rest" "先送り・保留のうち、見直すきっかけがまだ成立していない候補（「棄却」と書かず、「先送り」「保留」と書く。" \
+    "an item that is put off is shown as put off, not as rejected" || ok=1
   has_in "$rest" "条件がまだ成立していない項目" || ok=1
 
   # The two rules that hold a candidate back send it to the section.
@@ -101,12 +103,12 @@ test_guard_sources() {
 
   # The paragraph of Step 1 and the row of Step 2.5 do not rest on the conversation.
   para="$(printf '%s\n' "$s1" | grep -F '**再提案ガードの根拠ソース**' || true)"
-  row="$(printf '%s\n' "$s25" | grep -F '| **棄却・先送り済み**' || true)"
+  row="$(printf '%s\n' "$s25" | grep -F '| **理由のある棄却**' || true)"
   has_in "$para" "実在するものだけ" || ok=1
   has_in "$para" "会話履歴は根拠にしない" || ok=1
   has_in "$para" "選ばれなかっただけの項目は、棄却されていない" || ok=1
   if [ -z "$row" ]; then
-    echo "  FAIL: Step 2.5 should keep the row for a rejected or deferred item"; ok=1
+    echo "  FAIL: Step 2.5 should keep the row for an item rejected with a reason"; ok=1
   fi
   hasnt_in "$row" "会話履歴" "the row should not name the conversation as a record" || ok=1
 
@@ -123,6 +125,60 @@ test_guard_sources() {
   # never writes to (an issue is not written by this command at all).
   has_in "$(section 'B. 投機的アイデア（speculation-track）')" \
     '持続的記録（`docs/NEXT_STEPS.md` / `docs/PROJECT_SUMMARY.md § Design Decisions` / `docs/LEARNINGS.md`）' || ok=1
+
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 2b: a record is not enough for a rejection; the reason in it decides ---
+# An item that was put off and one that was turned down with a reason used to
+# share a row, so a one-time "not now" held as firmly as a decision.
+test_deferral_is_not_rejection() {
+  local test_name="guard: an item put off is not a rejection, and one rejected with a reason is still not proposed again"
+  local ok=0 s1 s25 rejected deferred para a
+  s1="$(section 'Step 1: コンテキスト収集')"
+  s25="$(subtree 'Step 2.5: 既存規約との整合性チェック（必須）')"
+  a="$(section 'A. 発展的なアクション（codify-track）')"
+  rejected="$(printf '%s\n' "$s25" | grep -F '| **理由のある棄却**' || true)"
+  deferred="$(printf '%s\n' "$s25" | grep -F '| **先送り・保留・理由の無い見送り**' || true)"
+
+  # Rejected with a reason: as before.
+  has_in "$rejected" "採らない理由が書かれている） | 再提案しない。" || ok=1
+  has_in "$rejected" "覆す新事実がある場合のみ、元の棄却理由に言及した上で提示" || ok=1
+  hasnt_in "$rejected" "先送り" "the row for a rejection should not take in what was put off" || ok=1
+
+  # Put off: never called rejected, held back while its condition is open, and
+  # free to come back once the condition has occurred or when none was written.
+  has_in "$deferred" "| 棄却とは書かない。" || ok=1
+  has_in "$deferred" "見直すきっかけが書かれていて、まだ成立していなければ" || ok=1
+  has_in "$deferred" "きっかけ（解除条件）を添えて載せる" || ok=1
+  has_in "$deferred" "きっかけが成立したか、書かれていなければ、提案に載せてよい" || ok=1
+  hasnt_in "$deferred" "再提案しない" "an item put off should not be barred like a rejection" || ok=1
+  hasnt_in "$(cat "$CMD")" "棄却・先送り済み" "the two should not be named as one verdict anywhere" || ok=1
+
+  # How the two are told apart.
+  has_in "$s25" "**採らない理由を、記録の中で読む**: 「実施しない」「見送り」という語があるだけでは、棄却にしない。" || ok=1
+  has_in "$s25" '`docs/NEXT_STEPS.md` の `## Deferred` の項目と、見直すきっかけを書いた記録（「〜したら再評価」）は、先送りである' || ok=1
+  has_in "$s25" "**見送りの回数や古さで、棄却に上げない**" || ok=1
+  has_in "$s25" "ユーザーが理由を添えて決め、それが記録されたときである（書くのは \`/kaizen-update-docs\`）" || ok=1
+  para="$(printf '%s\n' "$s1" | grep -F '**再提案ガードの根拠ソース**' || true)"
+  has_in "$para" "採らない理由の無い記録は、先送り・保留として扱う" "Step 1 should say it as Step 2.5 does" || ok=1
+
+  # A closed issue gives its reason in the body or the comments.
+  has_in "$s1" '`gh issue view <番号> --json body,comments`' || ok=1
+  has_in "$s1" "どちらにも書かれていなければ、理由の無い見送りである" || ok=1
+
+  # What keeps the same items from filling every run.
+  has_in "$s25" "今セッションの作業と結びつかない項目を、きっかけが書かれていないことだけを理由に載せない" || ok=1
+  has_in "$s25" "きっかけが「未定」と書かれた項目は、書かれていない項目と同じに扱う。" || ok=1
+  has_in "$s25" "また見送るなら、見直すきっかけか採らない理由を \`/kaizen-update-docs\` で記録するよう書き添える" || ok=1
+  has_in "$a" "今セッションと結びつく理由を必ず添える" "the selection rule the guard relies on" || ok=1
+  has_in "$a" "に当たった項目（記録の場所は問わない）のうち" \
+    "the selection rule should let in an item put off in any of the records" || ok=1
+  has_in "$a" "見直すきっかけが書かれていない項目は、「新たに関連」に当たるかで決める。" || ok=1
+  has_in "$(template)" '   → 前回の見送り: [記録のファイル § 節 / issue 番号]（見直すきっかけ: [成立した / 書かれていない — また見送るなら' || ok=1
+
+  # A decision of another project does not travel without its reason and scope.
+  has_in "$s1" "書かれた範囲の外へ広げず、理由の無い判断は根拠に引かない。" || ok=1
 
   record_result "$test_name" "$ok"
 }
@@ -179,6 +235,7 @@ echo ""
 
 test_held_back_section
 test_guard_sources
+test_deferral_is_not_rejection
 test_issue_source
 test_proposal_wording
 
