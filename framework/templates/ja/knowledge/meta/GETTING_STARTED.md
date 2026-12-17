@@ -48,9 +48,9 @@ project-root/
 
 | ファイル | 生成元 | 書き込むコマンド |
 |---------|--------|----------------|
-| `projects/details/{id}.md` | プロジェクトの `docs/PROJECT_SUMMARY.md`（コピー） | `/kaizen-update-docs` |
-| `projects/learnings/{id}.md` | プロジェクトの `docs/LEARNINGS.md`（コピー） | `/kaizen-update-docs` |
-| `projects/INDEX.md`（一覧表） | `details/*.md` の frontmatter | `/kaizen-update-docs`、`/kaizen-unregister-project` |
+| `projects/details/{id}.md` | プロジェクトの `docs/PROJECT_SUMMARY.md`（コピー） | `/kaizen-update-docs`、コミット用スキル |
+| `projects/learnings/{id}.md` | プロジェクトの `docs/LEARNINGS.md`（コピー） | `/kaizen-update-docs`、コミット用スキル |
+| `projects/INDEX.md`（一覧表） | `details/*.md` の frontmatter | `/kaizen-update-docs`、コミット用スキル、`/kaizen-unregister-project` |
 
 - レジストリに載る内容を変えたいときは、そのプロジェクトの `docs/` を編集し、そのプロジェクトで `/kaizen-update-docs` を実行する。レジストリ側を直しても、次の同期で上書きされる
 - プロジェクトのコピーが最新かどうかは、プロジェクトルートで次を実行して確かめる: `bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" status knowledge`

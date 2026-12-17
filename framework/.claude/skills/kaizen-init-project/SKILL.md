@@ -213,6 +213,7 @@ mkdir -p docs
    |---|---|
    | `ok` | `details=`（`created` / `updated` / `unchanged`）を Step 10 で報告する。`learnings=not-synced` は登録時点では正常（`docs/LEARNINGS.md` にエントリができたあとの `/kaizen-update-docs` で同期される） |
    | `skipped` | frontmatter に `registry: false` がある。登録しない（手順 2・3 もスキップ） |
+   | `needs-confirmation`（終了コード `4`） | 再実行したプロジェクトで、既存のミラーに、`docs/` の側に無い未コミットの文がある。何も書き込まれていない。`confirm:` の行をユーザーに示し、`docs/` に移すか消すかを確認する。`--overwrite-mirror` は、消すことをユーザーが承認したあとにだけ付ける |
    | `error`: `id mismatch` | Step 7 をスキップした既存の `docs/PROJECT_SUMMARY.md` の `project.id` が、Step 3 の ID と違う。どちらを採るかユーザーに確認し、frontmatter を直すか Step 3 の ID を改めて、再実行する（何も書き込まれていない） |
    | `error`: frontmatter が無い | 既存の `docs/PROJECT_SUMMARY.md` に `project:` の frontmatter が無い。テンプレート（`$KAIZEN_CLI_DIR/framework/templates/$LANG/docs/PROJECT_SUMMARY.md.template`）の frontmatter を先頭に足す案をユーザーに示し、承認後に再実行する |
    | `error`: その他 | `error=` の内容をユーザーに表示する |
@@ -257,7 +258,7 @@ ls docs/LEARNINGS.md
 - `docs/PROJECT_SUMMARY.md` が生成されたこと
 - `docs/LEARNINGS.md` が生成されたこと
 - プロジェクトレジストリに登録されたこと（Step 9 の `details=` と `added=` / `index=` の値）
-- `knowledge/projects/details/{id}.md` にプロジェクト概要のコピーが配置されたこと。正本は `docs/PROJECT_SUMMARY.md` で、レジストリ側は `/kaizen-update-docs` が同期する（手で編集しない）
+- `knowledge/projects/details/{id}.md` にプロジェクト概要のコピーが配置されたこと。正本は `docs/PROJECT_SUMMARY.md` で、レジストリ側は、`/kaizen-update-docs` と、`docs/` のその 2 ファイルを含むコミットのときに `kaizen-committing-project` スキルが同期する（手で編集しない）
 - Step 9 のコミット結果（`status=committed` ならコミット済み。git リポジトリでなければその旨）
 
 ### 11. 次のステップの案内

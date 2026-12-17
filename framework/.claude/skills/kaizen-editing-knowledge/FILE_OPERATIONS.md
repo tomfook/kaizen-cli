@@ -77,7 +77,7 @@ git -C knowledge rm some-topic/SOME_FILE.md
 
 ### knowledge/ のコミット
 
-knowledge/ は全プロジェクト・全セッションが共有する。コミットは、**自分が編集・作成・削除したファイルだけ**を明示して行う。knowledge/ を書き換えるコマンド（`/kaizen-reflect-learning`・`/kaizen-update-docs`・`/kaizen-audit-knowledge`・`/kaizen-unregister-project`・`/kaizen-init-project`）は、下のスクリプトで自動コミットする（knowledge/ が git リポジトリの場合）。手動でコミットするときも同じスクリプトを使う:
+knowledge/ は全プロジェクト・全セッションが共有する。コミットは、**自分が編集・作成・削除したファイルだけ**を明示して行う。knowledge/ を書き換えるコマンド（`/kaizen-reflect-learning`・`/kaizen-update-docs`・`/kaizen-audit-knowledge`・`/kaizen-unregister-project`・`/kaizen-init-project`）と、コミット用スキル（`kaizen-committing-project`。自分のプロジェクトのレジストリの同期だけ）は、下のスクリプトで自動コミットする（knowledge/ が git リポジトリの場合）。手動でコミットするときも同じスクリプトを使う:
 
 ```bash
 bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-knowledge-commit.sh" \

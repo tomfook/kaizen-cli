@@ -575,7 +575,7 @@ test_status() {
   has "details=missing" || ok=1
   has "learnings=missing" || ok=1
   has "status=drift" || ok=1
-  has "fix=/kaizen-update-docs" || ok=1
+  has "fix=kaizen-registry.sh sync" || ok=1
   hasnt "note=" "nothing can be lost when there is no mirror yet" || ok=1
 
   # Mirrored, but the table does not have the row yet
@@ -601,7 +601,8 @@ test_status() {
   assert_rc 1 || ok=1
   has "details=stale" || ok=1
   has "learnings=match" || ok=1
-  has "note=before syncing, diff the project file against its mirror" || ok=1
+  has "note=before syncing, diff the project file against its mirror" \
+    "without git, nothing can tell whether the mirror has text of its own" || ok=1
   cmp -s "$TEST_HOME/mirror.before" "$R/projects/details/demo.md" || { echo "  FAIL: status must not write"; ok=1; }
   run_reg register "$R" "$P"
 
@@ -618,6 +619,19 @@ test_status() {
   run_reg status "$R" "$P"
   assert_rc 0 || ok=1
   has "status=clean" || ok=1
+
+  # With git, a note appears only when a sync would erase something.
+  echo "edited once more" >> "$P/docs/PROJECT_SUMMARY.md"
+  run_reg status "$R" "$P"
+  has "details=stale" || ok=1
+  hasnt "note=" "the old text is committed: nothing to warn about" || ok=1
+  echo "written into the mirror" >> "$R/projects/details/demo.md"
+  run_reg status "$R" "$P"
+  has "note=a mirror has uncommitted text" || ok=1
+  git -C "$TEST_KNOWLEDGE_DIR" checkout -q -- .
+  run_reg register "$R" "$P"
+  git -C "$TEST_KNOWLEDGE_DIR" add -A
+  git -C "$TEST_KNOWLEDGE_DIR" commit -q -m sync
 
   # LEARNINGS without an entry and without a mirror is not drift
   local Q="$TEST_HOME/quiet"
@@ -742,6 +756,314 @@ test_entry_count_not_counted() {
   teardown_test_env
 }
 
+# --- sync: what a commit request covers ---
+
+# setup_sync <test name> — a registry in git with `demo` registered and
+# committed, and the project in its own repository (knowledge/ link, committed)
+setup_sync() {
+  setup_registry "$1"
+  K="$TEST_KNOWLEDGE_DIR"
+  printf '# Learnings\n\n### First lesson\n' > "$P/docs/LEARNINGS.md"
+  ln -s "$R" "$P/knowledge"
+  bash "$REGISTRY" register "$R" "$P" >/dev/null
+  bash "$REGISTRY" sync-index "$R" >/dev/null
+  local d
+  for d in "$K" "$P"; do
+    git -C "$d" init -q
+    git -C "$d" config commit.gpgsign false
+  done
+  git -C "$K" add -A
+  git -C "$K" commit -q -m base
+  git -C "$P" add docs
+  git -C "$P" commit -q -m base
+}
+
+# snap — everything a sync could change in the knowledge repository
+snap() {
+  (cd "$K" && git rev-parse HEAD && git diff --cached --name-status && find . -path ./.git -prune -o -type f -print | sort | while IFS= read -r f; do cksum "$f"; done)
+}
+
+# last_block — the output after the last blank line before [kaizen-registry-sync]
+last_block() { sed -n '/^\[kaizen-registry-sync\]$/,$p' <<<"$REG_OUT"; }
+
+test_sync_done() {
+  local test_name="sync: copies, rebuilds the table, and commits the three files of the project, and nothing of another session"
+  setup_sync "$test_name"
+  local ok=0
+
+  # What another session left: an edited file, a staged file, its own mirror.
+  echo "draft" > "$R/meta/DRAFT.md"
+  echo "staged" > "$R/meta/STAGED.md"
+  git -C "$K" add default/meta/STAGED.md
+  mkdir -p "$R/projects/learnings"
+  echo "# other" > "$R/projects/learnings/other.md"
+
+  echo "a decision" >> "$P/docs/PROJECT_SUMMARY.md"
+  sed 's/Demo Project/Renamed Project/' "$P/docs/PROJECT_SUMMARY.md" > "$P/docs/tmp" && mv "$P/docs/tmp" "$P/docs/PROJECT_SUMMARY.md"
+  printf '\n### Second lesson\n' >> "$P/docs/LEARNINGS.md"
+
+  # From the project root, through the link, as the skill gives it.
+  REG_RC=0
+  REG_OUT=$(cd "$P" && bash "$REGISTRY" sync knowledge 2>&1) || REG_RC=$?
+  assert_rc 0 || ok=1
+  assert_eq "$(last_block | sed 's/^commit=[0-9a-f][0-9a-f]*$/commit=HASH/')" "[kaizen-registry-sync]
+project_id=demo
+details=updated
+learnings=updated
+index=updated
+commit=HASH
+status=synced
+[/kaizen-registry-sync]" "the last block is the result" || ok=1
+  assert_eq "$(git -C "$K" log -1 --format=%s)" "kaizen sync: update project registry for demo" || ok=1
+  assert_eq "$(last_block | sed -n 's/^commit=//p')" "$(git -C "$K" rev-parse --short HEAD)" "the hash is the commit's" || ok=1
+  assert_eq "$(git -C "$K" show --name-only --format= HEAD)" "default/projects/INDEX.md
+default/projects/details/demo.md
+default/projects/learnings/demo.md" "the commit holds the three files only" || ok=1
+  assert_eq "$(git -C "$K" status --short --untracked-files=all)" "A  default/meta/STAGED.md
+?? default/meta/DRAFT.md
+?? default/projects/learnings/other.md" "the work of another session is as it was" || ok=1
+  cmp -s "$P/docs/PROJECT_SUMMARY.md" "$R/projects/details/demo.md" || { echo "  FAIL: details mirror differs"; ok=1; }
+  cmp -s "$P/docs/LEARNINGS.md" "$R/projects/learnings/demo.md" || { echo "  FAIL: learnings mirror differs"; ok=1; }
+  assert_file_contains "$R/projects/INDEX.md" "Renamed Project" || ok=1
+  run_reg status "$R" "$P"
+  has "status=clean" || ok=1
+
+  # The second run changes nothing and makes no commit.
+  local before
+  before="$(snap)"
+  run_reg sync "$R" "$P"
+  assert_rc 0 || ok=1
+  has "commit=nothing" || ok=1
+  assert_output_contains "$(last_block)" "status=unchanged" || ok=1
+  assert_eq "$(snap)" "$before" "a run without changes leaves everything as it was" || ok=1
+
+  # A copy that was made but never committed is committed.
+  echo "later" >> "$P/docs/LEARNINGS.md"
+  run_reg register "$R" "$P"
+  run_reg sync "$R" "$P"
+  assert_rc 0 || ok=1
+  has "learnings=unchanged" || ok=1
+  assert_output_contains "$(last_block)" "status=synced" || ok=1
+  run_reg status "$R" "$P"
+  has "status=clean" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+test_sync_asks_for_a_new_id() {
+  local test_name="sync: an id the registry does not have stops it before anything is written; --new-mirror adds it"
+  setup_sync "$test_name"
+  local ok=0 before
+
+  sed 's/id: "demo"/id: "renamed"/' "$P/docs/PROJECT_SUMMARY.md" > "$P/docs/tmp" && mv "$P/docs/tmp" "$P/docs/PROJECT_SUMMARY.md"
+  before="$(snap)"
+  run_reg sync "$R" "$P"
+  assert_rc 4 || ok=1
+  has "confirm: the registry has no details/renamed.md" || ok=1
+  has "sync --new-mirror" || ok=1
+  assert_output_contains "$(last_block)" "status=needs-confirmation" || ok=1
+  assert_eq "$(snap)" "$before" "nothing is written before the answer" || ok=1
+  # The option for the other reason does not answer this one.
+  run_reg sync "$R" "$P" --overwrite-mirror
+  assert_rc 4 || ok=1
+  assert_eq "$(snap)" "$before" || ok=1
+
+  run_reg sync "$R" "$P" --new-mirror
+  assert_rc 0 || ok=1
+  has "details=created" || ok=1
+  assert_output_contains "$(last_block)" "status=synced" || ok=1
+  assert_file_exists "$R/projects/details/renamed.md" || ok=1
+  assert_file_exists "$R/projects/details/demo.md" "the mirror under the old id is not removed by a sync" || ok=1
+
+  # register alone still creates a mirror: /kaizen-init-project registers with it.
+  local Q="$TEST_HOME/fresh"
+  write_summary "$Q/docs/PROJECT_SUMMARY.md" fresh "Fresh" planning 2026-04-01 2026-04-01
+  run_reg register "$R" "$Q" --existing-only
+  assert_rc 4 || ok=1
+  assert_file_not_exists "$R/projects/details/fresh.md" || ok=1
+  run_reg register "$R" "$Q"
+  assert_rc 0 || ok=1
+  has "details=created" || ok=1
+
+  # The first lesson of a registered project is no new id.
+  run_reg sync-index "$R"
+  printf '# Learnings\n\n### First\n' > "$Q/docs/LEARNINGS.md"
+  run_reg sync "$R" "$Q"
+  assert_rc 0 || ok=1
+  has "learnings=created" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+test_sync_keeps_text_of_the_mirror() {
+  local test_name="sync, register: text that only a mirror has is not erased without --overwrite-mirror, whatever git calls the file"
+  setup_sync "$test_name"
+  local ok=0 before how
+  local L="$R/projects/learnings/demo.md" D="$R/projects/details/demo.md"
+
+  # Both project files are edited, so a guard that looks at one file after
+  # writing the other leaves a trace.
+  echo "new in docs" >> "$P/docs/PROJECT_SUMMARY.md"
+  echo "new in docs" >> "$P/docs/LEARNINGS.md"
+  for how in modified staged untracked ignored details; do
+    git -C "$K" reset -q --hard
+    case "$how" in
+      modified) echo "ONLY HERE" >> "$L" ;;
+      staged) echo "ONLY HERE" >> "$L"; git -C "$K" add "$L" ;;
+      untracked)
+        git -C "$K" rm -q --cached default/projects/learnings/demo.md
+        git -C "$K" commit -q -m "untrack"
+        echo "ONLY HERE" >> "$L" ;;
+      ignored)
+        echo "learnings/" > "$K/.git/info/exclude"
+        echo "ONLY HERE" >> "$L" ;;
+      details)
+        : > "$K/.git/info/exclude"
+        git -C "$K" add default/projects/learnings/demo.md
+        git -C "$K" commit -q -m "track again"
+        echo "ONLY HERE" >> "$D" ;;
+    esac
+    before="$(snap)"
+    run_reg sync "$R" "$P"
+    assert_rc 4 || { echo "  ($how)"; ok=1; }
+    if [ "$how" = details ]; then
+      has "confirm: projects/details/demo.md has uncommitted text" || ok=1
+      hasnt "confirm: projects/learnings" || ok=1
+    else
+      has "confirm: projects/learnings/demo.md has uncommitted text" || ok=1
+      hasnt "confirm: projects/details" || ok=1
+    fi
+    assert_output_contains "$(last_block)" "status=needs-confirmation" || ok=1
+    run_reg register "$R" "$P"
+    assert_rc 4 || { echo "  ($how, register)"; ok=1; }
+    run_reg status "$R" "$P"
+    has "note=a mirror has uncommitted text" "$how: status says it before the sync does" || ok=1
+    run_reg sync "$R" "$P" --new-mirror
+    assert_rc 4 || { echo "  ($how, --new-mirror)"; ok=1; }
+    assert_eq "$(snap)" "$before" "$how: nothing is written before the answer" || ok=1
+  done
+
+  # The same text was staged in the project once and never committed: git still
+  # has the object, but no history brings the text back.
+  git -C "$K" reset -q --hard
+  echo "ONLY STAGED" >> "$L"
+  cp "$P/docs/LEARNINGS.md" "$TEST_HOME/learnings.bak"
+  cp "$L" "$P/docs/LEARNINGS.md"
+  git -C "$P" add docs/LEARNINGS.md
+  git -C "$P" reset -q
+  cp "$TEST_HOME/learnings.bak" "$P/docs/LEARNINGS.md"
+  git -C "$P" cat-file -e "$(git hash-object --no-filters "$L")" \
+    || { echo "  FAIL: the fixture should leave the object in the project's repository"; ok=1; }
+  before="$(snap)"
+  run_reg sync "$R" "$P"
+  assert_rc 4 || ok=1
+  has "confirm: projects/learnings/demo.md has uncommitted text" || ok=1
+  assert_eq "$(snap)" "$before" "staged only: nothing is written before the answer" || ok=1
+
+  # After the answer.
+  run_reg sync "$R" "$P" --overwrite-mirror
+  assert_rc 0 || ok=1
+  assert_output_contains "$(last_block)" "status=synced" || ok=1
+  cmp -s "$P/docs/PROJECT_SUMMARY.md" "$D" || { echo "  FAIL: --overwrite-mirror should copy"; ok=1; }
+
+  # Text that was written into a mirror and committed: overwritten, and still in the history.
+  echo "COMMITTED THERE" >> "$L"
+  git -C "$K" commit -q -m "by hand" -- default/projects/learnings/demo.md
+  run_reg sync "$R" "$P"
+  assert_rc 0 || ok=1
+  has "learnings=updated" || ok=1
+  assert_output_contains "$(git -C "$K" show HEAD~1:default/projects/learnings/demo.md)" "COMMITTED THERE" || ok=1
+
+  # A copy whose commit failed earlier is the project's own text, once the
+  # project has committed it: no question.
+  echo "third" >> "$P/docs/LEARNINGS.md"
+  run_reg register "$R" "$P"
+  git -C "$P" commit -q -m "third" -- docs/LEARNINGS.md
+  echo "fourth" >> "$P/docs/LEARNINGS.md"
+  run_reg sync "$R" "$P"
+  assert_rc 0 || ok=1
+  assert_output_contains "$(last_block)" "status=synced" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+test_sync_failures() {
+  local test_name="sync: not committed is not synced; a broken table, a missing source, an opted-out project, and no git are told apart"
+  setup_sync "$test_name"
+  local ok=0 before
+
+  # The commit fails (a hook): the files are written, and the result says so.
+  echo "edit" >> "$P/docs/LEARNINGS.md"
+  mkdir -p "$K/.git/hooks"
+  printf '#!/bin/sh\nexit 1\n' > "$K/.git/hooks/pre-commit"
+  chmod +x "$K/.git/hooks/pre-commit"
+  run_reg sync "$R" "$P"
+  assert_rc 3 || ok=1
+  assert_output_contains "$(last_block)" "status=not-committed" || ok=1
+  assert_output_not_contains "$(last_block)" "commit=" || ok=1
+  has "[kaizen-knowledge-commit]" "the block of the commit is shown" || ok=1
+  rm "$K/.git/hooks/pre-commit"
+  run_reg sync "$R" "$P"
+  assert_rc 0 || ok=1
+  assert_output_contains "$(last_block)" "status=synced" || ok=1
+
+  # The table cannot be rebuilt: found before the copies are made.
+  cp "$R/projects/INDEX.md" "$TEST_HOME/index.bak"
+  echo "# no table" > "$R/projects/INDEX.md"
+  echo "edit 2" >> "$P/docs/LEARNINGS.md"
+  before="$(snap)"
+  run_reg sync "$R" "$P"
+  assert_rc 1 || ok=1
+  has "error=table header not found" || ok=1
+  assert_output_contains "$(last_block)" "nothing was written" || ok=1
+  assert_output_contains "$(last_block)" "status=error" || ok=1
+  assert_eq "$(snap)" "$before" || ok=1
+  cp "$TEST_HOME/index.bak" "$R/projects/INDEX.md"
+
+  # Opted out.
+  cp "$P/docs/PROJECT_SUMMARY.md" "$TEST_HOME/summary.bak"
+  sed 's/^  status: .*/&\
+  registry: false/' "$TEST_HOME/summary.bak" > "$P/docs/PROJECT_SUMMARY.md"
+  before="$(snap)"
+  run_reg sync "$R" "$P"
+  assert_rc 0 || ok=1
+  assert_output_contains "$(last_block)" "reason=registry: false in the frontmatter" || ok=1
+  assert_output_contains "$(last_block)" "status=skipped" || ok=1
+  assert_eq "$(snap)" "$before" || ok=1
+
+  # No source.
+  rm "$P/docs/PROJECT_SUMMARY.md"
+  run_reg sync "$R" "$P"
+  assert_rc 1 || ok=1
+  has "source_lost=projects/details/demo.md" || ok=1
+  assert_output_contains "$(last_block)" "status=error" || ok=1
+  assert_eq "$(snap)" "$before" || ok=1
+  cp "$TEST_HOME/summary.bak" "$P/docs/PROJECT_SUMMARY.md"
+
+  # Usage.
+  run_reg sync
+  assert_rc 2 || ok=1
+  run_reg sync "$R" "$P" --yes
+  assert_rc 2 || ok=1
+  run_reg sync "$TEST_HOME/no-such-registry" "$P"
+  assert_rc 1 || ok=1
+  has "registry directory does not exist" || ok=1
+
+  # A knowledge directory without git: copied, and the result does not claim a commit.
+  rm -rf "$K/.git"
+  run_reg sync "$R" "$P"
+  assert_rc 0 || ok=1
+  has "learnings=updated" || ok=1
+  assert_output_contains "$(last_block)" "commit=skipped (not a git repository)" || ok=1
+  assert_output_contains "$(last_block)" "status=synced" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Run all tests ---
 
 echo "=== kaizen-registry.sh tests ==="
@@ -758,5 +1080,9 @@ test_sync_index_dry_run_and_errors
 test_status
 test_templates_round_trip
 test_entry_count_not_counted
+test_sync_done
+test_sync_asks_for_a_new_id
+test_sync_keeps_text_of_the_mirror
+test_sync_failures
 
 print_results

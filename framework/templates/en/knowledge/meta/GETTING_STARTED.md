@@ -48,9 +48,9 @@ project-root/
 
 | File | Generated from | Written by |
 |------|----------------|------------|
-| `projects/details/{id}.md` | The project's `docs/PROJECT_SUMMARY.md` (a copy) | `/kaizen-update-docs` |
-| `projects/learnings/{id}.md` | The project's `docs/LEARNINGS.md` (a copy) | `/kaizen-update-docs` |
-| `projects/INDEX.md` (the table) | The frontmatter of `details/*.md` | `/kaizen-update-docs`, `/kaizen-unregister-project` |
+| `projects/details/{id}.md` | The project's `docs/PROJECT_SUMMARY.md` (a copy) | `/kaizen-update-docs`, the commit skill |
+| `projects/learnings/{id}.md` | The project's `docs/LEARNINGS.md` (a copy) | `/kaizen-update-docs`, the commit skill |
+| `projects/INDEX.md` (the table) | The frontmatter of `details/*.md` | `/kaizen-update-docs`, the commit skill, `/kaizen-unregister-project` |
 
 - To change what the registry says about a project, edit that project's `docs/` and run `/kaizen-update-docs` there. An edit made in the registry is overwritten by the next sync
 - To check whether a project's copies are current, run this from the project root: `bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" status knowledge`

@@ -5,7 +5,8 @@ description: >-
   Must auto-activate on commit-related requests ("commit", "git commit", "/commit", "コミットして").
   Ensures Conventional Commits messages, secret scanning, symlink-safe staging,
   registry sync before commit, and a commit that names its paths.
-  Scope is the project's own repository — not knowledge/.
+  Scope is the project's own repository; in knowledge/ it only syncs this
+  project's registry copies.
 ---
 
 # kaizen-committing-project
@@ -39,10 +40,28 @@ description: >-
 | 変更対象 | 扱い |
 |---------|------|
 | プロジェクト内コード（`docs/`、ソース、設定ファイル等） | **このスキル** |
-| `knowledge/`（`$KAIZEN_KNOWLEDGE_DIR` への symlink 配下） | kaizen コマンド（`/kaizen-reflect-learning`、`/kaizen-update-docs` 等）が自動コミット。手動コミットが必要な場合は `kaizen-knowledge-commit.sh` に編集したファイルを渡す（→ `kaizen-editing-knowledge/FILE_OPERATIONS.md` の「knowledge/ のコミット」） |
+| `knowledge/`（`$KAIZEN_KNOWLEDGE_DIR` への symlink 配下） | kaizen コマンド（`/kaizen-reflect-learning`、`/kaizen-update-docs` 等）が自動コミット。手動コミットが必要な場合は `kaizen-knowledge-commit.sh` に編集したファイルを渡す（→ `kaizen-editing-knowledge/FILE_OPERATIONS.md` の「knowledge/ のコミット」）。このスキルが `knowledge/` に書くのは、下の「コミットの依頼が覆う範囲」にある同期だけである |
 | マージコミット（`git merge` が作るコミット。衝突を解消したあとの確定を含む） | **下のチェックリストと、メッセージの書式（type・body）は当てない**。チェックリストは、取り込まれるコミットを作るときに当てるものである。手順は `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § マージコミット` |
 
 **判定方法**: ステージ対象が `knowledge/` 配下のみなら、このスキルではなく上記の kaizen コマンドまたは `kaizen-knowledge-commit.sh` を案内する。
+
+---
+
+## コミットの依頼が覆う範囲
+
+「コミットして」という依頼に何が含まれるかは、ここで決まっている。実行しながら広げない。
+
+| 行うこと | 依頼に含むか |
+|---|---|
+| プロジェクト内の変更のコミット | 含む |
+| レジストリの同期（自分のプロジェクトの写しと INDEX の更新と、その `knowledge/` のリポジトリへのコミット） | 含む。`docs/PROJECT_SUMMARY.md` か `docs/LEARNINGS.md` を含むコミットの回に、`kaizen-registry.sh sync` で行う。事前の確認は取らず、行ったことを最後の報告に書く |
+| 上の同期が `needs-confirmation` で止まったときの、その先 | 含まない。ユーザーに確認する |
+| `knowledge/` の、それ以外のファイルの編集とコミット | 含まない |
+| `docs/`・`CLAUDE.md` の本文の更新と棚卸し（`/kaizen-update-docs`） | 含まない。コミットの依頼から、同コマンドを始めない |
+| push（プロジェクトと `knowledge/` の、どちらのリポジトリも） | 含まない |
+
+- 同期に確認を取らないのは、写しが、コミットを頼まれたファイルの複製だからである。ユーザーが新しく決めることは無く、書き換えた写しは `knowledge/` の履歴から戻せる。決めることがある場合（写しにしか無い文が消える、レジストリに無い id が増える）は、スクリプトが書き込む前に止まる
+- ユーザーが `knowledge/` に触らないよう求めた回は、同期しない。写しが古いままであることを、報告に書く
 
 ---
 
@@ -51,7 +70,7 @@ description: >-
 - [ ] `git status --short` で変更対象を確認。**1 列目に印のあるファイル（既にステージされている変更）が、自分でステージしたものかを見る**。覚えの無いものは、ほかのセッションがステージした変更である。触らない（ステージから外すこともしない）。「コミット実行」のとおりにパスを付けてコミットすれば、自分のコミットには入らない
 - [ ] 機密情報（`.env`、認証情報、APIキー等）が、コミットするファイルに含まれていないか確認（ステージしたあとの「ステージと確認」でも、差分の中を見る）
 - [ ] **symlink ガード**: `knowledge/` および `.claude/skills/` `.claude/commands/` `.claude/agents/` 配下のパスを `git add` していないか確認。これらは kaizen 側リポジトリの管理対象であり、symlink 先へステージしようとすると `fatal: ... is beyond a symbolic link` エラーになる
-- [ ] 変更に `docs/PROJECT_SUMMARY.md` `docs/LEARNINGS.md` その他 `docs/` 配下が含まれる場合は、コミット前に `/kaizen-update-docs` を実行してレジストリ（`knowledge/projects/`）を同期させる。`/kaizen-update-docs` の Step 5 で同期、Step 6 で knowledge/ 側を自動コミットするため、先に通しておくこと。同コマンドの Step 7 から来たときは、この項目は済んでいる（次の「レジストリのずれ確認」で確かめる）
+- [ ] **棚卸しの有無を報告に書く**: `docs/` か `CLAUDE.md` の変更を含むコミットで、このセッションで `/kaizen-update-docs` を通していないなら、コミットの報告に 1 行書く: `棚卸し: していない（教訓の重複・卒業の判定は /kaizen-update-docs で行う）`。コミットは止めない。同コマンドの Step 7 から来たときは、この項目は済んでいる（次の「レジストリのずれ確認」で確かめる）
 - [ ] **レジストリのずれ確認**: `docs/PROJECT_SUMMARY.md` か `docs/LEARNINGS.md` を含むコミットでは、同期済みかを機械的に確かめる（同期のあとに docs/ を編集し直すと、ミラーは古いまま残る。エラーは出ない）:
 
   ```bash
@@ -61,8 +80,25 @@ description: >-
   | 終了コード | `status` | 対応 |
   |---|---|---|
   | `0` | `clean` | 同期済み。そのまま進む |
-  | `1` | `drift` | `details=` / `learnings=` が `stale`・`missing`、`index=outdated`、または `uncommitted:` の行がある。`/kaizen-update-docs` を通してからコミットする（同コマンドの Step 7 から来たときは、Step 5〜6 をやり直す）。`note=` が出ていれば、同期の前に docs/ とミラーを `diff` する（ミラー側にだけある記述は、ミラーへ直接書かれたもので、同期で消える。先に docs/ へ移す） |
+  | `1` | `drift` | `details=` / `learnings=` が `stale`・`missing`、`index=outdated`、または `uncommitted:` の行がある。下のコマンドで同期してからコミットする（同コマンドの Step 7 から来たときは、Step 5〜6 をやり直す）。`knowledge/` が git の管理外だと `note=` が出る: 写しにしか無い文が消えるかを、スクリプトは判定できない。同期の前に docs/ と写しを `diff` する |
   | `3` | `error` | 判定できない（`docs/PROJECT_SUMMARY.md` が無い・frontmatter に `project.id` が無い等）。`error=` をユーザーに伝える。`knowledge/` の無いプロジェクトでは、この確認自体を省く |
+
+  `drift` の回の同期（`docs/` の編集を終えてから実行する。次の「参照陳腐化スキャン」で `docs/` を直したら、もう一度）:
+
+  ```bash
+  bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" sync knowledge
+  ```
+
+  写し・INDEX・`knowledge/` へのコミットを、続けて行う。`register`・`sync-index`・`kaizen-knowledge-commit.sh` を自分で並べて代えない（レジストリに無い id のときに止まらない）。出力の最後の `[kaizen-registry-sync]` ブロックで分岐:
+
+  | 終了コード | `status` | 対応 |
+  |---|---|---|
+  | `0` | `synced` / `unchanged` / `skipped` | コミットへ進む。報告に 1 行書く: `レジストリ: 写しを同期した（details=<値> / learnings=<値> / index=<値>、knowledge/ のコミット: <commit= の値>。push はしていない）` |
+  | `4` | `needs-confirmation` | **何も書き込まれていない**。`confirm:` の行をユーザーに示し、どうするかを確認する。`--overwrite-mirror`（写しにしか無い文を消す）と `--new-mirror`（レジストリに無い id を足す）は、その行についてユーザーが承認したあとにだけ付ける。同期しないと決まった回と、ユーザーに確認できないセッションでは、付けずにコミットへ進み、同期していないことと `confirm:` の行を報告に書く |
+  | `3` | `not-committed` | 写しは書き込まれたが、`knowledge/` にコミットされていない。`error=` と、`[kaizen-knowledge-commit]` ブロックの内容を報告に書き、コミットへ進む |
+  | `1` | `error` | 同期していない。`error=` を報告に書き、コミットへ進む |
+
+  `warning:` の行、`uncommitted:` の行のうち自分のプロジェクト以外のもの、`other:` の行（ほかのセッションの変更）は、触らず、あることを伝える
 - [ ] **参照陳腐化スキャン**: 参照側ドキュメントの更新漏れがないか **コミット前に必ず** 確かめる。次を 1 回実行する（まだコミットしていない変更を起点に、消えた見出し・ファイル・関数に言及している行、今回書いた参照の実在、行番号での参照を洗い出す）。変更の種類を見て、実行するかどうかを決めない — 何を探すかは、スクリプトが差分から決める（`docs/` を編集していなくても、ソースコードの行が増減すれば、`ファイル名:行番号` の形の参照がずれる）:
 
   ```bash
@@ -191,6 +227,7 @@ git commit -F <message-file> -- <paths>
 | **パスを付けない `git commit`** | ステージされているものをすべて確定する。個別に `git add` していても、ほかのセッションがステージした変更が自分のコミットに入る。例外は 2 つだけである: `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § ステージした版と作業ツリーの版が違うファイル` の手順と、衝突を解消したマージの確定（`.claude/skills/kaizen-committing-project/COMMIT_CASES.md § マージコミット`） |
 | **`git mv` / `git rm` 直後の宙ぶらりん放置** | 上記と同根。ステージしたまま放置すると、次に誰かがパスを付けずにコミットしたときに巻き込まれる。`git add` には消えた側のパスを渡さず、`git commit` には渡す（→ `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § リネーム・移動・削除を含むコミット`） |
 | **symlink 配下（`knowledge/` 等）のステージ** | kaizen 側リポジトリの管理対象。kaizen コマンドか `kaizen-knowledge-commit.sh`（編集したファイルだけを渡す）を使う。knowledge/ のリポジトリで `git add -A` やパスなしの `git commit` を使わない — 他セッションが編集途中のファイルまで自分のコミットに入る |
+| **確認の前に、`--overwrite-mirror`・`--new-mirror` を付けて同期する** | スクリプトが止まったのは、ユーザーが決めることがあるからである。コミットの依頼は、その答えを含まない（→ 「コミットの依頼が覆う範囲」） |
 | **type の誤選択** | 変更履歴の分類が崩れる |
 
 ---
@@ -209,4 +246,4 @@ git commit -F <message-file> -- <paths>
 | スキル/コマンド | 用途 |
 |---------------|------|
 | `kaizen-editing-knowledge` | `knowledge/` や `.claude/skills/` 編集時のガードレール（symlink 環境の git 操作は同スキルの `FILE_OPERATIONS.md`） |
-| `/kaizen-update-docs` | プロジェクトドキュメント更新時に発動。Step 5 でレジストリ同期、Step 6 で knowledge/ を自動コミット（コミット前に通すこと）。承認の範囲にコミットがあれば、Step 7 がこのスキルを発動して、プロジェクト内の変更をコミットする |
+| `/kaizen-update-docs` | プロジェクトドキュメント更新時に発動。Step 5〜6 でレジストリを同期し、knowledge/ にコミットする。コミットの依頼からは始めない。承認の範囲にコミットがあれば、Step 7 がこのスキルを発動して、プロジェクト内の変更をコミットする |
