@@ -49,8 +49,8 @@
 #   The `learnings=` line always says what happened and why.
 #   Stops before writing (status=needs-confirmation, exit code 4) when a copy
 #   would erase text that is only in the mirror: the mirror differs from the
-#   project file, is not committed, and is not a version the project's own
-#   repository has. --overwrite-mirror copies anyway. A mirror that is committed
+#   project file, is not committed, and is not a version that the project's own
+#   repository has in a commit. --overwrite-mirror copies anyway. A mirror that is committed
 #   is overwritten without a word — the history keeps the old text. Without git
 #   in the knowledge directory this cannot be judged, and the copy is made.
 #   --existing-only stops in the same way when there is no details/<id>.md yet.
@@ -545,8 +545,8 @@ registry_in_git() {
 
 # only_in_mirror <project file> <mirror> — would copying the project file over
 # the mirror erase text that nothing else holds? True when the mirror differs,
-# is not committed (or git ignores it, or git cannot say), and the project's
-# repository does not know that content either. The last condition lets a sync
+# is not committed (or git ignores it, or git cannot say), and no commit of the
+# project's repository has that content either. The last condition lets a sync
 # through whose commit failed earlier: that mirror was copied from the project.
 only_in_mirror() {
   local src="$1" dst="$2" pending blob
@@ -557,7 +557,9 @@ only_in_mirror() {
     [ -n "$pending" ] || return 1
   fi
   blob="$(git -C "$REG" hash-object --no-filters -- "$dst" 2>/dev/null)" || return 0
-  if git -C "${src%/*}" cat-file -e "$blob" 2>/dev/null; then return 1; fi
+  # In a commit, not merely in the object database: content that was only
+  # staged is there too (`cat-file -e` finds it), and no history brings it back.
+  if [ -n "$(git -C "${src%/*}" log --all --format=%H -n 1 --find-object="$blob" 2>/dev/null)" ]; then return 1; fi
   return 0
 }
 

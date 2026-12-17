@@ -945,6 +945,23 @@ test_sync_keeps_text_of_the_mirror() {
     assert_eq "$(snap)" "$before" "$how: nothing is written before the answer" || ok=1
   done
 
+  # The same text was staged in the project once and never committed: git still
+  # has the object, but no history brings the text back.
+  git -C "$K" reset -q --hard
+  echo "ONLY STAGED" >> "$L"
+  cp "$P/docs/LEARNINGS.md" "$TEST_HOME/learnings.bak"
+  cp "$L" "$P/docs/LEARNINGS.md"
+  git -C "$P" add docs/LEARNINGS.md
+  git -C "$P" reset -q
+  cp "$TEST_HOME/learnings.bak" "$P/docs/LEARNINGS.md"
+  git -C "$P" cat-file -e "$(git hash-object --no-filters "$L")" \
+    || { echo "  FAIL: the fixture should leave the object in the project's repository"; ok=1; }
+  before="$(snap)"
+  run_reg sync "$R" "$P"
+  assert_rc 4 || ok=1
+  has "confirm: projects/learnings/demo.md has uncommitted text" || ok=1
+  assert_eq "$(snap)" "$before" "staged only: nothing is written before the answer" || ok=1
+
   # After the answer.
   run_reg sync "$R" "$P" --overwrite-mirror
   assert_rc 0 || ok=1
