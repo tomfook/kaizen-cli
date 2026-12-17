@@ -427,6 +427,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 **承認範囲のルール**: 承認が何を覆うかは、承認の前に書く。書かなければ、範囲は Step 5 以降で、実行しながら決めることになる。
 
 - **覆うのは「この承認に含まれる実行範囲」に書いたものだけ**: 「はい」は、そこに書いた更新・レジストリ同期・コミットを覆う。push は、どの承認にも含めない（行わない）。コミットを範囲に入れた回は、「はい（コミットは見送り）」の選択肢を必ず並べる
+- **コミットの依頼は、この承認の代わりにならない**: 「コミットして」という依頼が含むのは、プロジェクト内のコミットと、レジストリの同期だけである（範囲の一覧は `.claude/skills/kaizen-committing-project/SKILL.md § コミットの依頼が覆う範囲`）。依頼がそれだけの回は、このコマンドを始めず、`kaizen-committing-project` スキルでコミットする。このコマンドを始めた回は、依頼にコミットが入っていても、Step 3 の提案を出して承認を待つ
 - **コミットするファイルは、名前で列挙する**: 対象は、Step 4 で編集するファイルと、その更新が記録している今回の作業の変更である。提案を書く前に `git status --short` で確かめる。列挙しなかった未コミットの変更は、コミットしない
 - **コミットを分けるなら、ここで決める**（Step 4 の編集を始める前）: 意図ごとに、編集するファイルを並べる。同じファイルが 2 つの意図に現れたら、分けずに 1 コミットにし、メッセージに両方を書く（同じファイルの中は、あとから分けられない）。コミットが 1 件も無いリポジトリ（`git log --oneline -1` が何も返さない）でも、1 コミットにする
 - **memory の削除は「はい」に含めない**: memory は git の管理外にあり、消すと戻せない。別枠の項目に 1 件ずつ並べ、記号を挙げて承認されたものだけを消す。docs に転記してから消す昇格も、消す部分は別枠である
@@ -443,6 +444,8 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 | 作業の直接の成果物（今回の作業内容の記録、完了マーク、作業で作ったファイルへのポインタ） | 承認を待たずに Step 4 で書く。Step 5〜6 も実行する |
 | それ以外（判断を Design Decisions・`CLAUDE.md` に書くこと、既存の記述の書き直し・削除、構成の変更、棚卸しによる削除、別枠の項目） | 実行しない。提案として最後の報告に残す |
 | プロジェクト内のコミット（Step 7） | 起動した指示がコミットを求めている回だけ行う。求めていなければ行わず、未コミットのファイルを報告に並べる |
+
+Step 5 の同期が `needs-confirmation` で止まった回は、オプションを付けてやり直さない。同期していないことと `confirm:` の行を、最後の報告に残す。
 
 省けるのは、承認を待つことだけである。Step 1 の計測、重複チェック（セッション中に書いた教訓への遡及を含む）、Step 4 の節の読み返しと参照の確認は省かない。
 
@@ -532,35 +535,35 @@ python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py" --project . --memory 
 
 レジストリは**派生物**で、正本はプロジェクト側の `docs/` にある。`knowledge/projects/` 配下（`INDEX.md`・`details/`・`learnings/`）は手で編集せず、必ず下のスクリプトで更新する（手で直した内容は次の同期で上書きされる）。
 
+**行う回**: Step 3 の範囲に「レジストリ同期: あり」と書き、それが承認された回だけ行う（ユーザーに確認できないセッションでは、Step 3 の表に従う）。承認の前に、下のコマンドを実行しない。
+
 **前提条件**: プロジェクトルートに `knowledge/` があること。無ければ「knowledge/ が見つかりません。レジストリ同期をスキップします。」と表示して、Step 5 と Step 6 をスキップする（Step 7 には進む）。
 
 **前提**: Step 4 の編集をすべて終えている。同期は、実行した時点のファイルを写すだけである。同期のあとで `docs/PROJECT_SUMMARY.md` か `docs/LEARNINGS.md` を 1 文字でも編集したら、Step 5〜6 をやり直す（ミラーは古いまま残り、エラーは出ない。Step 7 のチェックリストが、`kaizen-registry.sh status` で確かめる）。
 
 **注意**: `knowledge/` はシンボリンクであり、Glob ツールはシンボリンク先を辿れない。レジストリの中身（`knowledge/projects/INDEX.md` など）を確かめるときは、Read ツールでパスを直接指定する。
 
-1. ミラーの同期（`details/{id}.md` と `learnings/{id}.md`）:
+1. 同期する（ミラー `details/{id}.md`・`learnings/{id}.md` の更新、`INDEX.md` の再生成、`knowledge/` へのコミットを、続けて行う）:
 
    ```bash
-   bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" register knowledge
+   bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" sync knowledge
    ```
 
-   プロジェクト ID は `docs/PROJECT_SUMMARY.md` の frontmatter（`project.id`）から読まれる。引数では渡さない（別名のミラーを作る取り違えが起きない）。`[kaizen-registry-register]` ブロックの `status` で分岐:
+   プロジェクト ID は `docs/PROJECT_SUMMARY.md` の frontmatter（`project.id`）から読まれる。引数では渡さない（別名のミラーを作る取り違えが起きない）。`register`・`sync-index`・`kaizen-knowledge-commit.sh` を自分で並べて代えない（レジストリに無い id のときに止まらない）。
+
+2. 出力の最後の `[kaizen-registry-sync]` ブロックの `status` で分岐:
 
    | `status` | 対応 |
    |---|---|
-   | `ok` | `details=` と `learnings=` の値（`created` / `updated` / `unchanged` / `not-synced` / `kept`）を報告に含める。`learnings=not-synced` のときは `learnings_reason=` も添える（同期されなかった回を無音にしない） |
-   | `skipped` | frontmatter に `registry: false` がある。同期しない。手順 2 と Step 6 もスキップする |
-   | `error`（終了コード `1`） | `error=` を表示し、Step 5 と Step 6 を中断する（何も書き込まれていない）。`source_lost=` の行があれば、`docs/PROJECT_SUMMARY.md` が失われてミラーだけが残っている。ミラーから復元する案をユーザーに示す |
+   | `synced` / `unchanged` | `details=` と `learnings=` の値（`created` / `updated` / `unchanged` / `not-synced` / `kept`）と、`index=` の値を報告に含める。`learnings=not-synced` のときは、`[kaizen-registry-register]` ブロックの `learnings_reason=` も添える（同期されなかった回を無音にしない） |
+   | `skipped` | frontmatter に `registry: false` がある。同期しない。Step 6 もスキップする |
+   | `needs-confirmation`（終了コード `4`） | 何も書き込まれていない。Step 3 の承認は、この先を含まない。`confirm:` の行をユーザーに示して確認する。`--overwrite-mirror`（ミラーにしか無い文を消す）と `--new-mirror`（レジストリに無い id を足す）は、その行についてユーザーが承認したあとにだけ付けて、やり直す。同期しないと決まった回は、Step 6 をスキップして Step 7 に進む |
+   | `not-committed`（終了コード `3`） | ミラーは書き込まれたが、コミットされていない。`error=` を伝え、Step 6 の表に従う |
+   | `error`（終了コード `1`） | 上のブロックの `error=` を表示し、Step 5 と Step 6 を中断する。`source_lost=` の行があれば、`docs/PROJECT_SUMMARY.md` が失われてミラーだけが残っている。ミラーから復元する案をユーザーに示す |
 
    `docs/LEARNINGS.md` は、エントリ（コードフェンスの外の `### ` 見出し）が 1 件以上できた回から同期される。一度同期したあとは毎回全文を写す（ミラーに古いエントリを残さない）。フィルタはしない — `→ knowledge/` マーカーの判定は auditor 側で行う。
 
-2. INDEX の再生成:
-
-   ```bash
-   bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" sync-index knowledge
-   ```
-
-   `details/*.md` の frontmatter から一覧表を作り直す（表の前後の文章は保持される。`INDEX.md` が無ければテンプレートから作る）。`[kaizen-registry-sync-index]` ブロックの `index=`（`updated` / `unchanged` / `created`）と、`added` / `updated` / `removed` の件数を報告に含める。`status=error` なら `error=` を表示する（`INDEX.md` は変更されていない）。
+   一覧表は、`details/*.md` の frontmatter から作り直される（表の前後の文章は保持される。`INDEX.md` が無ければテンプレートから作る）。
 
 3. 出力に次の行があれば、そのままユーザーに伝える:
 
@@ -572,27 +575,15 @@ python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py" --project . --memory 
 
 ### Step 6: knowledge/ の自動コミット
 
-Step 5 を実行した場合、**自分のプロジェクトのミラーと INDEX だけ**をコミットする（`<project-id>` は Step 5 の `project_id=` の値）:
+Step 5 の `sync` が、**自分のプロジェクトのミラーと INDEX だけ**をコミットしている。コミットのコマンドを、あらためて実行しない。出力の `[kaizen-knowledge-commit]` ブロックで、結果を確かめる:
 
-```bash
-bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-knowledge-commit.sh" \
-  -m "kaizen sync: update project registry for <project-id>" \
-  -- knowledge/projects/INDEX.md \
-     knowledge/projects/details/<project-id>.md \
-     knowledge/projects/learnings/<project-id>.md
-```
+| `status` | 対応 |
+|---|---|
+| `committed` | `message:` の件名と `committed:` のファイルが、自分のプロジェクトのものだけかを確認して報告 |
+| `nothing` / `skipped` | 変更なし、または git リポジトリでない。そのまま続行 |
+| `blocked` / `error` | コミットされていない。`error=` と `git:` / `failed:` の内容を警告として表示して続行（knowledge/ の変更自体は保持されている）。原因を解消したら、Step 5 の `sync` をもう一度実行する |
 
-- `learnings/<project-id>.md` が無い回も、3 つとも渡してよい（無いパスは `skipped:` に出るだけで、残りはコミットされる）
-- `git add -A` やパスを付けない `git commit` は使わない — knowledge/ は全プロジェクト・全セッションの共有物で、他セッションが編集途中のファイルまで自分のコミットに入る
-
-出力の `[kaizen-knowledge-commit]` ブロックの `status` で分岐:
-
-| 終了コード | `status` | 対応 |
-|---|---|---|
-| `0` | `committed` | `message:` の件名と `committed:` のファイルが意図どおりか確認して報告 |
-| `0` | `nothing` / `skipped` | 変更なし、または git リポジトリでない。そのまま続行 |
-| `2` | `error` | git の失敗。`git:` / `failed:` の内容を警告として表示して続行（knowledge/ の変更自体は保持されている） |
-| `3` | `error` | パス・引数の誤り。`error=` を読んで直し、再実行する |
+`skipped:` の行は、渡したパスにファイルが無かったことを示す（`docs/LEARNINGS.md` がまだ同期されていないプロジェクト）。残りはコミットされている。
 
 `other:` の行（今回のコミットに含めなかった他の未コミット変更）があれば、**触らず**、あることをユーザーに伝える。
 
@@ -608,7 +599,7 @@ Step 3 の範囲に「プロジェクト内のコミット: あり」と書き�
 2. チェックリストに従ってコミットする
    - `git add` するのは、Step 3 に列挙したファイルだけである。ほかの未コミットの変更が見えても、足さない（足すなら、ユーザーに確認する）
    - コミットの分け方は、Step 3 で決めたとおりにする。ここで分け直さない
-   - 「レジストリのずれ確認」が `drift` を返したら、Step 5 のあとで `docs/` を編集し直している。Step 5〜6 をやり直してから、コミットする
+   - 「レジストリのずれ確認」が `drift` を返したら、Step 5 のあとで `docs/` を編集し直している。Step 5〜6 をやり直してから、コミットする（Step 5 で、同期しないと決まった回は、`drift` のまま進む）
    - 「参照陳腐化スキャン」は、Step 4 の「参照の確認」のあとに編集していなければ、省いてよい
 3. コミットのあとで `git status --short` を実行し、列挙したファイルが残っていないことを確かめる
 4. **push しない**（承認の範囲に無い）。必要なら、最後の報告で案内する

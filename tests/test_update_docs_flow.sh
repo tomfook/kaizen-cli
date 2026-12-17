@@ -142,6 +142,7 @@ test_scope_rules() {
   assert_output_contains "$rules" "**承認範囲のルール**: 承認が何を覆うかは、承認の前に書く。" || ok=1
   for item in \
     "- **覆うのは「この承認に含まれる実行範囲」に書いたものだけ**" \
+    "- **コミットの依頼は、この承認の代わりにならない**" \
     "- **コミットするファイルは、名前で列挙する**" \
     "- **コミットを分けるなら、ここで決める**（Step 4 の編集を始める前）" \
     "- **memory の削除は「はい」に含めない**" \
@@ -178,6 +179,28 @@ test_scope_rules() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 3b: a commit request does not start the command, and does not stand in for its approval ---
+test_commit_request() {
+  local test_name="commit request: both files give it the same range, the sync of the registry and nothing else in knowledge/"
+  setup_test_env "$test_name"
+  local ok=0 rules range heading='コミットの依頼が覆う範囲'
+  rules="$(after_template)"
+
+  assert_output_contains "$rules" \
+    "「コミットして」という依頼が含むのは、プロジェクト内のコミットと、レジストリの同期だけである（範囲の一覧は \`.claude/skills/kaizen-committing-project/SKILL.md § $heading\`）" || ok=1
+  assert_output_contains "$rules" "依頼がそれだけの回は、このコマンドを始めず、\`kaizen-committing-project\` スキルでコミットする。" || ok=1
+  assert_output_contains "$rules" "このコマンドを始めた回は、依頼にコミットが入っていても、Step 3 の提案を出して承認を待つ" || ok=1
+
+  # The section the command points at exists, and says the same.
+  range="$(bash "$EXTRACT" "$COMMITTING" "$heading" 2>&1)" || ok=1
+  assert_output_contains "$range" "| プロジェクト内の変更のコミット | 含む |" || ok=1
+  assert_output_contains "$range" "その \`knowledge/\` のリポジトリへのコミット） | 含む。" || ok=1
+  assert_output_contains "$range" "（\`/kaizen-update-docs\`） | 含まない。コミットの依頼から、同コマンドを始めない |" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Test 4: a session that cannot ask ---
 test_noninteractive() {
   local test_name="Step 3: a session that cannot ask writes the direct record only, and skips nothing but the wait"
@@ -194,6 +217,8 @@ test_noninteractive() {
   assert_output_contains "$rules" \
     "| プロジェクト内のコミット（Step 7） | 起動した指示がコミットを求めている回だけ行う。求めていなければ行わず、未コミットのファイルを報告に並べる |" || ok=1
   assert_output_contains "$rules" "省けるのは、承認を待つことだけである。" || ok=1
+  assert_output_contains "$rules" \
+    "Step 5 の同期が \`needs-confirmation\` で止まった回は、オプションを付けてやり直さない。同期していないことと \`confirm:\` の行を、最後の報告に残す。" || ok=1
   assert_output_contains "$rules" \
     "Step 1 の計測、重複チェック（セッション中に書いた教訓への遡及を含む）、Step 4 の節の読み返しと参照の確認は省かない。" || ok=1
 
@@ -236,9 +261,10 @@ test_step4_follows_range() {
 test_commit_step() {
   local test_name="Step 7: the commit comes after the sync, only when approved, through the commit skill, with the listed files, without a push"
   setup_test_env "$test_name"
-  local ok=0 step7 step5 list
+  local ok=0 step7 step5 step6 list
   step7="$(section 'Step 7: プロジェクト内変更のコミット')" || ok=1
   step5="$(section 'Step 5: プロジェクトレジストリ同期')" || ok=1
+  step6="$(section 'Step 6: knowledge/ の自動コミット')" || ok=1
   list="$(bash "$EXTRACT" --list "$UPDATE_DOCS")"
 
   in_order "$list" "### Step 4: 承認後に更新実行" "### Step 5: プロジェクトレジストリ同期" || ok=1
@@ -259,6 +285,7 @@ test_commit_step() {
   assert_output_contains "$step7" "コミットの分け方は、Step 3 で決めたとおりにする。ここで分け直さない" || ok=1
   assert_output_contains "$step7" \
     "「レジストリのずれ確認」が \`drift\` を返したら、Step 5 のあとで \`docs/\` を編集し直している。Step 5〜6 をやり直してから、コミットする" || ok=1
+  assert_output_contains "$step7" "（Step 5 で、同期しないと決まった回は、\`drift\` のまま進む）" || ok=1
   assert_output_contains "$step7" "コミットのあとで \`git status --short\` を実行し、列挙したファイルが残っていないことを確かめる" || ok=1
   assert_output_contains "$step7" "4. **push しない**（承認の範囲に無い）。" || ok=1
   assert_output_contains "$step7" \
@@ -270,6 +297,14 @@ test_commit_step() {
     "同期のあとで \`docs/PROJECT_SUMMARY.md\` か \`docs/LEARNINGS.md\` を 1 文字でも編集したら、Step 5〜6 をやり直す" || ok=1
   assert_output_contains "$step5" "Step 5 と Step 6 をスキップする（Step 7 には進む）。" \
     "a project without knowledge/ still commits" || ok=1
+
+  # The sync waits for the approval, and the approval does not reach past the point where the script stops.
+  assert_output_contains "$step5" "Step 3 の範囲に「レジストリ同期: あり」と書き、それが承認された回だけ行う" || ok=1
+  assert_output_contains "$step5" "承認の前に、下のコマンドを実行しない。" || ok=1
+  assert_output_contains "$step5" "| \`needs-confirmation\`（終了コード \`4\`） | 何も書き込まれていない。Step 3 の承認は、この先を含まない。" || ok=1
+  assert_output_contains "$step5" "その行についてユーザーが承認したあとにだけ付けて、やり直す。" || ok=1
+  assert_output_contains "$step5" "同期しないと決まった回は、Step 6 をスキップして Step 7 に進む |" || ok=1
+  assert_output_contains "$step6" "コミットのコマンドを、あらためて実行しない。" || ok=1
 
   # The names Step 7 uses for the items of the checklist are the names the skill uses.
   assert_file_contains "$COMMITTING" "- [ ] **レジストリのずれ確認**" || ok=1
@@ -395,6 +430,10 @@ test_docs_both_languages() {
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "**承認が何を覆うかは、承認を求める前に書く。**" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "push は、どの承認にも含まれない。" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "コミットは同期のあと、最後に行う。" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "**A commit request covers the sync of the project's own registry copies.**" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "**コミットの依頼は、自分のプロジェクトのレジストリのコピーの同期を含む。**" || ok=1
+  assert_file_contains "$d/QUICKSTART.md" '- **What "commit this" covers**:' || ok=1
+  assert_file_contains "$d/QUICKSTART.ja.md" "- **「コミットして」が覆う範囲**:" || ok=1
   assert_file_contains "$d/QUICKSTART.md" '- **What "yes" covers**:' || ok=1
   assert_file_contains "$d/QUICKSTART.md" "A push is never part of it." || ok=1
   assert_file_contains "$d/QUICKSTART.ja.md" "- **「はい」が覆う範囲**:" || ok=1
@@ -463,12 +502,9 @@ EOF
   has "learnings=stale" || ok=1
 
   # Step 5 and Step 6: the gate is clean while the project still has uncommitted changes.
-  run_in "$P" bash "$REGISTRY" register knowledge;   rc_is 0 || ok=1
-  run_in "$P" bash "$REGISTRY" sync-index knowledge; rc_is 0 || ok=1
-  run_in "$P" bash "$KC" -m "kaizen sync: update project registry for demo" -- \
-    knowledge/projects/INDEX.md knowledge/projects/details/demo.md knowledge/projects/learnings/demo.md
+  run_in "$P" bash "$REGISTRY" sync knowledge
   rc_is 0 || ok=1
-  has "status=committed" || ok=1
+  has "status=synced" || ok=1
   [ "$(git -C "$P" status --porcelain | wc -l | tr -d ' ')" = "2" ] \
     || { echo "  FAIL: the project should still have its 2 uncommitted files: $(git -C "$P" status --porcelain)"; ok=1; }
   run_in "$P" bash "$REGISTRY" status knowledge
@@ -495,10 +531,7 @@ EOF
   has "learnings=stale" || ok=1
   has "details=match" || ok=1
   # Step 5 and Step 6 again, as Step 7 says.
-  run_in "$P" bash "$REGISTRY" register knowledge;   rc_is 0 || ok=1
-  run_in "$P" bash "$REGISTRY" sync-index knowledge; rc_is 0 || ok=1
-  run_in "$P" bash "$KC" -m "kaizen sync: update project registry for demo" -- \
-    knowledge/projects/INDEX.md knowledge/projects/details/demo.md knowledge/projects/learnings/demo.md
+  run_in "$P" bash "$REGISTRY" sync knowledge
   rc_is 0 || ok=1
   run_in "$P" bash "$REGISTRY" status knowledge
   rc_is 0 || ok=1
@@ -511,19 +544,23 @@ EOF
   has "status=drift" || ok=1
   has "details=stale" || ok=1
   has "learnings=match" || ok=1
-  run_in "$P" bash "$REGISTRY" register knowledge;   rc_is 0 || ok=1
-  run_in "$P" bash "$REGISTRY" sync-index knowledge; rc_is 0 || ok=1
-  run_in "$P" bash "$KC" -m "kaizen sync: update project registry for demo" -- \
-    knowledge/projects/INDEX.md knowledge/projects/details/demo.md knowledge/projects/learnings/demo.md
+  run_in "$P" bash "$REGISTRY" sync knowledge
   rc_is 0 || ok=1
   run_in "$P" bash "$REGISTRY" status knowledge
   rc_is 0 || ok=1
   has "status=clean" || ok=1
 
   # The commands above are the ones the command file gives.
-  assert_file_contains "$UPDATE_DOCS" 'bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" register knowledge' || ok=1
-  assert_file_contains "$UPDATE_DOCS" 'bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" sync-index knowledge' || ok=1
+  local f
   assert_file_contains "$COMMITTING" 'bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" status knowledge' || ok=1
+  for f in "$UPDATE_DOCS" "$COMMITTING"; do
+    assert_file_contains "$f" 'bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" sync knowledge' || ok=1
+    # The steps of sync, written out one by one, do not stop at an id the registry does not have.
+    if grep -nE 'kaizen-registry\.sh"? (register|sync-index)|^ *bash .*kaizen-knowledge-commit\.sh' "$f"; then
+      echo "  FAIL: ${f##*/} should sync with one command, not with the steps of it"
+      ok=1
+    fi
+  done
 
   teardown_test_env
   record_result "$test_name" "$ok"
@@ -1242,6 +1279,7 @@ echo "=== /kaizen-update-docs: approval range, commit step, completion checklist
 test_scope_in_template
 test_separate_items_in_template
 test_scope_rules
+test_commit_request
 test_noninteractive
 test_step4_follows_range
 test_commit_step

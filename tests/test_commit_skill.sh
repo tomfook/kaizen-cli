@@ -376,6 +376,58 @@ test_merge_wording() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 5b: what a commit request covers, and where the sync stops ---
+test_request_range() {
+  local test_name="range: a commit request covers the registry sync and no other write to knowledge/, and the options wait for an answer"
+  setup_test_env "$test_name"
+  local ok=0 range list text code
+
+  range="$(section "$SKILL" 'コミットの依頼が覆う範囲')" || ok=1
+  assert_output_contains "$range" "| レジストリの同期（自分のプロジェクトの写しと INDEX の更新と、その \`knowledge/\` のリポジトリへのコミット） | 含む。" || ok=1
+  assert_output_contains "$range" "\`docs/PROJECT_SUMMARY.md\` か \`docs/LEARNINGS.md\` を含むコミットの回に、\`kaizen-registry.sh sync\` で行う。事前の確認は取らず、行ったことを最後の報告に書く |" || ok=1
+  for text in \
+    "| 上の同期が \`needs-confirmation\` で止まったときの、その先 | 含まない。ユーザーに確認する |" \
+    "| \`knowledge/\` の、それ以外のファイルの編集とコミット | 含まない |" \
+    "（\`/kaizen-update-docs\`） | 含まない。コミットの依頼から、同コマンドを始めない |" \
+    "| push（プロジェクトと \`knowledge/\` の、どちらのリポジトリも） | 含まない |" \
+    "ユーザーが \`knowledge/\` に触らないよう求めた回は、同期しない。"; do
+    assert_output_contains "$range" "$text" || ok=1
+  done
+
+  # The range is known before the checklist acts on it.
+  in_order "$(cat "$SKILL")" "## コミットの依頼が覆う範囲" "## コミット前チェックリスト" || ok=1
+
+  list="$(section "$SKILL" 'コミット前チェックリスト')" || ok=1
+  in_order "$list" '/framework/bin/kaizen-registry.sh" status knowledge' '/framework/bin/kaizen-registry.sh" sync knowledge' || ok=1
+  assert_output_contains "$list" "下のコマンドで同期してからコミットする" || ok=1
+  assert_output_contains "$list" "その行についてユーザーが承認したあとにだけ付ける。" || ok=1
+  assert_output_contains "$list" "ユーザーに確認できないセッションでは、付けずにコミットへ進み、同期していないことと \`confirm:\` の行を報告に書く |" || ok=1
+  assert_output_contains "$list" "\`レジストリ: 写しを同期した（" "what was done without asking is reported" || ok=1
+  assert_output_contains "$list" "\`棚卸し: していない（" "the inventory that did not happen is reported" || ok=1
+  assert_file_contains "$SKILL" "| **確認の前に、\`--overwrite-mirror\`・\`--new-mirror\` を付けて同期する** |" || ok=1
+
+  # No line of the skill sends a commit request through the command, and no example carries an option.
+  for text in "を通してからコミットする" "\`/kaizen-update-docs\` を実行して" "コミット前に通すこと"; do
+    assert_output_not_contains "$(cat "$SKILL")" "$text" "the commit skill should not start /kaizen-update-docs ('$text')" || ok=1
+  done
+  if grep -nE 'kaizen-registry\.sh" sync .*--' "$SKILL"; then
+    echo "  FAIL: the command to copy should carry no option"
+    ok=1
+  fi
+
+  # The statuses in the table are the ones the script prints, with their exit codes.
+  code="$(sed -n '/^do_sync() {/,/^}/p' "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh")"
+  for text in "synced 0" "unchanged 0" "skipped 0" "needs-confirmation 4" "not-committed 3"; do
+    assert_output_contains "$code" "close_block $text" || ok=1
+    assert_output_contains "$list" "\`${text% *}\`" || ok=1
+  done
+  assert_output_contains "$list" "| \`4\` | \`needs-confirmation\` | **何も書き込まれていない**。" || ok=1
+  assert_output_contains "$list" "| \`3\` | \`not-committed\` |" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Test 6: the user-facing documents describe the skill, in both languages ---
 test_docs_both_languages() {
   local test_name="docs: DESIGN_PRINCIPLES and CUSTOMIZATION describe the commit with paths and the supporting file, in both languages"
@@ -805,6 +857,7 @@ test_stage_and_look
 test_reference_scan
 test_cases_table
 test_cases_wording
+test_request_range
 test_docs_both_languages
 test_git_pathless_commit
 test_git_command_form

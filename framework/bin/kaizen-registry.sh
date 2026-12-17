@@ -4,7 +4,9 @@
 # from the mirrors.
 #
 # Usage:
+#   kaizen-registry.sh sync       <registry_dir> [<project_dir>] [--new-mirror] [--overwrite-mirror]
 #   kaizen-registry.sh register   <registry_dir> [<project_dir>] [--expect-id <id>]
+#                                 [--existing-only] [--overwrite-mirror]
 #   kaizen-registry.sh sync-index <registry_dir> [--drop <project-id>] [--dry-run]
 #   kaizen-registry.sh status     <registry_dir> [<project_dir>]
 #
@@ -20,6 +22,21 @@
 #   projects/learnings/<id>.md  copy of docs/LEARNINGS.md         (register)
 #   projects/INDEX.md           table generated from details/*.md (sync-index)
 #
+# sync
+#   register, sync-index, and the commit of the three registry files of this
+#   project, in one run. This is what a commit request covers (see the commit
+#   skill), so nobody is asked before it — except where it stops by itself,
+#   before anything is written (status=needs-confirmation, exit code 4), with a
+#   `confirm:` line for each reason:
+#     - a mirror holds text that no repository has (see register).
+#       --overwrite-mirror: the user agreed to lose it.
+#     - the registry has no mirror of this id yet: a project that was never
+#       registered, or whose project.id was changed (the mirror under the old
+#       id would stay). --new-mirror: the user agreed to add the id.
+#   Pass one of the two options only after the user answered.
+#   The output is the block of each step, then a [kaizen-registry-sync] block
+#   with the result. Never pushes.
+#
 # register
 #   Copies the two files. The project id is read from the frontmatter of
 #   docs/PROJECT_SUMMARY.md (project.id) — it is not an argument, so a mirror
@@ -30,6 +47,13 @@
 #   fences, as kaizen-learnings-inventory.sh counts it), and from then on every
 #   time, so the mirror never keeps entries the source dropped.
 #   The `learnings=` line always says what happened and why.
+#   Stops before writing (status=needs-confirmation, exit code 4) when a copy
+#   would erase text that is only in the mirror: the mirror differs from the
+#   project file, is not committed, and is not a version the project's own
+#   repository has. --overwrite-mirror copies anyway. A mirror that is committed
+#   is overwritten without a word — the history keeps the old text. Without git
+#   in the knowledge directory this cannot be judged, and the copy is made.
+#   --existing-only stops in the same way when there is no details/<id>.md yet.
 #
 # sync-index
 #   Rebuilds the table of projects/INDEX.md (the rows under the `| ID |`
@@ -49,7 +73,8 @@
 #
 # status
 #   Read-only. Compares the project's docs/ with its mirrors and tells whether
-#   INDEX.md is current and whether the mirrors are committed.
+#   INDEX.md is current and whether the mirrors are committed. A `note=` line
+#   says when a sync would erase text (register stops there), or cannot tell.
 #
 # Frontmatter: a restricted reader, not a YAML parser. It reads the scalar
 # keys id, name, status, created, updated, registry and the list `keywords`
@@ -59,8 +84,14 @@
 # `label: text` lines.
 #
 # Exit codes:
+#   sync:                  0 = done (status=synced | unchanged | skipped),
+#                          1 = error, 2 = usage error, 3 = the files are
+#                          written but not committed (status=not-committed),
+#                          4 = the user has to be asked, nothing was written
+#                          (status=needs-confirmation)
 #   register / sync-index: 0 = done (status=ok | skipped), 1 = error (nothing
-#                          was written), 2 = usage error
+#                          was written), 2 = usage error; register also 4 = the
+#                          user has to be asked, nothing was written
 #   status:                0 = in sync, 1 = drift (stale or missing mirror,
 #                          INDEX out of date, uncommitted mirror), 2 = usage
 #                          error, 3 = cannot determine
@@ -79,7 +110,8 @@ trap cleanup EXIT
 
 usage() {
   cat >&2 <<'EOF'
-Usage: kaizen-registry.sh register   <registry_dir> [<project_dir>] [--expect-id <id>]
+Usage: kaizen-registry.sh sync       <registry_dir> [<project_dir>] [--new-mirror] [--overwrite-mirror]
+       kaizen-registry.sh register   <registry_dir> [<project_dir>] [--expect-id <id>] [--existing-only] [--overwrite-mirror]
        kaizen-registry.sh sync-index <registry_dir> [--drop <project-id>] [--dry-run]
        kaizen-registry.sh status     <registry_dir> [<project_dir>]
 EOF
@@ -505,6 +537,30 @@ uncommitted() {
   git -C "$reg" status --short --untracked-files=all -- "$@" 2>/dev/null || true
 }
 
+# registry_in_git — is the registry ($REG) inside a git work tree?
+registry_in_git() {
+  command -v git >/dev/null 2>&1 || return 1
+  git -C "$REG" rev-parse --is-inside-work-tree >/dev/null 2>&1
+}
+
+# only_in_mirror <project file> <mirror> — would copying the project file over
+# the mirror erase text that nothing else holds? True when the mirror differs,
+# is not committed (or git ignores it, or git cannot say), and the project's
+# repository does not know that content either. The last condition lets a sync
+# through whose commit failed earlier: that mirror was copied from the project.
+only_in_mirror() {
+  local src="$1" dst="$2" pending blob
+  [ -f "$src" ] && [ -f "$dst" ] || return 1
+  if cmp -s "$src" "$dst"; then return 1; fi
+  registry_in_git || return 1
+  if pending="$(git -C "$REG" --literal-pathspecs status --porcelain --ignored --untracked-files=all -- "$dst" 2>/dev/null)"; then
+    [ -n "$pending" ] || return 1
+  fi
+  blob="$(git -C "$REG" hash-object --no-filters -- "$dst" 2>/dev/null)" || return 0
+  if git -C "${src%/*}" cat-file -e "$blob" 2>/dev/null; then return 1; fi
+  return 0
+}
+
 # require_registry <arg> — sets REG (physical path) or exits with a usage error.
 require_registry() {
   if [ -z "${1:-}" ]; then usage; exit 2; fi
@@ -514,13 +570,15 @@ require_registry() {
 # --- register ----------------------------------------------------------------
 
 do_register() {
-  local reg_arg="" project_arg="" expect="" a
+  local reg_arg="" project_arg="" expect="" existing_only=0 overwrite=0 a
   while [ $# -gt 0 ]; do
     a="$1"
     case "$a" in
       --expect-id)
         [ $# -ge 2 ] || { usage; exit 2; }
         expect="$2"; shift 2 ;;
+      --existing-only) existing_only=1; shift ;;
+      --overwrite-mirror) overwrite=1; shift ;;
       --*) usage; exit 2 ;;
       *)
         if [ -z "$reg_arg" ]; then reg_arg="$a"
@@ -572,6 +630,23 @@ do_register() {
     fi
     close_block skipped 0
   fi
+
+  # What the user has to decide, all of it before the first write.
+  local stop=0
+  if [ "$existing_only" -eq 1 ] && [ ! -f "$details_dst" ]; then
+    echo "confirm: the registry has no details/$id.md — this project was never registered, or its project.id was changed (the mirror under the old id would stay; /kaizen-unregister-project removes it). After the user agreed: sync --new-mirror"
+    stop=1
+  fi
+  if [ "$overwrite" -eq 0 ]; then
+    local pair
+    for pair in "details|PROJECT_SUMMARY" "learnings|LEARNINGS"; do
+      if only_in_mirror "$project/docs/${pair#*|}.md" "$REG/projects/${pair%|*}/$id.md"; then
+        echo "confirm: projects/${pair%|*}/$id.md has uncommitted text that docs/${pair#*|}.md and its history do not have; the copy would erase it. Compare the two, and move what is worth keeping into the project file. After the user agreed to lose the rest: --overwrite-mirror"
+        stop=1
+      fi
+    done
+  fi
+  [ "$stop" -eq 0 ] || close_block needs-confirmation 4
 
   mkdir -p "$REG/projects/details" "$REG/projects/learnings" || fail "cannot create projects/ under $REG"
 
@@ -667,6 +742,99 @@ do_sync_index() {
     print_list "uncommitted" "$wip"
   fi
   close_block ok 0
+}
+
+# --- sync --------------------------------------------------------------------
+
+# value_of <output> <key> — the value of the first `key=` line
+value_of() { sed -n "s/^$2=//p" <<<"$1" | head -n 1; }
+
+do_sync() {
+  local reg_arg="" project_arg="" new_mirror=0 overwrite=0 a
+  while [ $# -gt 0 ]; do
+    a="$1"
+    case "$a" in
+      --new-mirror) new_mirror=1; shift ;;
+      --overwrite-mirror) overwrite=1; shift ;;
+      --*) usage; exit 2 ;;
+      *)
+        if [ -z "$reg_arg" ]; then reg_arg="$a"
+        elif [ -z "$project_arg" ]; then project_arg="$a"
+        else usage; exit 2
+        fi
+        shift ;;
+    esac
+  done
+  require_registry "$reg_arg"
+  local self="$SCRIPT_DIR/kaizen-registry.sh" out rc id
+  if [ -z "$REG" ]; then
+    open_block sync
+    fail "registry directory does not exist: $reg_arg"
+  fi
+
+  # A table that cannot be rebuilt would leave the mirrors written and the
+  # rest undone: ask first.
+  if ! out="$(bash "$self" sync-index "$REG" --dry-run 2>&1)"; then
+    printf '%s\n\n' "$out"
+    open_block sync
+    fail "projects/INDEX.md cannot be rebuilt (see error= above); nothing was written"
+  fi
+
+  local args
+  args=(register "$REG" "${project_arg:-.}")
+  [ "$new_mirror" -eq 1 ] || args+=(--existing-only)
+  [ "$overwrite" -eq 0 ] || args+=(--overwrite-mirror)
+  rc=0
+  out="$(bash "$self" "${args[@]}" 2>&1)" || rc=$?
+  printf '%s\n\n' "$out"
+  id="$(value_of "$out" project_id)"
+  if [ "$rc" -ne 0 ] || [ "$(value_of "$out" status)" != "ok" ]; then
+    open_block sync
+    echo "project_id=$id"
+    case "$rc" in
+      0) echo "reason=$(value_of "$out" reason)"; close_block skipped 0 ;;
+      4) close_block needs-confirmation 4 ;;
+      *) fail "the project's files were not copied (see error= above)" ;;
+    esac
+  fi
+  local details learnings
+  details="$(value_of "$out" details)"
+  learnings="$(value_of "$out" learnings)"
+
+  rc=0
+  out="$(bash "$self" sync-index "$REG" 2>&1)" || rc=$?
+  printf '%s\n\n' "$out"
+  if [ "$rc" -ne 0 ]; then
+    open_block sync
+    echo "project_id=$id"
+    echo "error=the mirrors were written, but projects/INDEX.md was not (see above); nothing was committed"
+    close_block not-committed 3
+  fi
+  local index
+  index="$(value_of "$out" index)"
+
+  rc=0
+  out="$(bash "$SCRIPT_DIR/kaizen-knowledge-commit.sh" --knowledge "$REG" \
+    -m "kaizen sync: update project registry for $id" -- \
+    "$REG/projects/INDEX.md" "$REG/projects/details/$id.md" "$REG/projects/learnings/$id.md" 2>&1)" || rc=$?
+  printf '%s\n\n' "$out"
+  open_block sync
+  echo "project_id=$id"
+  echo "details=$details"
+  echo "learnings=$learnings"
+  echo "index=$index"
+  if [ "$rc" -ne 0 ]; then
+    echo "error=the mirrors and projects/INDEX.md were written, but not committed (see the [kaizen-knowledge-commit] block)"
+    close_block not-committed 3
+  fi
+  case "$(value_of "$out" status)" in
+    committed) echo "commit=$(value_of "$out" commit)"; close_block synced 0 ;;
+    nothing) echo "commit=nothing"; close_block unchanged 0 ;;
+    skipped) echo "commit=skipped ($(value_of "$out" reason))"; close_block synced 0 ;;
+    *)
+      echo "error=the mirrors and projects/INDEX.md were written; the commit gave no result (see above)"
+      close_block not-committed 3 ;;
+  esac
 }
 
 # --- status ------------------------------------------------------------------
@@ -771,10 +939,12 @@ do_status() {
   fi
 
   if [ "$drift" -eq 1 ]; then
-    if [ "$stale" -eq 1 ]; then
-      echo "note=before syncing, diff the project file against its mirror: text that exists only in the mirror was written there directly, and is lost when the project file is copied over it"
+    if only_in_mirror "$summary" "$details_dst" || only_in_mirror "$learnings" "$learnings_dst"; then
+      echo "note=a mirror has uncommitted text that the project file and its history do not have: a sync stops there and asks, instead of erasing it"
+    elif [ "$stale" -eq 1 ] && ! registry_in_git; then
+      echo "note=before syncing, diff the project file against its mirror: text that exists only in the mirror was written there directly, and is lost when the project file is copied over it (the knowledge directory is not a git repository, so this cannot be checked)"
     fi
-    echo "fix=/kaizen-update-docs (it runs register and sync-index, then commits the three registry files)"
+    echo "fix=kaizen-registry.sh sync (copies the project's files, rebuilds INDEX.md, commits the registry files of this project; stops before writing when the user has to be asked)"
     close_block drift 1
   fi
   close_block clean 0
@@ -783,6 +953,7 @@ do_status() {
 # --- Main dispatch -----------------------------------------------------------
 
 case "${1:-}" in
+  sync) shift; do_sync "$@" ;;
   register) shift; do_register "$@" ;;
   sync-index) shift; do_sync_index "$@" ;;
   status) shift; do_status "$@" ;;
