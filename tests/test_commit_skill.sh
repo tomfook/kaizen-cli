@@ -667,6 +667,65 @@ test_git_append_only() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 15: the search for secrets in the added lines, run as the skill writes it ---
+test_git_secret_search() {
+  local test_name="git: the secret search of the skill finds the words in staged lines, misses an unnamed value, and does not show a binary file"
+  setup_test_env "$test_name"
+  local ok=0 stage list cmd hits
+
+  # What the skill says: where the search is, and what its output is not.
+  list="$(section "$SKILL" 'コミット前チェックリスト')" || ok=1
+  assert_output_contains "$list" "- [ ] **機密情報（ファイルの名前で）**: 名前から中身が鍵・認証情報と分かるファイル" || ok=1
+  stage="$(section "$SKILL" 'ステージと確認')" || ok=1
+  in_order "$stage" "- [ ] **ステージしたものを見る**:" "- [ ] **機密情報を、足した行から探す**:" || ok=1
+  in_order "$stage" "- [ ] **機密情報を、足した行から探す**:" "- [ ] **このあとで編集したら、ステージからやり直す**:" || ok=1
+  assert_output_contains "$stage" "差分を読む代わりにはならない" || ok=1
+  assert_output_contains "$stage" "ヒットは、\`+++ \` で始まらない行である" || ok=1
+  assert_output_contains "$stage" "行数の 2 列が \`-\` になるファイルがそれである" || ok=1
+
+  # The command is taken from the skill, so the run below checks what is distributed.
+  cmd="$(grep -F '  git diff --cached -U0 -- <paths> | grep -iE ' "$SKILL" | head -1 | sed 's/^  //')"
+  if [ -z "$cmd" ]; then
+    echo "  FAIL: the search command is not in SKILL.md"
+    ok=1
+  fi
+  cmd="${cmd//<paths>/a.txt new.cfg key.bin}"
+
+  new_repo secrets
+  printf 'one\n' > "$R/a.txt"
+  (cd "$R" && git add a.txt && git commit -q -m 'chore: a' -- a.txt)
+  printf 'PASSWORD=hunter2\ndb_pass: hunter2\nurl = https://user:hunter2@example.com/\n' >> "$R/a.txt"
+  printf 'aws_key = AKIAABCDEFGHIJKLMNOP\n-----BEGIN OPENSSH PRIVATE KEY-----\nplain\n' > "$R/new.cfg"
+  printf 'x\0y' > "$R/key.bin"
+  (cd "$R" && git add a.txt new.cfg key.bin)
+
+  run_in "$R" bash -c "$cmd"
+  rc_is 0 || ok=1
+  has "+++ b/a.txt" "the file of a hit is named above it" || ok=1
+  has "+PASSWORD=hunter2" "the word is found whatever its case" || ok=1
+  has "+++ b/new.cfg" "a new file is searched once it is staged" || ok=1
+  has "+aws_key = AKIAABCDEFGHIJKLMNOP" "an access key id is found by its form" || ok=1
+  has "+-----BEGIN OPENSSH PRIVATE KEY-----" || ok=1
+  lacks "db_pass" "a value under a shortened name is not found (the reason the diff is still read)" || ok=1
+  lacks "user:hunter2@" "a credential inside a URL is not found (the reason the diff is still read)" || ok=1
+  lacks "plain" "a line without a word is not shown" || ok=1
+  lacks "key.bin" "a binary file is not in the output at all" || ok=1
+  hits="$(printf '%s\n' "$OUT" | grep -vc '^+++ ' || true)"
+  if [ "$hits" != "3" ]; then
+    echo "  FAIL: want 3 hits (lines that do not start with '+++ '), got $hits"
+    ok=1
+  fi
+
+  # ... and the binary file is the one whose line counts are '-'.
+  run_in "$R" git diff --cached --numstat -- a.txt new.cfg key.bin
+  OUT="$(printf '%s\n' "$OUT" | tr '\t' ' ')"
+  has "- - key.bin" || ok=1
+  has "3 0 a.txt" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Test 13: what git merge makes, and what stops it ---
 test_git_merge() {
   local test_name="git: a fast-forward makes no commit, --no-ff --no-edit makes one with two parents and a subject only, and a staged change stops the merge and stays staged"
@@ -864,6 +923,7 @@ test_git_command_form
 test_git_rename
 test_git_worktree_version
 test_git_append_only
+test_git_secret_search
 test_merge_wording
 test_git_merge
 test_git_merge_conflict
