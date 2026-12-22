@@ -127,12 +127,28 @@ Step 1 の `initialized` の値で分岐する（判定はスクリプトが行�
 
 - `knowledge/` — 既にsymlinkまたはディレクトリが存在する場合はスキップ
 - `.claude/skills/`・`.claude/commands/`・`.claude/agents/` の `kaizen-*` — ここでは判定しない。Step 5 の `sync-links` が項目単位で判定する（既存の正しいリンクはそのまま、欠落は追加、宙吊りは除去、リンクでない実体は触れずに報告）
-- `CLAUDE.md` — 既に存在する場合はユーザーに以下の3択を提示:
-  1. **追記** — テンプレートの「Reference Documentation」「Kaizen-CLI Workflow」セクションを既存ファイルの末尾に追記
-  2. **上書き** — テンプレートから新規生成（既存内容は失われる）
-  3. **スキップ** — 何もしない
+- `CLAUDE.md` — 既に存在する場合は、下の「既存の CLAUDE.md」で決める
 - `docs/PROJECT_SUMMARY.md` — 既に存在する場合はスキップ
 - `docs/LEARNINGS.md` — 既に存在する場合はスキップ
+
+**既存の CLAUDE.md**: 追記する 2 節が既にあるかを、見出しの一覧で確かめる（コードフェンスの中の行は、一覧に出ない）:
+
+```bash
+bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" --list CLAUDE.md
+```
+
+| 追記する節 | 英語テンプレートの見出し | 日本語テンプレートの見出し |
+|---|---|---|
+| リファレンス | `## Reference Documentation` | `## リファレンスドキュメント` |
+| ワークフロー | `### Kaizen-CLI Workflow` | `### Kaizen-CLI ワークフロー` |
+
+見出しは、どちらの言語のものでも「ある」と数える（既存のファイルの言語は、レジストリの言語と同じとは限らない）。
+
+- **2 節とも揃っている** → 追記するものが無い。**質問せずにスキップし、ファイルを変更しない**。Step 10 で、そのことを報告する
+- **1 つでも欠けている**（一覧を取れなかった場合を含む） → ユーザーに以下の3択を提示:
+  1. **追記** — 上の 2 節のうち、欠けている節を既存ファイルの末尾に追記
+  2. **上書き** — テンプレートから新規生成（既存内容は失われる）
+  3. **スキップ** — 何もしない
 
 ### 3. ユーザーへの質問
 
@@ -193,18 +209,35 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" validate-registry-name "$REG
      1. **この ID で続行** — 警告を承知のうえ採用
      2. **別名を入力** — 新しい ID を入力させ、手順1から再検証
 
-2. **レジストリ衝突チェック**:
+2. **レジストリ衝突チェック**（読み取りだけ。判定はスクリプトが行う。`INDEX.md` の行を自分で検索しない）:
 
    ```bash
-   test -f "$KAIZEN_KNOWLEDGE_DIR/$REGISTRY_NAME/projects/details/$PROJECT_ID.md"
+   bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" lookup "$KAIZEN_KNOWLEDGE_DIR/$REGISTRY_NAME" "$PROJECT_ID"
    ```
 
-   - **ファイルが存在しない** → 衝突なし。チェック完了。
-   - **ファイルが存在し、Step 1.6 で「新しく作る」が選ばれ、レジストリと ID がそこで示した写しのもの** → 上書きは承認済み。もう一度は聞かずに続行する。
-   - **それ以外でファイルが存在する** → 別プロジェクトのデータ、またはこのプロジェクトの唯一の写しを、上書きする恐れがある。**「再実行だから」と判断して、質問を省かない**。ユーザーに以下を提示:
+   | 出力 | 対応 |
+   |---|---|
+   | `details=none` と `row=none` | 衝突なし。質問せずにチェック完了 |
+   | `details=exists` | 下の「写しがある」 |
+   | `details=none` と `row=exists` | 下の「一覧に手書きの行だけがある」 |
+   | `status=error`（終了コード `3`） | `error` の内容をユーザーに表示して終了する。一覧の表を読めないときは、Step 9 の `sync-index` も同じ理由で止まるので、表を直してから再実行してもらう |
+
+   **写しがある**（`projects/details/$PROJECT_ID.md` が存在する）:
+
+   - **Step 1.6 で「新しく作る」が選ばれ、レジストリと ID がそこで示した写しのもの** → 上書きは承認済み。もう一度は聞かずに続行する。
+   - **それ以外** → 別プロジェクトのデータ、またはこのプロジェクトの唯一の写しを、上書きする恐れがある。**「再実行だから」と判断して、質問を省かない**。ユーザーに以下を提示:
      1. **上書きして続行** — 既存の概要が Step 9 で上書きされることを承知のうえ採用（`docs/LEARNINGS.md` が無く、`projects/learnings/$PROJECT_ID.md` があれば、その教訓の写しも空のテンプレートで上書きされる。あるときは、そのことも示す）
      2. **別の ID を入力** — 新しい ID を入力させ、手順1から再検証（ループ）
      3. **写しから復元する**（`docs/PROJECT_SUMMARY.md` が無いときだけ示す） — 写しがこのプロジェクト自身のものである場合。Step 7 の代わりに、Step 1.6 の手順 3 のコマンドを実行する（Step 4 でリンクを作ったあとになる）。`docs/LEARNINGS.md` が復元されていれば、Step 8 もスキップする
+
+   **一覧に手書きの行だけがある**: 手で保守してきたレジストリに残る行で、写しが無い。このまま登録すると、Step 9 の `sync-index` が、この行を `docs/PROJECT_SUMMARY.md` の frontmatter から作り直す。テンプレートのままの frontmatter なら、状態は `planning`、キーワードは空になり、消えた値はどの出力にも出ない。
+
+   - `frontmatter:` の行が 1 つも無い（名前・状態・キーワードが空の行） → 消えるものが無い。質問せずにチェック完了
+   - それ以外 → `row_text:` の行の値（名前・状態・キーワード・更新日）と、あれば `warning:` の行をユーザーに示し、以下を提示する。**答えを得るまで、何も書き込まない**:
+     1. **引き継ぐ**（行がこのプロジェクトのものなら推奨） — `frontmatter:` の行を、Step 7 で `docs/PROJECT_SUMMARY.md` に入れる。プロジェクト名は、上の質問の答えではなく、行の名前になる（行の名前が空なら、質問の答えのまま）
+     2. **引き継がない** — 行は、Step 9 で今回の値に置き換わる（`knowledge/` が git の管理下でなければ、元の行は戻せない）
+     3. **別の ID を入力** — 行が、同じ ID の別のプロジェクトのものである場合。新しい ID を入力させ、手順1から再検証（ループ）
+   - **`docs/PROJECT_SUMMARY.md` が既にある回**は、行を置き換えるのは、テンプレートの値ではなく、そのファイルの frontmatter の値である。3 つの値が行と同じなら、質問せずにチェック完了。違うなら、両方の値を並べて示し、同じ 3 択を提示する（どちらが新しいかは、ユーザーが判断する。推奨は付けない）
 
 両ガードを通過するまで繰り返す。
 
@@ -240,6 +273,8 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" sync-links
 
 ### 6. CLAUDE.md の生成
 
+Step 2 でスキップになった回は、この Step を行わない。
+
 `$KAIZEN_CLI_DIR/framework/templates/$LANG/CLAUDE.md.template` を読み取り、プレースホルダを置換してCLAUDE.mdを生成。
 
 **置換対象**:
@@ -248,12 +283,9 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" sync-links
 **追記モード**（Step 2 で「追記」が選択された場合）:
 
 1. 既存の CLAUDE.md を読み取る
-2. テンプレートから以下のセクションを抽出:
-   - `## Reference Documentation`（配下の小見出し含む）
-   - `### Kaizen-CLI Workflow`
-3. 既存 CLAUDE.md に各セクションの見出しが既に含まれているか確認
-4. 含まれていないセクションのみ、既存ファイルの末尾に追記
-5. プレースホルダ（`{{PROJECT_DESCRIPTION}}` 等）は追記内容にも適用する
+2. Step 2 の表の 2 節のうち、既存のファイルに欠けている節を、テンプレートから抽出する。リファレンスの節は、配下の小見出しを含む。ワークフローの節はその小見出しの 1 つなので、両方が欠けていれば、リファレンスの節だけで足りる。リファレンスの節だけが欠けていれば、その中のワークフローの節を除く
+3. 抽出した節を、既存ファイルの末尾に追記する。既にある節は、追記も書き換えもしない
+4. プレースホルダ（`{{PROJECT_DESCRIPTION}}` 等）は追記内容にも適用する
 
 ### 7. docs/PROJECT_SUMMARY.md の生成
 
@@ -268,6 +300,8 @@ mkdir -p docs
 - `{{PROJECT_NAME}}`: Step 3で取得したプロジェクト名
 - `{{PROJECT_PURPOSE}}`: Step 3で取得した目的
 - `{{DATE}}`: 今日の日付
+
+**手書きの行を引き継ぐ場合**（Step 3 の衝突チェックで「引き継ぐ」が選ばれた回だけ）: frontmatter の `name:`・`status:`・`keywords:` の行を、`lookup` が出した `frontmatter:` の行に置き換える。行頭の `frontmatter: ` を除いた残りを、字下げと引用符ごと、そのまま写す。出力に無い項目の行は、変えない。`docs/PROJECT_SUMMARY.md` が既にある回も、この 3 項目だけは書き換える（ほかの行と本文には触れない。`keywords:` の値が下の行に `- ` で並んでいれば、その行ごと置き換える。frontmatter が無いファイルでは、Step 9 で足すときに、この値で書く）。一覧の行（`INDEX.md`）は、手で直さない。
 
 ### 8. docs/LEARNINGS.md の生成
 
@@ -295,7 +329,7 @@ mkdir -p docs
    | `ok` | `details=`（`created` / `updated` / `unchanged`）を Step 10 で報告する。`learnings=not-synced` は登録時点では正常（`docs/LEARNINGS.md` にエントリができたあとの `/kaizen-update-docs` で同期される） |
    | `skipped` | frontmatter に `registry: false` がある。登録しない（手順 2・3 もスキップ） |
    | `needs-confirmation`（終了コード `4`） | 再実行したプロジェクトで、既存のミラーに、`docs/` の側に無い未コミットの文がある。何も書き込まれていない。`confirm:` の行をユーザーに示し、`docs/` に移すか消すかを確認する。`--overwrite-mirror` は、消すことをユーザーが承認したあとにだけ付ける |
-   | `error`: `id mismatch` | Step 7 をスキップした既存の `docs/PROJECT_SUMMARY.md` の `project.id` が、Step 3 の ID と違う。どちらを採るかユーザーに確認し、frontmatter を直すか Step 3 の ID を改めて、再実行する（何も書き込まれていない） |
+   | `error`: `id mismatch` | Step 7 をスキップした既存の `docs/PROJECT_SUMMARY.md` の `project.id` が、Step 3 の ID と違う。どちらを採るかユーザーに確認し、frontmatter を直すか Step 3 の ID を改めて、再実行する（何も書き込まれていない）。ID を改めるなら、再実行の前に、新しい ID で Step 3 の衝突チェックを行う |
    | `error`: frontmatter が無い | 既存の `docs/PROJECT_SUMMARY.md` に `project:` の frontmatter が無い。テンプレート（`$KAIZEN_CLI_DIR/framework/templates/$LANG/docs/PROJECT_SUMMARY.md.template`）の frontmatter を先頭に足す案をユーザーに示し、承認後に再実行する |
    | `error`: その他 | `error=` の内容をユーザーに表示する |
 
@@ -305,7 +339,7 @@ mkdir -p docs
    bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" sync-index knowledge
    ```
 
-   `details/*.md` の frontmatter から `projects/INDEX.md` の一覧表を作り直す（`INDEX.md` が無ければテンプレートから作る）。べき等: 新規登録なら `added=1`、初期化済みプロジェクトの再実行なら `index=unchanged` か `updated=1` になる。`warning:`・`kept:` の行があれば、そのままユーザーに伝える。
+   `details/*.md` の frontmatter から `projects/INDEX.md` の一覧表を作り直す（`INDEX.md` が無ければテンプレートから作る）。べき等: 新規登録なら `added=1`（一覧に手書きの行があった ID では `updated=1`）、初期化済みプロジェクトの再実行なら `index=unchanged` か `updated=1` になる。手書きの行を引き継いだ回は、`knowledge/projects/INDEX.md` を Read し、その ID の行に、`row_text:` の名前・状態・キーワードが残っていることを確かめる。`warning:`・`kept:` の行があれば、そのままユーザーに伝える。
 
 3. knowledge/ のコミット（今回作ったファイルだけ）:
 
@@ -335,10 +369,10 @@ ls docs/LEARNINGS.md
 - `knowledge/` が `$KAIZEN_KNOWLEDGE_DIR/$REGISTRY_NAME` へのsymlinkであること
 - `.claude/skills/`・`.claude/commands/`・`.claude/agents/` に Kaizen-CLI の配布物への symlink が同期されたこと（Step 5 の `linked:` / `removed:` の項目。`unchanged` なら「変更なし」）
 - 追加されたコマンド・スキル・エージェントは、**新しいセッションから**一覧に反映されること
-- `CLAUDE.md` が生成されたこと
+- `CLAUDE.md` が生成されたこと（追記・スキップした回は、その旨。追記する節が揃っていたので質問せずにスキップした回は、その理由も）
 - `docs/PROJECT_SUMMARY.md` が生成されたこと
 - `docs/LEARNINGS.md` が生成されたこと
-- プロジェクトレジストリに登録されたこと（Step 9 の `details=` と `added=` / `index=` の値）
+- プロジェクトレジストリに登録されたこと（Step 9 の `details=` と `added=` / `index=` の値。手書きの行を引き継いだ回は、引き継いだ値も）
 - `knowledge/projects/details/{id}.md` にプロジェクト概要のコピーが配置されたこと。正本は `docs/PROJECT_SUMMARY.md` で、レジストリ側は、`/kaizen-update-docs` と、`docs/` のその 2 ファイルを含むコミットのときに `kaizen-committing-project` スキルが同期する（手で編集しない）
 - Step 9 のコミット結果（`status=committed` ならコミット済み。git リポジトリでなければその旨）
 
