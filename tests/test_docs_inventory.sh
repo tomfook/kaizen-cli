@@ -655,6 +655,28 @@ test_command_evidence() {
   assert_output_contains "$step2" "4. 0 件だった語は、表記を変えた語でもう一度試す。試さなかった語は「未確認」として Step 3 に書く" \
     "the graduation check records an untried keyword" || ok=1
 
+  # A search that was read in part shows it: the count comes from [R] of the
+  # search script, and the sections left unread are named, with the verdict.
+  assert_output_contains "$step3" "- **新規教訓の重複チェック**（今回足す教訓と、遡及の対象）: " || ok=1
+  assert_output_contains "$step3" "| 教訓 | 検索した語 | ヒットした節 | 読んだ節 | 読まなかった節 | 判定 |" || ok=1
+  assert_output_contains "$step3" 'N 件（`[R]` から転記）' || ok=1
+  assert_output_contains "$step3" "完全重複 / 部分重複 / 重複なし / 重複なし（未読 N 節）" || ok=1
+  assert_output_contains "$step3" "ヒットした節 N 件のうち、読んだ M 件" "the graduation table carries the same count" || ok=1
+  assert_output_contains "$step3" "残す / 残す（未読 N 節）" || ok=1
+  assert_output_contains "$step2" '**`[R]` に並んだ節を読んでから、重複かどうかを判定する**' || ok=1
+  assert_output_contains "$step2" "「載っていない」は、読んだ節の範囲でしか言えない" || ok=1
+  assert_output_contains "$step2" "節の最後までが、切れずに出たものだけである" || ok=1
+  assert_output_contains "$step2" '判定を `重複なし（未読 N 節）` と書く' || ok=1
+  assert_output_contains "$step2" "ヒットがあるのに 1 節も読んでいない教訓は、判定していないので、この形でも書けない" || ok=1
+  assert_output_contains "$step2" "ヒットした節を 1 つも読んでいないエントリは、判定していないエントリである" || ok=1
+  assert_output_contains "$step2" '3. `[R]` に並んだ節を読み、エントリの内容がそこに載っているかを判定する' || ok=1
+  assert_file_contains "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" 'echo "[R] sections with a hit: $nsections in' \
+    "the line the evidence is copied from exists" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" 'made checkable against a count, not proved' || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" '証明させるのではなく、件数と突き合わせられる形にする' || ok=1
+  assert_file_contains "$d/QUICKSTART.md" '重複なし（未読 N 節）' || ok=1
+  assert_file_contains "$d/QUICKSTART.ja.md" '重複なし（未読 N 節）' || ok=1
+
   # The rules behind the evidence.
   assert_file_contains "$UPDATE_DOCS" "**実施の証跡を Step 3 に書く（必須）**" || ok=1
   assert_file_contains "$UPDATE_DOCS" "**書けない項目は未実施なので、Step 3 に進まず Step 2 に戻る。**" || ok=1

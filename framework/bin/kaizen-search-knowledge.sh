@@ -17,6 +17,7 @@
 #   -i, --ignore-case    Ignore case (ASCII letters only).
 #   --max-files <N>      [H] is printed for at most N files (default 10).
 #   --max-lines <N>      [H] prints at most N lines per file (default 5).
+#   --max-sections <N>   [R] names at most N sections (default 40).
 #
 # What is scanned:
 #   knowledge/   the knowledge directory, resolved through the symlink.
@@ -41,6 +42,12 @@
 #     L<line> (§ <heading>): <text>              line number, the heading of the section the line
 #                                                is in (Markdown files), and the line clipped at
 #                                                240 bytes. Start reading at that heading.
+#   [R] sections with a hit: <n> in <m> file(s)  the sections to read before judging, one per line:
+#     <file> § <heading> (L<a>-<b>)              the section and its lines. Each one is counted once,
+#                                                however many lines or keywords hit it, and over every
+#                                                file of [K]: neither --max-files nor --max-lines
+#                                                changes <n>. A hit before the first heading, and a
+#                                                file without headings, count as one section.
 #   [S] ...                                      uncommitted changes of the knowledge repository
 #                                                (projects/ excluded): another session may be
 #                                                writing the same thing right now, and a hit in
@@ -51,6 +58,10 @@
 # Paths under [K] and [H] are <label><path inside the area>: knowledge/... can be
 # read from the project as is; framework/... is relative to the path on its
 # `area:` line.
+#
+# [R] is what a report is held against: how many of the <n> sections were read,
+# and which were not. It does not say that a section was read — no script can
+# tell, and printing a section is not reading it.
 #
 # 0 files is not proof of absence. Whether "not found" means "not written" is the
 # reader's call: the term may be written differently, or split by markup.
@@ -78,7 +89,7 @@ STATUS_LIMIT=20
 
 usage() {
   cat >&2 <<'EOF'
-Usage: kaizen-search-knowledge.sh [--knowledge <dir>] [--also <dir>]... [-i] [--max-files <N>] [--max-lines <N>] [--] <keyword>...
+Usage: kaizen-search-knowledge.sh [--knowledge <dir>] [--also <dir>]... [-i] [--max-files <N>] [--max-lines <N>] [--max-sections <N>] [--] <keyword>...
   Fixed-string search of the knowledge directory (projects/ excluded) and of the
   framework's skills, commands, and agents. 0 files is not proof of absence.
 Exit codes: 0 = searched every area, 1 = something was not scanned, 2 = cannot search here, 3 = usage error
@@ -102,6 +113,7 @@ KEYWORDS=()
 IGNORE_CASE=0
 MAX_FILES=10
 MAX_LINES=5
+MAX_SECTIONS=40
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -118,6 +130,9 @@ while [ $# -gt 0 ]; do
     --max-lines)
       [ $# -ge 2 ] || { usage; die 3 "--max-lines needs a number"; }
       MAX_LINES="$2"; shift 2 ;;
+    --max-sections)
+      [ $# -ge 2 ] || { usage; die 3 "--max-sections needs a number"; }
+      MAX_SECTIONS="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     --) shift; while [ $# -gt 0 ]; do KEYWORDS+=("$1"); shift; done ;;
     -*) usage; die 3 "unknown option: $1 (a keyword that starts with - goes after --)" ;;
@@ -128,6 +143,7 @@ done
 if [ ${#KEYWORDS[@]} -eq 0 ]; then usage; die 3 "no keyword given"; fi
 case "$MAX_FILES" in ''|*[!0-9]*) die 3 "--max-files takes a number: $MAX_FILES" ;; esac
 case "$MAX_LINES" in ''|*[!0-9]*) die 3 "--max-lines takes a number: $MAX_LINES" ;; esac
+case "$MAX_SECTIONS" in ''|*[!0-9]*) die 3 "--max-sections takes a number: $MAX_SECTIONS" ;; esac
 for kw in "${KEYWORDS[@]}"; do
   [ -n "$kw" ] || die 3 "empty keyword (it would match every line)"
   case "$kw" in
@@ -312,7 +328,9 @@ for kw in "${KEYWORDS[@]}"; do
   fi
 done
 
-# --- [H] matching lines and the section each one is in ---
+# --- [H] matching lines and the section each one is in; [R] those sections ---
+# Every file of [K] goes through the loop, also past --max-files: what is cut
+# there is the printed lines, not the count of the sections.
 
 awk '!seen[$0]++' "$TMP/union" > "$TMP/files"
 total=$(wc -l < "$TMP/files" | tr -d ' ')
@@ -322,12 +340,11 @@ fi
 printf '%s\n' "${KEYWORDS[@]}" > "$TMP/allkw"
 headings_noted=0
 shown_files=0
+: > "$TMP/sections"
 while IFS=$'\t' read -r shown abs; do
-  [ "$shown_files" -lt "$MAX_FILES" ] || break
   shown_files=$((shown_files + 1))
   grep "$H_FLAGS" -f "$TMP/allkw" -- "$abs" > "$TMP/lines" 2>>"$TMP/err" || :
   nlines=$(wc -l < "$TMP/lines" | tr -d ' ')
-  echo "[H] $shown ($nlines line(s))"
 
   # Headings come from kaizen-extract-section.sh --list ("N: ## Title"), which
   # skips `#` lines inside code fences. Only Markdown has headings: in a script,
@@ -361,9 +378,44 @@ while IFS=$'\t' read -r shown abs; do
       }
     ' "$TMP/heads" "$TMP/lines" > "$TMP/secs"
   else
+    : > "$TMP/heads"
     : > "$TMP/secs"
   fi
 
+  # The sections of this file with a hit, in file order. A section runs to the
+  # line before the next heading of any level, as kaizen-extract-section.sh cuts it.
+  total_lines=$(awk 'END { print NR }' "$abs" 2>/dev/null) || total_lines=0
+  SHOWN="$shown" awk -v last="$total_lines" -v md="$with_headings" '
+    FILENAME == ARGV[1] {
+      c = index($0, ":")
+      hn[++nh] = substr($0, 1, c - 1) + 0
+      t = substr($0, c + 1)
+      sub(/^[ \t]*#+[ \t]*/, "", t)
+      ht[nh] = t
+      next
+    }
+    {
+      ln = substr($0, 1, index($0, ":") - 1) + 0
+      h = 0
+      for (k = 1; k <= nh && hn[k] <= ln; k++) h = k
+      hit[h] = 1
+    }
+    END {
+      for (k = 0; k <= nh; k++) {
+        if (!(k in hit)) continue
+        from = (k == 0) ? 1 : hn[k]
+        to = (k < nh) ? hn[k + 1] - 1 : last
+        if (k > 0)       name = " § " ht[k]
+        else if (nh > 0) name = " (before the first heading)"
+        else if (md)     name = " (no headings: the whole file)"
+        else             name = " (not split into sections: the whole file)"
+        printf "%s%s (L%d-%d)\n", ENVIRON["SHOWN"], name, from, to
+      }
+    }
+  ' "$TMP/heads" "$TMP/lines" >> "$TMP/sections"
+
+  [ "$shown_files" -le "$MAX_FILES" ] || continue
+  echo "[H] $shown ($nlines line(s))"
   printed=0
   while IFS= read -r line <&3; do
     sec=""
@@ -387,6 +439,17 @@ while IFS=$'\t' read -r shown abs; do
     echo "  ... $((nlines - MAX_LINES)) more line(s) (raise --max-lines)"
   fi
 done < "$TMP/files"
+
+nsections=$(wc -l < "$TMP/sections" | tr -d ' ')
+if [ "$nsections" -eq 0 ]; then
+  echo "[R] sections with a hit: 0"
+else
+  echo "[R] sections with a hit: $nsections in $total file(s) — read each one to its end before judging, and name the ones left unread"
+  awk -v max="$MAX_SECTIONS" 'NR <= max { print "  " $0 }' "$TMP/sections"
+  if [ "$nsections" -gt "$MAX_SECTIONS" ]; then
+    echo "  ... $((nsections - MAX_SECTIONS)) more section(s) (narrow the keywords, or raise --max-sections)"
+  fi
+fi
 
 # --- [S] uncommitted changes of the knowledge repository ---
 
