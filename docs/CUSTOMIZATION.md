@@ -34,7 +34,7 @@ bash setup.sh   # templates will be expanded into the new registry
 
 ### Choosing a Registry per Project
 
-When you run `/kaizen-init-project`, you'll be asked which registry to use:
+When you run `/kaizen-init-project` in a project that is not initialized yet, you'll be asked which registry to use:
 
 ```
 Available registries: default, work
