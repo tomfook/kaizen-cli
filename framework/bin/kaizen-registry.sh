@@ -9,6 +9,7 @@
 #                                 [--existing-only] [--overwrite-mirror]
 #   kaizen-registry.sh sync-index <registry_dir> [--drop <project-id>] [--dry-run]
 #   kaizen-registry.sh status     <registry_dir> [<project_dir>]
+#   kaizen-registry.sh lookup     <registry_dir> <project-id>
 #
 #   <registry_dir>  The knowledge directory of the registry — the project's
 #                   knowledge/ link can be passed as is.
@@ -76,6 +77,19 @@
 #   INDEX.md is current and whether the mirrors are committed. A `note=` line
 #   says when a sync would erase text (register stops there), or cannot tell.
 #
+# lookup
+#   Read-only. What the registry already holds under an id that a new project
+#   is about to take: `details=exists`, or `details=none` followed by
+#   `row=exists|none`. A row can be there without a details file — a registry
+#   that was maintained by hand. The first registration of that id makes the
+#   details file, and sync-index then rebuilds the row from it, so what the row
+#   said is gone; sync-index cannot tell this from any other update, and does
+#   not report it. Ask before.
+#   For such a row, `row_text:` is the row as it stands, and the `frontmatter:`
+#   lines are its name, status, and keywords as they have to be written under
+#   `project:` for sync-index to give the same cells back. An empty cell has no
+#   line.
+#
 # Frontmatter: a restricted reader, not a YAML parser. It reads the scalar
 # keys id, name, status, created, updated, registry and the list `keywords`
 # (flow `[a, b]` or block `- a`) directly under a top-level `project:` key.
@@ -95,6 +109,8 @@
 #   status:                0 = in sync, 1 = drift (stale or missing mirror,
 #                          INDEX out of date, uncommitted mirror), 2 = usage
 #                          error, 3 = cannot determine
+#   lookup:                0 = done, 2 = usage error, 3 = cannot determine (no
+#                          registry, or a table that sync-index refuses too)
 
 set -uo pipefail
 export LC_ALL=C
@@ -114,6 +130,7 @@ Usage: kaizen-registry.sh sync       <registry_dir> [<project_dir>] [--new-mirro
        kaizen-registry.sh register   <registry_dir> [<project_dir>] [--expect-id <id>] [--existing-only] [--overwrite-mirror]
        kaizen-registry.sh sync-index <registry_dir> [--drop <project-id>] [--dry-run]
        kaizen-registry.sh status     <registry_dir> [<project_dir>]
+       kaizen-registry.sh lookup     <registry_dir> <project-id>
 EOF
 }
 
@@ -274,6 +291,7 @@ AWK
 # --- awk: INDEX generator ----------------------------------------------------
 # Input: `mode=recs <records> mode=index <INDEX.md>`; -v out=<new INDEX>,
 # -v drop=<id>. Prints the report lines; exits 1 when the table cannot be found.
+# With -v want=<id> it only reports the row of that id, and writes nothing.
 IFS= read -r -d '' GEN_AWK <<'AWK' || true
 function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
 function esc(s,   n, parts, i, o) {
@@ -283,6 +301,41 @@ function esc(s,   n, parts, i, o) {
   return o
 }
 function warn(s) { warns[++nwarn] = s }
+# The cells of a row, with `\|` read as a `|` inside a cell. Returns their number.
+function cells(row, c,   n, i) {
+  row = trim(row)
+  gsub(/\\\|/, "\001", row)
+  sub(/^\|/, "", row); sub(/\|$/, "", row)
+  n = split(row, c, "|")
+  for (i = 1; i <= n; i++) { gsub(/\001/, "|", c[i]); c[i] = trim(c[i]) }
+  return n
+}
+# A double-quoted scalar, as the frontmatter reader takes it.
+function quoted(s,   i, c, o) {
+  o = ""
+  for (i = 1; i <= length(s); i++) {
+    c = substr(s, i, 1)
+    if (c == "\\" || c == "\"") o = o "\\"
+    o = o c
+  }
+  return "\"" o "\""
+}
+# The report of `lookup` about one row of the table.
+function report_row(row,   c, n, i, k, items, list) {
+  n = cells(row, c)
+  print "row=exists"
+  print "row_text: " row
+  if (c[2] != "") print "frontmatter:   name: " quoted(c[2])
+  if (c[3] != "") print "frontmatter:   status: " quoted(c[3])
+  k = split(c[4], items, ",")
+  list = ""
+  for (i = 1; i <= k; i++) {
+    items[i] = trim(items[i])
+    if (items[i] != "") list = (list == "" ? "" : list ", ") quoted(items[i])
+  }
+  if (list != "") print "frontmatter:   keywords: [" list "]"
+  if (n != ncol) print "warning: the row has " n " cells, expected " ncol " — read row_text; the frontmatter lines may have the wrong cells"
+}
 function join_ids(arr, n,   i, o) {
   o = ""
   for (i = 1; i <= n; i++) o = (o == "" ? arr[i] : o "," arr[i])
@@ -338,11 +391,18 @@ END {
     split(L[i], parts, "|")
     oid = trim(parts[2])
     if (oid == "") { warn("row without an id was dropped: " L[i]); continue }
+    if (want != "" && oid == want && (oid in oldrow)) { warn("another row for id '" oid "', which the next sync-index drops: " L[i]); continue }
     if (oid in oldrow) { warn("second row for id '" oid "' was dropped: " L[i]); continue }
     oldrow[oid] = L[i]
     oldids[++nold] = oid
   }
   rowend = i - 1
+
+  if (want != "") {
+    if (want in oldrow) report_row(oldrow[want]); else print "row=none"
+    for (i = 1; i <= nwarn; i++) if (index(warns[i], "another row for id ") == 1) print "warning: " warns[i]
+    exit 0
+  }
 
   nw = 0
   for (id in wbase) {
@@ -952,6 +1012,42 @@ do_status() {
   close_block clean 0
 }
 
+# --- lookup ------------------------------------------------------------------
+
+do_lookup() {
+  if [ $# -ne 2 ] || [ -z "$2" ]; then usage; exit 2; fi
+  require_registry "$1"
+  local id="$2" index out
+  open_block lookup
+  if [ -z "$REG" ]; then
+    echo "error=registry directory does not exist: $1"
+    close_block error 3
+  fi
+  if ! is_safe_id "$id"; then
+    echo "error=project id '$id' cannot be used as a file name"
+    close_block error 3
+  fi
+  echo "project_id=$id"
+  if [ -f "$REG/projects/details/$id.md" ]; then
+    # Replacing the mirror is a question of its own; the row is not reported.
+    echo "details=exists"
+    close_block ok 0
+  fi
+  echo "details=none"
+  index="$REG/projects/INDEX.md"
+  if [ ! -f "$index" ]; then
+    echo "row=none"
+    close_block ok 0
+  fi
+  if ! out="$(awk -v want="$id" "$GEN_AWK" mode=index "$index")"; then
+    echo "row=unknown"
+    grep '^error=' <<<"$out" || echo "error=could not read the table of projects/INDEX.md"
+    close_block error 3
+  fi
+  printf '%s\n' "$out"
+  close_block ok 0
+}
+
 # --- Main dispatch -----------------------------------------------------------
 
 case "${1:-}" in
@@ -959,6 +1055,7 @@ case "${1:-}" in
   register) shift; do_register "$@" ;;
   sync-index) shift; do_sync_index "$@" ;;
   status) shift; do_status "$@" ;;
+  lookup) shift; do_lookup "$@" ;;
   -h|--help) usage; exit 0 ;;
   *) usage; exit 2 ;;
 esac

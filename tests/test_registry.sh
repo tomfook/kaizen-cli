@@ -1064,6 +1064,124 @@ test_sync_failures() {
   teardown_test_env
 }
 
+# --- lookup: what the registry holds under an id, before a project takes it ---
+
+test_lookup() {
+  local test_name="lookup: a row without a mirror comes back as frontmatter that gives the same cells"
+  setup_registry "$test_name"
+  local ok=0
+  cat > "$R/projects/INDEX.md" <<'EOF'
+# Project Registry
+
+| ID | Project Name | Status | Keywords | Updated |
+|----|--------------|--------|----------|---------|
+| demo | A "quoted" a\|b C:\new | in progress | R, R Markdown, C#, a: b, 'q', [x] | 2026-02-17 |
+| demo-2 | Prefix | released | other | 2026-02-18 |
+| empty | | | | 2026-02-19 |
+| short | Only a name |
+| twice | First | planning | one | 2026-02-20 |
+| twice | Second | planning | two | 2026-02-21 |
+| mirrored | Mirrored | planning | m | 2026-02-22 |
+EOF
+  mkdir -p "$R/projects/details"
+  write_summary "$R/projects/details/mirrored.md" mirrored Mirrored planning 2026-01-01 2026-02-22
+  cp -R "$R" "$TEST_HOME/before"
+
+  run_reg lookup "$R" demo
+  assert_rc 0 || ok=1
+  has "project_id=demo" || ok=1
+  has "details=none" || ok=1
+  has "row=exists" || ok=1
+  has 'row_text: | demo | A "quoted" a\|b C:\new | in progress |' || ok=1
+  has 'frontmatter:   name: "A \"quoted\" a|b C:\\new"' || ok=1
+  has 'frontmatter:   status: "in progress"' || ok=1
+  has "frontmatter:   keywords: [\"R\", \"R Markdown\", \"C#\", \"a: b\", \"'q'\", \"[x]\"]" || ok=1
+  hasnt "warning:" || ok=1
+  hasnt "Prefix" "the row of another id" || ok=1
+
+  # The round trip: those lines in a details file give the cells back.
+  local lines
+  lines="$(sed -n 's/^frontmatter: //p' <<<"$REG_OUT")"
+  printf -- '---\nproject:\n  id: "demo"\n%s\n  updated: "2026-02-17"\n---\n' "$lines" > "$TEST_HOME/demo.md"
+  cp -R "$R" "$TEST_HOME/trip"
+  cp "$TEST_HOME/demo.md" "$TEST_HOME/trip/projects/details/demo.md"
+  run_reg sync-index "$TEST_HOME/trip"
+  assert_rc 0 || ok=1
+  assert_eq "$(grep '^| demo ' "$TEST_HOME/trip/projects/INDEX.md")" "$(grep '^| demo ' "$R/projects/INDEX.md")" \
+    "the row made from the frontmatter lines" || ok=1
+
+  # No value to carry over: no frontmatter line.
+  run_reg lookup "$R" empty
+  assert_rc 0 || ok=1
+  has "row=exists" || ok=1
+  hasnt "frontmatter:" || ok=1
+  hasnt "warning:" || ok=1
+
+  # A row with missing cells says so.
+  run_reg lookup "$R" short
+  assert_rc 0 || ok=1
+  has 'frontmatter:   name: "Only a name"' || ok=1
+  hasnt "frontmatter:   status" || ok=1
+  has "warning: the row has 2 cells, expected 5" || ok=1
+
+  # Two rows: the first is read, as sync-index does, and the other is shown.
+  run_reg lookup "$R" twice
+  assert_rc 0 || ok=1
+  has 'frontmatter:   name: "First"' || ok=1
+  has "warning: another row for id 'twice', which the next sync-index drops: | twice | Second |" || ok=1
+
+  # A mirror: the row is not the question.
+  run_reg lookup "$R" mirrored
+  assert_rc 0 || ok=1
+  has "details=exists" || ok=1
+  hasnt "row=" || ok=1
+
+  run_reg lookup "$R" nobody
+  assert_rc 0 || ok=1
+  has "details=none" || ok=1
+  has "row=none" || ok=1
+  hasnt "warning:" "the duplicates of another id are not reported" || ok=1
+
+  diff -r "$TEST_HOME/before" "$R" || { echo "  FAIL: lookup wrote to the registry"; ok=1; }
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+test_lookup_not_judged() {
+  local test_name="lookup: a table that cannot be read is an error, not 'no row'"
+  setup_registry "$test_name"
+  local ok=0
+  printf '# Registry\n\nThe table was deleted by accident.\n' > "$R/projects/INDEX.md"
+  run_reg lookup "$R" demo
+  assert_rc 3 || ok=1
+  has "row=unknown" || ok=1
+  has "error=table header not found" || ok=1
+  has "status=error" || ok=1
+  hasnt "row=none" || ok=1
+
+  # No INDEX.md: sync-index makes one from the template, so no row can be lost.
+  rm "$R/projects/INDEX.md"
+  run_reg lookup "$R" demo
+  assert_rc 0 || ok=1
+  has "row=none" || ok=1
+  assert_file_not_exists "$R/projects/INDEX.md" || ok=1
+
+  run_reg lookup "$TEST_HOME/no-such-registry" demo
+  assert_rc 3 || ok=1
+  has "error=registry directory does not exist" || ok=1
+  run_reg lookup "$R" "../demo"
+  assert_rc 3 || ok=1
+  has "cannot be used as a file name" || ok=1
+  run_reg lookup "$R"
+  assert_rc 2 || ok=1
+  run_reg lookup "$R" ""
+  assert_rc 2 || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Run all tests ---
 
 echo "=== kaizen-registry.sh tests ==="
@@ -1084,5 +1202,7 @@ test_sync_done
 test_sync_asks_for_a_new_id
 test_sync_keeps_text_of_the_mirror
 test_sync_failures
+test_lookup
+test_lookup_not_judged
 
 print_results

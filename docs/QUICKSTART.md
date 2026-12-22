@@ -118,6 +118,10 @@ Answer a few questions:
 
 > **If the project was registered before and `docs/PROJECT_SUMMARY.md` is gone**, the registry may still have its copy. When the `knowledge/` link is still there and the copy has the name of the directory, you are asked before these questions, and before anything is written, whether to restore the file from the copy (`docs/LEARNINGS.md` too, if it is missing) or to start new. Starting new replaces the copy. If the project was registered under another ID, the same choice comes after you enter the ID.
 
+> **If the registry's table already has a hand-written row with your project ID**, its values are shown before anything is written, and you choose: carry the name, status, and keywords over into `docs/PROJECT_SUMMARY.md`, let the row be replaced, or enter another ID.
+
+> **If the project already has a `CLAUDE.md`**, you choose between appending the missing sections, overwriting, and skipping. When the sections are all there, nothing is asked and the file is left as it is.
+
 Once complete, the following structure is created:
 
 ```
