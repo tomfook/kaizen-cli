@@ -12,7 +12,7 @@
 source "$(cd "$(dirname "$0")" && pwd)/helper.sh"
 
 DOCS_INV="$KAIZEN_CLI_DIR/framework/bin/kaizen-docs-inventory.sh"
-UPDATE_DOCS="$KAIZEN_CLI_DIR/framework/.claude/commands/kaizen-update-docs.md"
+UPDATE_DOCS="$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-update-docs/SKILL.md"
 
 HAVE_PYTHON=0
 if command -v python3 >/dev/null 2>&1; then HAVE_PYTHON=1; fi

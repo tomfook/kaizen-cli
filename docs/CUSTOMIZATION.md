@@ -145,12 +145,13 @@ Use these as reference material when customizing for your own domain.
 
 ## Bundled Skills
 
-Kaizen-CLI ships four skills, symlinked into `.claude/skills/` by `/kaizen-init-project`. The two `auto` skills are not invoked explicitly — Claude Code activates them automatically when the corresponding operation occurs.
+Kaizen-CLI ships five skills, symlinked into `.claude/skills/` by `/kaizen-init-project`. The two `auto` skills are not invoked explicitly — Claude Code activates them automatically when the corresponding operation occurs.
 
 | Skill | Invocation | Purpose |
 |-------|-----------|---------|
 | `kaizen-init-project` | `/kaizen-init-project` (manual) | Project initialization — see [QUICKSTART.md](./QUICKSTART.md) |
 | `kaizen-reflect-learning` | `/kaizen-reflect-learning` (manual) | Reflecting a session's learnings into `knowledge/` — a skill directory, so that its two subagents read the judgment criteria without the main flow |
+| `kaizen-update-docs` | `/kaizen-update-docs` (manual) | Updating `CLAUDE.md` and `docs/`, with the inventory of lessons and auto memory — a skill directory, so that the sections only some runs need (`CASES.md`, `REF_CHECK.md`) are read only when their condition holds |
 | `kaizen-editing-knowledge` | auto (when editing `knowledge/` or `.claude/skills/`) | Guardrails for editing in a symlinked environment: checks before and after an edit, SSOT. Conditional steps live in supporting files that are read only when their condition holds — delete / move / merge / split and the rotation of the audit log, file operations and failed edits, and a guide for building your own skills (`SKILL_DEVELOPMENT.md`) |
 | `kaizen-committing-project` | auto (on commit requests) | Commit quality checks — Conventional Commits, secret scanning, symlink-safe staging, registry sync and drift check, a look at what was staged, and a commit that names its paths. Steps that only some changes need (renames, untracking, split commits, branch choice, merge commits) are in its supporting file `COMMIT_CASES.md` |
 

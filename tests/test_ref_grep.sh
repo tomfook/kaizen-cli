@@ -13,7 +13,8 @@
 source "$(cd "$(dirname "$0")" && pwd)/helper.sh"
 
 REF_GREP="$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py"
-UPDATE_DOCS="$KAIZEN_CLI_DIR/framework/.claude/commands/kaizen-update-docs.md"
+UPDATE_DOCS="$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-update-docs/SKILL.md"
+REF_CHECK="$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-update-docs/REF_CHECK.md"
 COMMITTING="$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-committing-project/SKILL.md"
 EXTRACT="$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh"
 
@@ -303,7 +304,7 @@ test_d1_heading() {
   not_in_dir d1 "README.md:11:" "an anchor into another file, or into the file itself, is not this heading" || ok=1
   has "d1=5 hit(s)" || ok=1
   has "fired=d1" || ok=1
-  has "next=classify each hit before editing anything (how: .claude/commands/kaizen-update-docs.md § 参照チェックの読み方)" || ok=1
+  has "next=classify each hit before editing anything (how: .claude/skills/kaizen-update-docs/REF_CHECK.md § 参照チェックの読み方)" || ok=1
   has "status=hits" || ok=1
 
   # Without --memory nothing is derived, and the memory file is not searched.
@@ -1021,7 +1022,7 @@ test_command_names_real_lines() {
   run_rg --project "$P"
   all="$all"$'\n'"$RG_OUT"
 
-  rules="$(bash "$EXTRACT" "$UPDATE_DOCS" '参照チェックの読み方')" || ok=1
+  rules="$(bash "$EXTRACT" "$REF_CHECK" '参照チェックの読み方')" || ok=1
   for key in "d1" "d2" "d3" "d4" "d5" "d6" "d7" "gone:" "d3_headings:" "refs_total=" "warning:" \
              "not-run" "not-judged"; do
     assert_output_contains "$rules" "\`$key\`" "the reading rules should name '$key' in backticks" || ok=1
@@ -1039,8 +1040,8 @@ test_command_names_real_lines() {
 
   # The section the script sends its reader to exists under that name.
   assert_output_contains "$all" \
-    "next=classify each hit before editing anything (how: .claude/commands/kaizen-update-docs.md § 参照チェックの読み方)" || ok=1
-  assert_file_contains "$UPDATE_DOCS" "## 参照チェックの読み方" || ok=1
+    "next=classify each hit before editing anything (how: .claude/skills/kaizen-update-docs/REF_CHECK.md § 参照チェックの読み方)" || ok=1
+  assert_file_contains "$REF_CHECK" "## 参照チェックの読み方" || ok=1
 
   teardown_test_env
   record_result "$test_name" "$ok"
@@ -1062,14 +1063,14 @@ test_command_step() {
   assert_output_contains "$step4" "今回書いた語を渡すと" "a new word is not a word of the old statement" || ok=1
   assert_output_contains "$step4" "その場で組まない" "no grep assembled on the spot" || ok=1
   assert_output_contains "$step4" "同じコマンドをもう一度実行する" || ok=1
-  assert_output_contains "$step4" "（「該当なし」と書かない）" "a check that could not run is not a clean result" || ok=1
+  assert_file_contains "$REF_CHECK" "（「該当なし」と書かない）" "a check that could not run is not a clean result" || ok=1
   assert_output_contains "$step4" "参照チェック: fired=<方向 / none> — 張り替え N 件 / 据え置き N 件 / 確認待ち N 件" \
     "the final report carries one line for the check" || ok=1
   # The fixes are edits: the check comes before the last measurement.
   printf '%s\n' "$step4" | awk '/^\*\*参照の確認（必須）\*\*/ { a = NR } /^\*\*最後に、Step 1 の計測をもう一度実行する\*\*/ { b = NR } END { exit !(a && b && a < b) }' \
     || { echo "  FAIL: the reference check should come before the last measurement of Step 4"; ok=1; }
 
-  rules="$(bash "$EXTRACT" "$UPDATE_DOCS" '参照チェックの読み方')" || ok=1
+  rules="$(bash "$EXTRACT" "$REF_CHECK" '参照チェックの読み方')" || ok=1
   assert_output_contains "$rules" "**張り替えるか、据え置くか**" || ok=1
   assert_output_contains "$rules" "**いまの場所を案内する行は、張り替える**" || ok=1
   assert_output_contains "$rules" "**過去の記録は、据え置く**" || ok=1
@@ -1091,11 +1092,11 @@ test_command_step() {
 
   # The commit checklist runs the same script and points at the same section.
   assert_file_contains "$COMMITTING" 'python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py" --project .' || ok=1
-  assert_file_contains "$COMMITTING" '`.claude/commands/kaizen-update-docs.md § 参照チェックの読み方`' || ok=1
+  assert_file_contains "$COMMITTING" '`.claude/skills/kaizen-update-docs/REF_CHECK.md § 参照チェックの読み方`' || ok=1
   # A commit asked for directly does not go through Step 4: the checklist carries the re-read itself.
   item="$(bash "$EXTRACT" "$COMMITTING" 'コミット前チェックリスト')" || ok=1
   assert_output_contains "$item" "**\`rewritten:\` と \`other_changed:\` の行を読む**（ヒットではないので、\`fired=none\` の回にも出る）" || ok=1
-  assert_output_contains "$item" "\`.claude/commands/kaizen-update-docs.md § Step 4: 承認後に更新実行\` の「節を書き換えたら、節全体を読み返す（必須）」" || ok=1
+  assert_output_contains "$item" "\`.claude/skills/kaizen-update-docs/SKILL.md § Step 4: 承認後に更新実行\` の「節を書き換えたら、節全体を読み返す（必須）」" || ok=1
   assert_output_contains "$item" "コミットの報告に、そこにある \`読み返した節:\` の 1 行を書く" || ok=1
   assert_file_contains "$COMMITTING" "走査するのは Markdown だけである" \
     "the manual grep stays for what the script does not search" || ok=1
@@ -1355,7 +1356,7 @@ test_other_changed() {
   make_sections_repo
   mkdir -p "$P/.claude/commands" "$TEST_HOME/elsewhere"
   ln -s "$TEST_HOME/elsewhere" "$P/knowledge"
-  ln -s "$UPDATE_DOCS" "$P/.claude/commands/kaizen-update-docs.md"
+  ln -s "$KAIZEN_CLI_DIR/framework/.claude/commands/kaizen-suggest-next.md" "$P/.claude/commands/kaizen-suggest-next.md"
   ln -s "$UPDATE_DOCS" "$P/docs/LINK.md"
   run_rg --project "$P"
   has "other_changed=0 file(s)" || ok=1

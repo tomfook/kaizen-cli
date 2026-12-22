@@ -307,7 +307,7 @@ test_correction_for_another_project() {
   local test_name="audit: a correction to another project's lesson is written in the ledger by project id, and that project's /kaizen-update-docs reads it"
   echo "--- [$test_name] ---"
   local ok=0 s d out
-  local update="$KAIZEN_CLI_DIR/framework/.claude/commands/kaizen-update-docs.md"
+  local update="$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-update-docs/SKILL.md"
   local line='- **訂正依頼**: → project `<project-id>` — 「<エントリの見出し>」: <直す内容>（根拠: <knowledge/ のファイルと節>）'
 
   # The writing side.

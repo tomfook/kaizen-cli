@@ -23,7 +23,7 @@ SKILL_DIR="$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-committing-project"
 SKILL="$SKILL_DIR/SKILL.md"
 CASES="$SKILL_DIR/COMMIT_CASES.md"
 FORMAT="$SKILL_DIR/COMMIT_FORMAT.md"
-UPDATE_DOCS="$KAIZEN_CLI_DIR/framework/.claude/commands/kaizen-update-docs.md"
+UPDATE_DOCS="$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-update-docs/SKILL.md"
 EXTRACT="$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh"
 
 export GIT_CONFIG_GLOBAL=/dev/null
@@ -309,7 +309,7 @@ test_cases_wording() {
 
   part="$(section "$CASES" 'コミットを分ける')" || ok=1
   assert_output_contains "$part" "- **境界は、編集を始める前に決める**。" || ok=1
-  assert_output_contains "$part" "\`.claude/commands/kaizen-update-docs.md § Step 3: 更新提案を一括表示\`" || ok=1
+  assert_output_contains "$part" "\`.claude/skills/kaizen-update-docs/SKILL.md § Step 3: 更新提案を一括表示\`" || ok=1
   assert_output_contains "$(bash "$EXTRACT" "$UPDATE_DOCS" 'Step 3: 更新提案を一括表示' 2>&1)" "**コミットを分けるなら、ここで決める**" \
     "the words the supporting file quotes should be in Step 3 of the command" || ok=1
 

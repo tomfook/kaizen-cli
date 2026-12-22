@@ -106,13 +106,13 @@ description: >-
   ```
 
   - **省けるのは 1 つの場合だけ**: `/kaizen-update-docs` の Step 4 でこの確認を済ませ、そのあと作業ツリーを編集していない（`docs/` もソースも、1 ファイルも）回。Step 4 のあとに 1 か所でも直したなら、ここで実行する
-  - `fired=` に方向（`d1`〜`d7`）が出たら、ヒットを分類してから直す。分類の規則は `.claude/commands/kaizen-update-docs.md § 参照チェックの読み方`（張り替える行と据え置く行、MISS の読み方）
+  - `fired=` に方向（`d1`〜`d7`）が出たら、ヒットを分類してから直す。分類の規則は `.claude/skills/kaizen-update-docs/REF_CHECK.md § 参照チェックの読み方`（張り替える行と据え置く行、MISS の読み方）
   - **`fired=none` を読む前に、`refs_total=` を見る**: その行の `scanned N file(s)` が、今回編集した `docs/` 配下と `CLAUDE.md` の数と合っているか。`refs_total=` の行が無い回と、`d4=not-run`・`changed=0` の回は「問題なし」ではなく、参照を判定していない。数が足りないなら、同じセッションでコミット済みの編集が範囲の外にある（`--base <セッションを始めたときのコミット>` を足す）
-  - **`rewritten:` と `other_changed:` の行を読む**（ヒットではないので、`fired=none` の回にも出る）: `rewritten:` は既存の行を書き換えた節で、コミットの前に節全体を読み返す。`other_changed:` は、差分を読むファイルである（`untracked:` は、今回作ったものだけを Read する）。全文を読んだと数える条件と、長い節の読み方は `.claude/commands/kaizen-update-docs.md § Step 4: 承認後に更新実行` の「節を書き換えたら、節全体を読み返す（必須）」。コミットの報告に、そこにある `読み返した節:` の 1 行を書く
+  - **`rewritten:` と `other_changed:` の行を読む**（ヒットではないので、`fired=none` の回にも出る）: `rewritten:` は既存の行を書き換えた節で、コミットの前に節全体を読み返す。`other_changed:` は、差分を読むファイルである（`untracked:` は、今回作ったものだけを Read する）。全文を読んだと数える条件と、長い節の読み方は `.claude/skills/kaizen-update-docs/SKILL.md § Step 4: 承認後に更新実行` の「節を書き換えたら、節全体を読み返す（必須）」。コミットの報告に、そこにある `読み返した節:` の 1 行を書く
   - 参照を判定するのは、`docs/` 配下と `CLAUDE.md` に書いたものだけである。それ以外の `.md` は、参照する側として検索されるが、そこに書いた参照が実在するかは判定されない（自分で開いて確かめる）
   - **既存の記述を訂正・撤回・限定した変更**なら、`--term <旧い記述の語>` を足す（複数可）。渡すのは、消した側の値・名前である。文を 1 行も消していなくても、新しく書いた記述が既存の記述を否定していれば当たる（「〜は誤りだった」「実は〜だった」と書いた回）
   - 走査するのは Markdown だけである。ソースコードのコメントや設定ファイルが旧い名前を指していないかは、下の表の `grep` で確かめる
-  - `python3` が無い環境と、git の管理外（`status=skipped`）では実行できない。その場合も下の表で確かめる。`docs/`・`CLAUDE.md`・`knowledge/` に残った語を 1 回で探すコマンドは、`.claude/commands/kaizen-update-docs.md § Step 4: 承認後に更新実行` の「実行できない回は、語で探す」にある
+  - `python3` が無い環境と、git の管理外（`status=skipped`）では実行できない。その場合も下の表で確かめる。`docs/`・`CLAUDE.md`・`knowledge/` に残った語を 1 回で探すコマンドは、`.claude/skills/kaizen-update-docs/REF_CHECK.md § 実行できない回は、語で探す` にある
 
   | トリガー種別 | grep 確認パターン |
   |---|---|
@@ -194,7 +194,7 @@ description: >-
 
 ### `/kaizen-update-docs` の Step 7 から来たとき
 
-コミットの範囲は、同コマンドの Step 3 で承認されている（`.claude/commands/kaizen-update-docs.md § Step 3: 更新提案を一括表示` の「この承認に含まれる実行範囲」）。ここで決め直さない。
+コミットの範囲は、同コマンドの Step 3 で承認されている（`.claude/skills/kaizen-update-docs/SKILL.md § Step 3: 更新提案を一括表示` の「この承認に含まれる実行範囲」）。ここで決め直さない。
 
 - ステージするのは、Step 3 に列挙したファイルだけ。ほかの未コミットの変更が見えても、足さない
 - コミットの分け方は、Step 3 で決めたとおりにする

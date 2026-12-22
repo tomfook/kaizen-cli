@@ -603,7 +603,7 @@ test_call_sites() {
   for f in \
     "$FW/agents/kaizen-learning-reflector.md" \
     "$FW/agents/kaizen-learning-verifier.md" \
-    "$FW/commands/kaizen-update-docs.md" \
+    "$FW/skills/kaizen-update-docs/SKILL.md" \
     "$FW/commands/kaizen-suggest-next.md" \
     "$FW/agents/kaizen-learning-auditor.md" \
     "$FW/skills/kaizen-editing-knowledge/SKILL.md"; do

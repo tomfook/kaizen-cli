@@ -148,7 +148,7 @@ HERE = Path(__file__).resolve().parent
 CHECK_REFS = HERE / 'kaizen-check-refs.py'
 SEARCH = HERE / 'kaizen-search-knowledge.sh'
 TAG = 'kaizen-ref-grep'
-RULES = '.claude/commands/kaizen-update-docs.md § 参照チェックの読み方'
+RULES = '.claude/skills/kaizen-update-docs/REF_CHECK.md § 参照チェックの読み方'
 CLIP = 200
 
 # A heading marker in the middle of a line: something that is neither space
@@ -427,7 +427,7 @@ class Run:
                            "--also . <word> — it reads the project's files (CLAUDE.md among them) and knowledge/; add "
                            "--also <memory dir> when the session has one. "
                            "Whether the references in docs/ and CLAUDE.md resolve: kaizen-check-refs.py --project "
-                           "<root>, which needs no git. How to read a hit: .claude/commands/kaizen-update-docs.md "
+                           "<root>, which needs no git. How to read a hit: .claude/skills/kaizen-update-docs/REF_CHECK.md "
                            "§ 参照チェックの読み方",
                            "status=skipped"])
         try:
