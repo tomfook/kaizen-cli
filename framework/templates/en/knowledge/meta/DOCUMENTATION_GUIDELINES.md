@@ -371,8 +371,8 @@ The "Inventory Log" section of `docs/LEARNINGS.md` keeps one line per day an inv
 ```
 
 - **`knowledge@<commit>`**: the commit of the knowledge repository the lessons were compared with. The next inventory narrows the entries it judges again by the changes since that commit (whether a lesson has graduated is a comparison with `knowledge/`, so the answer changes when `knowledge/` changes). Copy the value of `record=` from the script; do not edit it by hand
-- **Newest first, three days at most.** One line per day (a rerun on the same day rewrites that day's line). Only the newest line keeps the detail; older lines are cut down to the date and a one-line result (the history is in git)
+- **Newest first, three days at most.** One line per day (a rerun on the same day rewrites that day's line: graduated is the total of the day, written as `graduated 3 (1 + 2)`; candidates and deferred are what is left). Only the newest line keeps the detail; older lines are cut down to the date and a one-line result (the history is in git)
 
 ---
 
-**Last updated**: 2026-12-15
+**Last updated**: 2026-12-22
