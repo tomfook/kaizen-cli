@@ -149,7 +149,7 @@ Kaizen-CLI は5つのスキルを同梱しており、`/kaizen-init-project` が
 
 | スキル | 発動方法 | 用途 |
 |-------|---------|------|
-| `kaizen-init-project` | `/kaizen-init-project`（手動） | プロジェクト初期化 — [QUICKSTART.ja.md](./QUICKSTART.ja.md) 参照 |
+| `kaizen-init-project` | `/kaizen-init-project`（手動） | プロジェクト初期化。初期化済みのプロジェクトではリンクの同期だけ — [QUICKSTART.ja.md](./QUICKSTART.ja.md) 参照 |
 | `kaizen-reflect-learning` | `/kaizen-reflect-learning`（手動） | セッションの知見を `knowledge/` に反映する。スキルディレクトリになっているのは、2 つのサブエージェントが、メインのフローを読まずに判定基準だけを読めるようにするため |
 | `kaizen-update-docs` | `/kaizen-update-docs`（手動） | `CLAUDE.md` と `docs/` の更新と、教訓・auto memory の棚卸し。スキルディレクトリになっているのは、一部の回にだけ要る節（`CASES.md`・`REF_CHECK.md`）を、条件が成立したときだけ読むため |
 | `kaizen-editing-knowledge` | auto（`knowledge/`・`.claude/skills/` 編集時） | シンボリックリンク環境での編集ガードレール（編集前後のチェック・SSOT）。条件つきの手順は、条件が成立したときだけ読む分冊にある — 削除・移動・集約・分割と監査ログの切り出し、ファイル操作と Edit の失敗、独自スキルを作るときのガイド（`SKILL_DEVELOPMENT.md`） |

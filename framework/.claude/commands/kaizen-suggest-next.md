@@ -31,6 +31,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" check-links
 `drift` のときの扱い:
 
 - `missing:` / `dangling:` の項目をそのまま列挙し、`fix=` の行のコマンドを処方として示す。**自動では実行しない**（`.claude/` はプロジェクトの作業ツリーであり、同期はユーザーの判断で行う）。同期後は新しいセッションから一覧に反映される旨を添える
+- `knowledge/` と `docs/PROJECT_SUMMARY.md` の両方があるプロジェクトでは、`/kaizen-init-project` でも同じ同期ができる（質問なしで、リンクだけを同期する）ことを添える。実行できるのはユーザーだけである。どちらかが無いプロジェクトでは初期化が始まるので、案内しない
 - `foreign:` の行は転記しない（同期の対象外）
 - 件数や項目名は出力からそのまま転記する。自分で `ls` や `find` を組んで数え直さない
 
@@ -207,7 +208,7 @@ gh issue list --state open --limit 100
 
 - 欠落: [missing: の項目]
 - 宙吊り: [dangling: の項目]
-- 同期: `[fix= の行のコマンド]`（実行後、新しいセッションで反映）
+- 同期: `/kaizen-init-project`（初期化済みのプロジェクトの場合）、または `[fix= の行のコマンド]`（実行後、新しいセッションで反映）
 
 ---
 

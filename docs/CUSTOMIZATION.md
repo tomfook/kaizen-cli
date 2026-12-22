@@ -149,7 +149,7 @@ Kaizen-CLI ships five skills, symlinked into `.claude/skills/` by `/kaizen-init-
 
 | Skill | Invocation | Purpose |
 |-------|-----------|---------|
-| `kaizen-init-project` | `/kaizen-init-project` (manual) | Project initialization — see [QUICKSTART.md](./QUICKSTART.md) |
+| `kaizen-init-project` | `/kaizen-init-project` (manual) | Project initialization; in an initialized project, link sync only — see [QUICKSTART.md](./QUICKSTART.md) |
 | `kaizen-reflect-learning` | `/kaizen-reflect-learning` (manual) | Reflecting a session's learnings into `knowledge/` — a skill directory, so that its two subagents read the judgment criteria without the main flow |
 | `kaizen-update-docs` | `/kaizen-update-docs` (manual) | Updating `CLAUDE.md` and `docs/`, with the inventory of lessons and auto memory — a skill directory, so that the sections only some runs need (`CASES.md`, `REF_CHECK.md`) are read only when their condition holds |
 | `kaizen-editing-knowledge` | auto (when editing `knowledge/` or `.claude/skills/`) | Guardrails for editing in a symlinked environment: checks before and after an edit, SSOT. Conditional steps live in supporting files that are read only when their condition holds — delete / move / merge / split and the rotation of the audit log, file operations and failed edits, and a guide for building your own skills (`SKILL_DEVELOPMENT.md`) |

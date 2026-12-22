@@ -75,7 +75,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" check-links
 ```
 
 - 終了コード `0`（`status=clean`）: 何も出力せず次へ（`foreign:` の行は、ユーザーが意図して複製・差し替えた項目なので差分として扱わない）
-- 終了コード `1`（`status=drift`）: `missing:` / `dangling:` の行と `fix=` の行を、Step 3 のレポートの**先頭**に「フレームワークリンクの差分」としてそのまま転記する。自動では同期しない。この結果は auditor には渡さない（knowledge/ の内容とは無関係のため）
+- 終了コード `1`（`status=drift`）: `missing:` / `dangling:` の行と `fix=` の行を、Step 3 のレポートの**先頭**に「フレームワークリンクの差分」としてそのまま転記する。`docs/PROJECT_SUMMARY.md` があるプロジェクトでは、`/kaizen-init-project` でも同じ同期ができること（質問なしで、リンクだけを同期する。実行できるのはユーザーだけ）を添える。自動では同期しない。この結果は auditor には渡さない（knowledge/ の内容とは無関係のため）
 - **`dangling:` に `agents/kaizen-knowledge-auditor.md` または `agents/kaizen-learning-auditor.md` が含まれる場合**: その auditor は呼び出せない。該当する Step をスキップし、`fix=` の同期と新しいセッションでの再実行を案内する
 - 終了コード `3`（`status=error`）: `error` の内容を 1 行で注記して次へ
 

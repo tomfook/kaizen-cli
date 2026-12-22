@@ -112,7 +112,7 @@ suggest-next → 計画・実行 → update-docs → reflect-learning → sugges
 
 | スキル | 用途 | 使うタイミング |
 |-------|------|--------------|
-| `/kaizen-init-project` | プロジェクトをKaizen-CLIで初期化 | 新規プロジェクトセットアップ時 |
+| `/kaizen-init-project` | プロジェクトをKaizen-CLIで初期化（初期化済みならリンクの同期だけ） | 新規プロジェクトセットアップ時、Kaizen-CLI の更新後 |
 
 ### コマンド（プロジェクト内で使用）
 

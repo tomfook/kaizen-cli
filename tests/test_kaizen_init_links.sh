@@ -469,6 +469,102 @@ test_links_real_distribution() {
   teardown_test_env
 }
 
+# --- Test 15: the init skill, in an initialized project, only syncs the links ---
+
+INIT_SKILL="$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-init-project/SKILL.md"
+SYNC_ONLY_HEADING='1.5 初期化済みなら、リンクの同期だけを行う'
+
+test_init_skill_branches_before_questions() {
+  local test_name="init skill: the initialized branch comes before Step 2 and runs only the link commands"
+  setup_test_env "$test_name"
+  local ok=0 headings section commands
+
+  headings=$(grep -nE '^### ' "$INIT_SKILL" | sed 's/^[0-9]*:### //' | head -4)
+  if [ "$headings" != "1. 環境検証
+$SYNC_ONLY_HEADING
+2. 既存ファイルの確認
+3. ユーザーへの質問" ]; then
+    echo "  FAIL: the branch should sit between the environment check and the questions"
+    echo "$headings" | sed 's/^/    | /'
+    ok=1
+  fi
+
+  section=$(bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" "$INIT_SKILL" "$SYNC_ONLY_HEADING") || ok=1
+  assert_output_contains "$section" '**Step 2 以降には進まない**' "the yes branch ends here" || ok=1
+  assert_output_contains "$section" 'ユーザーに質問しない' "the yes branch asks nothing" || ok=1
+
+  # Every command of the section, in order: nothing but the two link subcommands.
+  commands=$(printf '%s\n' "$section" | awk '/^ *```/ { inside = !inside; next } inside' | sed 's/^ *//')
+  if [ "$commands" != 'bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" check-links
+bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" sync-links' ]; then
+    echo "  FAIL: the branch should run check-links, then sync-links, and nothing else"
+    echo "$commands" | sed 's/^/    | /'
+    ok=1
+  fi
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# snapshot <dir> — type, path, link target and checksum of everything in <dir>
+# except the kaizen-* links under .claude/
+snapshot() {
+  (cd "$1" && find . -path './.claude/*/kaizen-*' -type l -prune -o -print | LC_ALL=C sort | while IFS= read -r f; do
+    if [ -L "$f" ]; then echo "link $f $(readlink "$f")"
+    elif [ -d "$f" ]; then echo "dir $f"
+    else echo "file $f $(cksum < "$f")"
+    fi
+  done)
+}
+
+test_initialized_project_sync_changes_links_only() {
+  local test_name="init skill commands: an outdated initialized project ends clean, other files unchanged"
+  setup_links_env "$test_name"
+  local ok=0 before after
+
+  mkdir -p "$FAKE_CLI/framework/templates" "$TEST_KNOWLEDGE_DIR/default/meta" \
+    "$TEST_PROJECT/docs" "$TEST_PROJECT/.claude/skills/my-skill"
+  echo "index" > "$TEST_KNOWLEDGE_DIR/default/meta/INDEX.md"
+  ln -s "$TEST_KNOWLEDGE_DIR/default" "$TEST_PROJECT/knowledge"
+  echo "summary" > "$TEST_PROJECT/docs/PROJECT_SUMMARY.md"
+  echo "rules" > "$TEST_PROJECT/CLAUDE.md"
+  echo "mine" > "$TEST_PROJECT/.claude/skills/my-skill/SKILL.md"
+  run_links sync-links "$TEST_PROJECT"
+  assert_rc 0 || ok=1
+
+  # The distribution moves on: a command becomes a skill directory.
+  rm "$FAKE_DIST/commands/kaizen-one.md"
+  mkdir "$FAKE_DIST/skills/kaizen-one"
+  echo "one" > "$FAKE_DIST/skills/kaizen-one/SKILL.md"
+  before="$(snapshot "$TEST_PROJECT"; snapshot "$TEST_KNOWLEDGE_DIR")"
+
+  cd "$TEST_PROJECT" || ok=1
+  LINKS_RC=0
+  LINKS_OUTPUT=$(KAIZEN_KNOWLEDGE_DIR="$TEST_KNOWLEDGE_DIR" bash "$FAKE_INIT" verify 2>&1) || LINKS_RC=$?
+  assert_rc 0 || ok=1
+  assert_output_contains "$LINKS_OUTPUT" "initialized=yes" "the project counts as initialized" || ok=1
+  run_links check-links
+  assert_rc 1 || ok=1
+  run_links sync-links
+  assert_rc 0 || ok=1
+  assert_output_contains "$LINKS_OUTPUT" "linked: skills/kaizen-one" "the new item is linked" || ok=1
+  assert_output_contains "$LINKS_OUTPUT" "removed: commands/kaizen-one.md" "the old link is removed" || ok=1
+  run_links check-links
+  assert_rc 0 || ok=1
+  cd "$KAIZEN_CLI_DIR" || ok=1
+
+  after="$(snapshot "$TEST_PROJECT"; snapshot "$TEST_KNOWLEDGE_DIR")"
+  assert_output_contains "$before" "file ./CLAUDE.md" "the snapshot sees the project files" || ok=1
+  if [ "$before" != "$after" ]; then
+    echo "  FAIL: only the kaizen links may change"
+    diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") | sed 's/^/    | /'
+    ok=1
+  fi
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Run all tests ---
 
 echo "=== kaizen-init.sh check-links / sync-links tests ==="
@@ -488,5 +584,7 @@ test_links_default_project_dir
 test_links_cannot_determine
 test_links_usage_error
 test_links_real_distribution
+test_init_skill_branches_before_questions
+test_initialized_project_sync_changes_links_only
 
 print_results

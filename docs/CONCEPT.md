@@ -58,13 +58,15 @@ The only required step is **Execute (= your everyday work)**. Suggest, Update Do
 
 ### Init — Project Initialization
 
-**Run once**. Execute `/kaizen-init-project` when you start using Kaizen-CLI in a new project.
+**Once per project**. Execute `/kaizen-init-project` when you start using Kaizen-CLI in a new project.
 
 - Creates a symlink to `knowledge/` (connecting to the shared knowledge base)
 - Generates `CLAUDE.md` and `docs/PROJECT_SUMMARY.md`
 - Registers the project in the project registry
 
 This makes all knowledge accumulated from past projects immediately available.
+
+After updating Kaizen-CLI, run it again: in an initialized project it asks nothing and only syncs the links to the distributed skills, commands, and agents.
 
 To remove a project from the registry, run `/kaizen-unregister-project`. This deletes the registry entry only — symlinks and project files are not affected.
 

@@ -112,7 +112,7 @@ Accumulated knowledge improves the quality of subsequent suggestions, accelerati
 
 | Skill | Purpose | When to Use |
 |-------|---------|-------------|
-| `/kaizen-init-project` | Initialize a project with Kaizen-CLI | New project setup |
+| `/kaizen-init-project` | Initialize a project with Kaizen-CLI; in an initialized project, only sync the links | New project setup, and after updating Kaizen-CLI |
 
 ### Commands (Used Within Projects)
 
