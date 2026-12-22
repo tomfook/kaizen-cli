@@ -116,6 +116,8 @@ Answer a few questions:
 - **Project purpose**: A collection of Python scripts to automate daily tasks
 - **Summary (one line)**: A collection of Python utility scripts
 
+> **If the project was registered before and `docs/PROJECT_SUMMARY.md` is gone**, the registry may still have its copy. When the `knowledge/` link is still there and the copy has the name of the directory, you are asked before these questions, and before anything is written, whether to restore the file from the copy (`docs/LEARNINGS.md` too, if it is missing) or to start new. Starting new replaces the copy. If the project was registered under another ID, the same choice comes after you enter the ID.
+
 Once complete, the following structure is created:
 
 ```

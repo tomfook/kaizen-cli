@@ -479,9 +479,10 @@ test_init_skill_branches_before_questions() {
   setup_test_env "$test_name"
   local ok=0 headings section commands
 
-  headings=$(grep -nE '^### ' "$INIT_SKILL" | sed 's/^[0-9]*:### //' | head -4)
+  headings=$(grep -nE '^### ' "$INIT_SKILL" | sed 's/^[0-9]*:### //' | head -5)
   if [ "$headings" != "1. 環境検証
 $SYNC_ONLY_HEADING
+1.6 レジストリに写しだけが残っていれば、復元するかを確認する
 2. 既存ファイルの確認
 3. ユーザーへの質問" ]; then
     echo "  FAIL: the branch should sit between the environment check and the questions"
@@ -490,7 +491,7 @@ $SYNC_ONLY_HEADING
   fi
 
   section=$(bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" "$INIT_SKILL" "$SYNC_ONLY_HEADING") || ok=1
-  assert_output_contains "$section" '**Step 2 以降には進まない**' "the yes branch ends here" || ok=1
+  assert_output_contains "$section" '**Step 1.6 以降には進まない**' "the yes branch ends here" || ok=1
   assert_output_contains "$section" 'ユーザーに質問しない' "the yes branch asks nothing" || ok=1
 
   # Every command of the section, in order: nothing but the two link subcommands.
