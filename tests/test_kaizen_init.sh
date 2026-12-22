@@ -530,6 +530,42 @@ test_verify_knowledge_git_yes() {
   teardown_test_env
 }
 
+# --- Test 25: verify tells whether the current directory is already initialized ---
+
+# Both knowledge/ and docs/PROJECT_SUMMARY.md have to be there. The init skill
+# stops after a link sync on "yes", so a wrong "yes" leaves a project half set up.
+test_verify_initialized() {
+  local test_name="verify: initialized=yes only with knowledge/ and docs/PROJECT_SUMMARY.md"
+  setup_test_env "$test_name"
+  local ok=0 p="$TEST_HOME/project" output
+
+  mkdir -p "$TEST_KNOWLEDGE_DIR/default" "$p"
+  # expect_initialized <yes|no> <situation>
+  expect_initialized() {
+    output=$(cd "$p" && KAIZEN_KNOWLEDGE_DIR="$TEST_KNOWLEDGE_DIR" bash "$KAIZEN_INIT" verify) || ok=1
+    assert_output_contains "$output" "initialized=$1" "$2: initialized should be $1" || ok=1
+  }
+
+  expect_initialized no "empty directory"
+
+  mkdir "$p/docs"
+  : > "$p/docs/PROJECT_SUMMARY.md"
+  expect_initialized no "docs/ only (a fresh clone)"
+
+  ln -s "$TEST_KNOWLEDGE_DIR/gone" "$p/knowledge"
+  expect_initialized no "dangling knowledge link"
+
+  rm "$p/knowledge"
+  ln -s "$TEST_KNOWLEDGE_DIR/default" "$p/knowledge"
+  expect_initialized yes "both present"
+
+  rm "$p/docs/PROJECT_SUMMARY.md"
+  expect_initialized no "knowledge/ only"
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Run all tests ---
 
 echo "=== kaizen-init.sh tests ==="
@@ -559,5 +595,6 @@ test_validate_project_id_no_arg
 test_validate_project_id_error_message
 test_verify_knowledge_git_no
 test_verify_knowledge_git_yes
+test_verify_initialized
 
 print_results

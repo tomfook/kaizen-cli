@@ -84,9 +84,9 @@ test_symlink_warnings() {
     "ja/CLAUDE.md.template should contain symlink warning" || ok=1
 
   # Commands that access knowledge/ should have symlink notes
-  assert_file_contains "$KAIZEN_CLI_DIR/framework/.claude/commands/kaizen-update-docs.md" \
+  assert_file_contains "$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-update-docs/SKILL.md" \
     "Glob ツールはシンボリンク先を辿れない" \
-    "kaizen-update-docs.md should contain symlink warning" || ok=1
+    "kaizen-update-docs/SKILL.md should contain symlink warning" || ok=1
   assert_file_contains "$KAIZEN_CLI_DIR/framework/.claude/commands/kaizen-suggest-next.md" \
     "Glob ツールはシンボリンク先を辿れない" \
     "kaizen-suggest-next.md should contain symlink warning" || ok=1

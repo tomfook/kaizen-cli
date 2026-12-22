@@ -308,6 +308,91 @@ test_limits() {
   teardown_test_env
 }
 
+# --- Test 5b: [R] the sections to read, and a count that no limit cuts ---
+
+# r_block — the lines under [R], without the two leading blanks.
+r_block() {
+  printf '%s\n' "$SK_OUT" | awk '/^\[R\] / { on = 1; next } /^\[/ || /^warning:/ || /^status=/ { on = 0 } on { sub(/^  /, ""); print }'
+}
+
+test_sections() {
+  local test_name="search: [R] lists each section with a hit once, and its count is never cut"
+  setup_test_env "$test_name"
+  local ok=0 want got head="[R] sections with a hit: 8 in 6 file(s)"
+  make_fixture
+
+  # Two lines of Alpha hit and give one section; a line in a fence is in it too.
+  run_sk foo
+  assert_output_contains "$SK_OUT" "$head" || ok=1
+  want="$(cat <<'EOF'
+knowledge/aws/A.md (before the first heading) (L1-1)
+knowledge/aws/A.md § Alpha (L3-8)
+knowledge/aws/A.md § Beta (L9-10)
+knowledge/aws/projects/KEEP.md § Nested (L1-2)
+knowledge/meta/CRLF.md § Win (L1-2)
+knowledge/meta/NOTE.md § Two (L3-8)
+knowledge/tools/c.sh (not split into sections: the whole file) (L1-2)
+framework/skills/kaizen-demo/SKILL.md § Rule (L1-2)
+EOF
+)"
+  got="$(r_block)"
+  if [ "$got" != "$want" ]; then
+    echo "  FAIL: the sections under [R] differ"
+    printf 'want:\n%s\ngot:\n%s\n' "$want" "$got" | sed 's/^/    | /'
+    ok=1
+  fi
+
+  # What is cut from [H] is still counted and named here.
+  run_sk --max-files 1 --max-lines 1 foo
+  assert_output_contains "$SK_OUT" "$head" "--max-files and --max-lines do not change the count" || ok=1
+  [ "$(r_block)" = "$want" ] || { echo "  FAIL: --max-files / --max-lines changed the list under [R]"; ok=1; }
+
+  # The list has its own limit; the count stays, and the rest is announced.
+  run_sk --max-sections 2 foo
+  assert_output_contains "$SK_OUT" "$head" || ok=1
+  assert_output_contains "$SK_OUT" "  ... 6 more section(s) (narrow the keywords, or raise --max-sections)" || ok=1
+  assert_output_not_contains "$SK_OUT" "§ Beta (L9-10)" || ok=1
+  assert_output_contains "$SK_OUT" "  knowledge/aws/A.md § Alpha (L3-8)" "exactly two are named" || ok=1
+  run_sk --max-sections 8 foo
+  assert_output_not_contains "$SK_OUT" "more section(s)" "nothing is left out at the exact number" || ok=1
+  run_sk --max-sections 0 foo
+  expect_rc 0 || ok=1
+  assert_output_contains "$SK_OUT" "  ... 8 more section(s)" || ok=1
+
+  run_sk --max-sections two foo
+  expect_rc 3 "--max-sections takes a number" || ok=1
+  assert_output_contains "$SK_OUT" "error=--max-sections takes a number: two" || ok=1
+
+  # A section that two keywords hit is one section.
+  run_sk foo "bar" "baz"
+  assert_output_contains "$SK_OUT" "$head" || ok=1
+
+  # Sections of the same title are two sections; Markdown without a heading is one.
+  printf '## Same\nzeta-one\n## Same\nzeta-one\n' > "$KDIR/meta/SAME.md"
+  printf 'zeta-one\nlast line without a newline' > "$KDIR/meta/PLAIN.md"
+  run_sk zeta-one
+  want="$(printf '%s\n' 'knowledge/meta/PLAIN.md (no headings: the whole file) (L1-2)' \
+    'knowledge/meta/SAME.md § Same (L1-2)' 'knowledge/meta/SAME.md § Same (L3-4)')"
+  [ "$(r_block)" = "$want" ] || { echo "  FAIL: same titles / no heading: $(r_block | tr '\n' '|')"; ok=1; }
+
+  # Headings that could not be read: the file still counts, as a whole, and the
+  # run says so.
+  rm "$CLI/framework/bin/kaizen-extract-section.sh"
+  run_sk zeta-one
+  expect_rc 1 || ok=1
+  assert_output_contains "$SK_OUT" "[R] sections with a hit: 2 in 2 file(s)" || ok=1
+  assert_output_contains "$SK_OUT" "  knowledge/meta/SAME.md (not split into sections: the whole file) (L1-4)" || ok=1
+  assert_output_contains "$SK_OUT" "warning: section headings are not shown" || ok=1
+
+  # No hit: the line is there, with a zero.
+  run_sk no-such-word-anywhere
+  assert_output_contains "$SK_OUT" "[R] sections with a hit: 0" || ok=1
+  [ -z "$(r_block)" ] || { echo "  FAIL: no section should be listed without a hit"; ok=1; }
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Test 6: long lines ---
 
 test_clip() {
@@ -603,7 +688,7 @@ test_call_sites() {
   for f in \
     "$FW/agents/kaizen-learning-reflector.md" \
     "$FW/agents/kaizen-learning-verifier.md" \
-    "$FW/commands/kaizen-update-docs.md" \
+    "$FW/skills/kaizen-update-docs/SKILL.md" \
     "$FW/commands/kaizen-suggest-next.md" \
     "$FW/agents/kaizen-learning-auditor.md" \
     "$FW/skills/kaizen-editing-knowledge/SKILL.md"; do
@@ -643,6 +728,7 @@ EOF
   row7="$(grep -F '| 7 | **`head -N` による打ち切り**' "$criteria" || true)"
   assert_output_contains "$row7" '`the first N of M files`' || ok=1
   assert_output_contains "$row7" '`more line(s)`' || ok=1
+  assert_output_contains "$row7" '（`more section(s)`。上げるのは `--max-sections`）' || ok=1
   assert_output_contains "$row7" "切れたときの対処は、検索の目的で分ける" || ok=1
   assert_output_contains "$row7" "記述が 1 つ見つかれば足りる検索は、語を絞って再実行する" || ok=1
   assert_output_contains "$row7" "ヒットした行をすべて読む検索" || ok=1
@@ -650,6 +736,12 @@ EOF
   # The notes the row quotes are the ones the script prints.
   assert_file_contains "$BIN/kaizen-search-knowledge.sh" 'narrow the keywords, or raise --max-files' || ok=1
   assert_file_contains "$BIN/kaizen-search-knowledge.sh" 'more line(s) (raise --max-lines)' || ok=1
+  assert_file_contains "$BIN/kaizen-search-knowledge.sh" 'more section(s) (narrow the keywords, or raise --max-sections)' || ok=1
+  # The criteria say what [R] is, and what it does not show.
+  local row_r
+  row_r="$(grep -F '| `[R]` |' "$criteria" || true)"
+  assert_output_contains "$row_r" "「書かれていない」と言えるのは、読んだ節の範囲だけである" || ok=1
+  assert_output_contains "$row_r" "一覧が出たことは、読んだことではない" || ok=1
 
   # No caller keeps its own recipe for the same search.
   local hits
@@ -679,6 +771,7 @@ test_projects_excluded
 test_fixed_string
 test_keywords_and_zero
 test_limits
+test_sections
 test_clip
 test_uncommitted
 test_also

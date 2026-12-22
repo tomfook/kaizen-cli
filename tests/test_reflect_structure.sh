@@ -374,7 +374,7 @@ test_deliberate_lane() {
   assert_output_contains "$lane" '迷ったら要熟考に倒す' || ok=1
   assert_file_contains "$SKILL_MD" "| 要熟考 | 起票文を示し、\`/kaizen-update-docs\` を案内する" || ok=1
   # update-docs is the writer of NEXT_STEPS: it must know this source.
-  assert_file_contains "$DIST/commands/kaizen-update-docs.md" "要熟考" \
+  assert_file_contains "$DIST/skills/kaizen-update-docs/SKILL.md" "要熟考" \
     "kaizen-update-docs should pick up what reflect set aside" || ok=1
 
   # Routing is the main agent's. A subagent that reads it judges toward it.
@@ -438,7 +438,7 @@ test_offscript_and_candidates() {
   local test_name="reflect: the payload carries off-script steps and the candidates update-docs left"
   setup_test_env "$test_name"
   local ok=0 f prep kind
-  local UPDATE_DOCS="$DIST/commands/kaizen-update-docs.md"
+  local UPDATE_DOCS="$DIST/skills/kaizen-update-docs/SKILL.md"
   local INV='framework/bin/kaizen-learnings-inventory.sh'
 
   prep="$(bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" "$SKILL_MD" '必須ペイロード（7項目）' 2>/dev/null)" || {

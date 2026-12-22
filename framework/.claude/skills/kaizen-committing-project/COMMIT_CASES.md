@@ -86,7 +86,7 @@ git commit -F <message-file> -- <old> <new> <other-changed-files>
 ## コミットを分ける
 
 - **境界は、編集を始める前に決める**。同じファイルの中の変更は、あとから分けられない（行を選んでステージする `git add -p` は対話的で、使えない）
-- `/kaizen-update-docs` から来たときは、分け方は同コマンドの Step 3 で決まっている（`.claude/commands/kaizen-update-docs.md § Step 3: 更新提案を一括表示` の「コミットを分けるなら、ここで決める」）。ここで分け直さない
+- `/kaizen-update-docs` から来たときは、分け方は同コマンドの Step 3 で決まっている（`.claude/skills/kaizen-update-docs/SKILL.md § Step 3: 更新提案を一括表示` の「コミットを分けるなら、ここで決める」）。ここで分け直さない
 - 2 つの意図が同じファイルに混ざってから気づいたら、無理に分けず 1 コミットにし、メッセージに両方を書く
 - 分けたコミットは、1 つずつ [SKILL.md](SKILL.md) の「ステージと確認」から通す（コミットごとに、ステージしたものを見る）
 

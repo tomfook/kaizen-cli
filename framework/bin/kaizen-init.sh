@@ -6,6 +6,7 @@
 # Subcommands:
 #   verify                        — Validate environment and list registries
 #                                   Output includes knowledge_git=yes|no (git status of knowledge dir)
+#                                   and initialized=yes|no (is $PWD a project that is already set up)
 #   list-registries               — List registry names (one per line)
 #   validate-registry-name <name> — Validate a registry name
 #   validate-project-id <id>      — Validate a project ID (rejects generic words)
@@ -88,6 +89,14 @@ do_verify() {
     error="Template directory not found: $template_dir"
   fi
 
+  # 6. Is the current directory a project that is already set up? Both have to be
+  #    there: a fresh clone has docs/ but no knowledge/ (a link is not committed),
+  #    and a dangling knowledge link gives access to nothing (-d follows the link).
+  local initialized="no"
+  if [ -d knowledge ] && [ -f docs/PROJECT_SUMMARY.md ]; then
+    initialized="yes"
+  fi
+
   # Output structured result
   echo "[kaizen-verify]"
   echo "status=$status"
@@ -97,6 +106,7 @@ do_verify() {
     echo "registries=$registries"
     echo "knowledge_git=$knowledge_git"
     echo "template_dir=$template_dir"
+    echo "initialized=$initialized"
   else
     echo "error=$error"
   fi

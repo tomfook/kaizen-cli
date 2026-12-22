@@ -4,18 +4,23 @@
 # Usage: bash tests/test_update_docs_flow.sh
 #
 # Most of what is fixed here is wording: the command is read by a model, and a
-# rule that is dropped from it fails silently. Five tests run the scripts the
+# rule that is dropped from it fails silently. Seven tests run the scripts the
 # wording relies on, in isolated temp directories: the order "sync, then
 # commit" (the commit checklist asks the registry whether what is committed
 # has been mirrored), the search for an old word before anything is edited,
 # which commit the inventory line has to name when the knowledge repository
 # moves during a run, the search that stands in for the reference check in
-# a project that is not a git repository, and the diff that decides which
-# entries a narrowed inventory judges again.
+# a project that is not a git repository, the diff that decides which
+# entries a narrowed inventory judges again, the inventory line that a second
+# run on the same day rewrites, and the comparison before a sync into a
+# knowledge directory that is not a git repository.
 
 source "$(cd "$(dirname "$0")" && pwd)/helper.sh"
 
-UPDATE_DOCS="$KAIZEN_CLI_DIR/framework/.claude/commands/kaizen-update-docs.md"
+UPDATE_DOCS_DIR="$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-update-docs"
+UPDATE_DOCS="$UPDATE_DOCS_DIR/SKILL.md"
+REF_CHECK="$UPDATE_DOCS_DIR/REF_CHECK.md"
+CASES="$UPDATE_DOCS_DIR/CASES.md"
 COMMITTING="$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-committing-project/SKILL.md"
 EXTRACT="$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh"
 REGISTRY="$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh"
@@ -30,8 +35,9 @@ export GIT_CONFIG_NOSYSTEM=1
 
 # --- Helpers ---
 
-# section <heading> — the body of one section of the command (fence-aware)
-section() { bash "$EXTRACT" "$UPDATE_DOCS" "$1"; }
+# section <heading> [file] — the body of one section of the command (fence-aware);
+# a section that is read on a condition lives in $REF_CHECK or $CASES
+section() { bash "$EXTRACT" "${2:-$UPDATE_DOCS}" "$1"; }
 
 # template — the proposal template of Step 3 (the first fenced block of the step)
 template() {
@@ -170,7 +176,7 @@ test_scope_rules() {
   assert_output_contains "$rules" "方針の合意と、実行範囲の承認は別である" || ok=1
 
   # Nothing in the command tells its reader to push.
-  if grep -nF 'git push' "$UPDATE_DOCS" "$COMMITTING" >/dev/null 2>&1; then
+  if grep -nF 'git push' "$UPDATE_DOCS_DIR"/*.md "$COMMITTING" >/dev/null 2>&1; then
     echo "  FAIL: neither the command nor the commit skill should carry a 'git push' line"
     ok=1
   fi
@@ -209,7 +215,10 @@ test_noninteractive() {
   rules="$(after_template)"
 
   assert_output_contains "$rules" \
-    "**ユーザーに確認できないセッション**（\`claude -p\`、スケジュール実行、ほかのエージェントからの起動）" || ok=1
+    "**ユーザーに確認できないセッション**（\`claude -p\`、スケジュール実行、ほかのエージェントからの起動）: 承認を待てない。" || ok=1
+  assert_output_contains "$rules" "\`.claude/skills/kaizen-update-docs/CASES.md § ユーザーに確認できないセッション\` を読み、その表に従う。" || ok=1
+
+  rules="$(section 'ユーザーに確認できないセッション' "$CASES")" || ok=1
   assert_output_contains "$rules" \
     "| 作業の直接の成果物（今回の作業内容の記録、完了マーク、作業で作ったファイルへのポインタ） | 承認を待たずに Step 4 で書く。Step 5〜6 も実行する |" || ok=1
   assert_output_contains "$rules" \
@@ -271,7 +280,7 @@ test_commit_step() {
   in_order "$list" "### Step 5: プロジェクトレジストリ同期" "### Step 6: knowledge/ の自動コミット" || ok=1
   in_order "$list" "### Step 6: knowledge/ の自動コミット" "### Step 7: プロジェクト内変更のコミット" \
     "the commit should be the last step (the registry gate of the commit checklist needs the sync first)" || ok=1
-  in_order "$list" "### Step 7: プロジェクト内変更のコミット" "## プロジェクト完了時チェックリスト" || ok=1
+  in_order "$list" "### Step 7: プロジェクト内変更のコミット" "## docs/ 推奨構成・CLAUDE.md 管理ルール" || ok=1
 
   assert_output_contains "$step7" "Step 3 の範囲に「プロジェクト内のコミット: あり」と書き、それが承認された回だけ行う。" || ok=1
   assert_output_contains "$step7" \
@@ -340,7 +349,7 @@ test_two_way_link() {
     "承認の範囲にコミットがあれば、Step 7 がこのスキルを発動して、プロジェクト内の変更をコミットする |" || ok=1
 
   # The reference of the skill resolves: that heading is in the command, and the words it quotes are under it.
-  ref='`.claude/commands/kaizen-update-docs.md § Step 3: 更新提案を一括表示`'
+  ref='`.claude/skills/kaizen-update-docs/SKILL.md § Step 3: 更新提案を一括表示`'
   assert_file_contains "$COMMITTING" "$ref" || ok=1
   heading="Step 3: 更新提案を一括表示"
   assert_output_contains "$(bash "$EXTRACT" "$UPDATE_DOCS" "$heading" 2>&1)" "### この承認に含まれる実行範囲" \
@@ -357,7 +366,7 @@ test_completion_checklist() {
   setup_test_env "$test_name"
   local ok=0 chk item lang
 
-  chk="$(section 'プロジェクト完了時チェックリスト')" || ok=1
+  chk="$(section 'プロジェクト完了時チェックリスト' "$CASES")" || ok=1
   assert_output_contains "$chk" "\`docs/PROJECT_SUMMARY.md\` の \`status\` を \`completed\` に変える回に実施する。" || ok=1
   assert_output_contains "$chk" "結果は Step 3 の提案に載せる（その場で編集しない）。" || ok=1
   for item in \
@@ -380,7 +389,7 @@ test_completion_checklist() {
 
   # The step that changes the status sends its reader here.
   assert_output_contains "$(section 'Step 2: 作業履歴から更新候補を抽出')" \
-    "**\`completed\` に変える回は、下の「プロジェクト完了時チェックリスト」を実施する**" || ok=1
+    "**\`completed\` に変える回は、\`.claude/skills/kaizen-update-docs/CASES.md § プロジェクト完了時チェックリスト\` を読んで実施する**" || ok=1
 
   # `completed` is a status the templates know, and the command that removes a project exists.
   for lang in en ja; do
@@ -410,7 +419,11 @@ test_rerun_and_numbers() {
   step2="$(section 'Step 2: 作業履歴から更新候補を抽出')"
   assert_output_contains "$step2" "提案に書く数値は、測った値か、「予想」と明記した値のどちらかにする。" || ok=1
   assert_output_contains "$step2" \
-    "選択肢と別枠の項目には、測っていない件数・サイズ・削減量を書かない（「実測して報告する」と書く）" || ok=1
+    "選択肢と別枠の項目には、測っていない件数・サイズ・削減量・所要時間を書かない（「実測して報告する」と書く）" || ok=1
+  # A duration is in no output of Step 1: it carries its source, or the label of an estimate, or is left out.
+  assert_output_contains "$step2" "**所要時間も同じ規律で書く**: Step 1 のスクリプトの出力には無いので、値のすぐ後ろに出所を添える（提案と報告のほか、\`docs/\` に書くものも同じ）。" || ok=1
+  assert_output_contains "$step2" "測った値には、測ったコマンドか、始まりと終わりの時刻をどこから取ったかを書く" || ok=1
+  assert_output_contains "$step2" "測っていない値には「予想」と書く。どちらも書けない所要時間は、書かない" || ok=1
   # The one estimate the template keeps is labeled as one.
   assert_output_contains "$(template)" "**更新後の予想サイズ**: XXX行 / XXXバイト（予想。確定値は Step 4 の最後の実行で取る）" || ok=1
 
@@ -555,6 +568,8 @@ EOF
   assert_file_contains "$COMMITTING" 'bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" status knowledge' || ok=1
   for f in "$UPDATE_DOCS" "$COMMITTING"; do
     assert_file_contains "$f" 'bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" sync knowledge' || ok=1
+  done
+  for f in "$UPDATE_DOCS_DIR"/*.md "$COMMITTING"; do
     # The steps of sync, written out one by one, do not stop at an id the registry does not have.
     if grep -nE 'kaizen-registry\.sh"? (register|sync-index)|^ *bash .*kaizen-knowledge-commit\.sh' "$f"; then
       echo "  FAIL: ${f##*/} should sync with one command, not with the steps of it"
@@ -647,7 +662,7 @@ test_memory_rule_stays_read() {
     "毎回の作業に効かせる規則・指示なら、\`CLAUDE.md\` に書く 1 行、または維持の理由" || ok=1
 
   # Cutting CLAUDE.md down later does not move the rule back out.
-  assert_output_contains "$(section '切り出し時の記載形式')" \
+  assert_output_contains "$(section '切り出し時の記載形式' "$CASES")" \
     "毎回の作業に効かせる規則・指示の行は、切り出さない" || ok=1
 
   # The guidelines a project copies say the same, in both languages.
@@ -674,7 +689,7 @@ test_reread_in_step4() {
   setup_test_env "$test_name"
   local ok=0 step4 rules k d="$KAIZEN_CLI_DIR/docs"
   step4="$(section 'Step 4: 承認後に更新実行')"
-  rules="$(section '参照チェックの読み方')"
+  rules="$(section '参照チェックの読み方' "$REF_CHECK")"
 
   # The step, with the command, in the body of Step 4 and before the reference check.
   assert_output_contains "$step4" "**節を書き換えたら、節全体を読み返す（必須）**" || ok=1
@@ -726,7 +741,7 @@ test_reread_in_step4() {
   fi
 
   # A session that cannot ask does not skip it.
-  assert_output_contains "$(after_template)" \
+  assert_output_contains "$(section 'ユーザーに確認できないセッション' "$CASES")" \
     "Step 1 の計測、重複チェック（セッション中に書いた教訓への遡及を含む）、Step 4 の節の読み返しと参照の確認は省かない。" || ok=1
 
   # The documentation says it in both languages.
@@ -867,46 +882,49 @@ test_record_point() {
 test_skipped_substitute() {
   local test_name="Step 4: where ref-grep cannot run, the names the edit removed are searched for with the search script, and the report says the check did not run"
   setup_test_env "$test_name"
-  local ok=0 step4 rules n i P K d="$KAIZEN_CLI_DIR/docs"
+  local ok=0 step4 sub rules n i P K d="$KAIZEN_CLI_DIR/docs"
   step4="$(section 'Step 4: 承認後に更新実行')"
+  sub="$(section '実行できない回は、語で探す' "$REF_CHECK")" || ok=1
   rules="$(after_template)"
 
-  # The step: when, which words, which command (written once, in Step 4).
+  # The step says when; which words and which command are in the section it leads to (the command is written once).
   assert_output_contains "$step4" "- **実行できない回は、語で探す**: git の管理外（\`status=skipped\`）と、\`python3\` が無い環境では、上のスクリプトは何も判定しない。" || ok=1
-  assert_output_contains "$step4" "今回の編集で消えた・書き換わった名前（改名した見出しの旧名、動かした・消したファイルの名前、訂正した語）" || ok=1
-  assert_output_contains "$step4" \
-    '  bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --also . --also "<このセッションの memory ディレクトリ>" <語> [<語>...]' || ok=1
-  assert_output_contains "$step4" "2 つ目の \`--also\` は Step 1 の \`--memory\` と同じパス" || ok=1
-  assert_output_contains "$step4" "直したあとで、同じ検索をもう一度実行する。" || ok=1
-  n="$(grep -cF 'kaizen-search-knowledge.sh" --also . ' "$UPDATE_DOCS" || true)"
-  [ "$n" = "1" ] || { echo "  FAIL: the substitute command should be written once in the command (found $n)"; ok=1; }
+  assert_output_contains "$step4" "\`.claude/skills/kaizen-update-docs/REF_CHECK.md § 実行できない回は、語で探す\` を読み、そのコマンドで代える" || ok=1
   in_order "$step4" "**参照の確認（必須）**" "**実行できない回は、語で探す**" || ok=1
   in_order "$step4" "**実行できない回は、語で探す**" "**最後に、Step 1 の計測をもう一度実行する**" \
     "the substitute comes before the last measurement" || ok=1
+  assert_output_contains "$sub" "\`python3\` が無い環境では、\`kaizen-ref-grep.py\` は何も判定しない。" || ok=1
+  assert_output_contains "$sub" "今回の編集で消えた・書き換わった名前（改名した見出しの旧名、動かした・消したファイルの名前、訂正した語）" || ok=1
+  assert_output_contains "$sub" \
+    '  bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --also . --also "<このセッションの memory ディレクトリ>" <語> [<語>...]' || ok=1
+  assert_output_contains "$sub" "2 つ目の \`--also\` は Step 1 の \`--memory\` と同じパス" || ok=1
+  assert_output_contains "$sub" "直したあとで、同じ検索をもう一度実行する。" || ok=1
+  n="$(cat "$UPDATE_DOCS_DIR"/*.md | grep -cF 'kaizen-search-knowledge.sh" --also . ' || true)"
+  [ "$n" = "1" ] || { echo "  FAIL: the substitute command should be written once in the command (found $n)"; ok=1; }
   # Why "." and not "docs", how a cut list shows, where the hits are read, and a project without knowledge/.
-  assert_output_contains "$step4" "\`--also docs\` では、\`CLAUDE.md\` に残った語が出ない" || ok=1
-  assert_output_contains "$step4" "\`the first N of M files\`" || ok=1
-  assert_output_contains "$step4" "\`more line(s)\`" || ok=1
-  assert_output_contains "$step4" "\`--max-files\`・\`--max-lines\` を上げてやり直す" || ok=1
-  assert_output_contains "$step4" "下の「参照チェックの読み方」の「張り替えるか、据え置くか」で分ける" || ok=1
-  assert_output_contains "$step4" "\`knowledge/\` の無いプロジェクトでは \`status=partial\`（終了コード 1）になる。" || ok=1
-  assert_output_contains "$step4" "この検索は省かない" || ok=1
-  assert_output_contains "$step4" "\`.claude/skills/kaizen-reflect-learning/CRITERIA.md § knowledge/ の検索方法\`" || ok=1
+  assert_output_contains "$sub" "\`--also docs\` では、\`CLAUDE.md\` に残った語が出ない" || ok=1
+  assert_output_contains "$sub" "\`the first N of M files\`" || ok=1
+  assert_output_contains "$sub" "\`more line(s)\`" || ok=1
+  assert_output_contains "$sub" "\`--max-files\`・\`--max-lines\` を上げてやり直す" || ok=1
+  assert_output_contains "$sub" "上の「参照チェックの読み方」の「張り替えるか、据え置くか」で分ける" || ok=1
+  assert_output_contains "$sub" "\`knowledge/\` の無いプロジェクトでは \`status=partial\`（終了コード 1）になる。" || ok=1
+  assert_output_contains "$sub" "この検索は省かない" || ok=1
+  assert_output_contains "$sub" "\`.claude/skills/kaizen-reflect-learning/CRITERIA.md § knowledge/ の検索方法\`" || ok=1
   # What the search does not replace, and the one direction another script still covers.
-  assert_output_contains "$step4" "代わりになるのは、語の残りを探す部分だけである。" || ok=1
-  assert_output_contains "$step4" 'python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-check-refs.py" --project .' || ok=1
-  assert_output_contains "$step4" "行の途中に吸収された見出しと、行番号での参照は、判定されていない" || ok=1
+  assert_output_contains "$sub" "代わりになるのは、語の残りを探す部分だけである。" || ok=1
+  assert_output_contains "$sub" 'python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-check-refs.py" --project .' || ok=1
+  assert_output_contains "$sub" "行の途中に吸収された見出しと、行番号での参照は、判定されていない" || ok=1
   # The report: a second form of the same line, which cannot be read as a clean result.
-  assert_output_contains "$step4" \
+  assert_output_contains "$sub" \
     "\`参照チェック: 実行できず（<git の管理外 / python3 なし>） — 語で探した: <語、… / 語なし> → 張り替え N 件 / 据え置き N 件 / 確認待ち N 件。参照の実在: <MISS N 件 / 未確認>\`" || ok=1
-  assert_output_contains "$step4" "（「該当なし」と書かない）" || ok=1
-  assert_output_contains "$step4" "その場で組まない" || ok=1
+  assert_output_contains "$sub" "（「該当なし」と書かない）" || ok=1
+  assert_output_contains "$sub" "その場で組まない" || ok=1
 
   # Before the approval, the same command.
-  assert_output_contains "$rules" "Step 4 の「実行できない回は、語で探す」のコマンドで探す" || ok=1
+  assert_output_contains "$rules" "\`.claude/skills/kaizen-update-docs/REF_CHECK.md § 実行できない回は、語で探す\` のコマンドで探す" || ok=1
   # The commit checklist leads to the same command.
   assert_file_contains "$COMMITTING" \
-    "\`.claude/commands/kaizen-update-docs.md § Step 4: 承認後に更新実行\` の「実行できない回は、語で探す」" || ok=1
+    "\`.claude/skills/kaizen-update-docs/REF_CHECK.md § 実行できない回は、語で探す\`" || ok=1
 
   # The documentation says it in both languages.
   assert_file_contains "$d/DESIGN_PRINCIPLES.md" "Outside a git work tree there is no change to start from" || ok=1
@@ -969,7 +987,7 @@ test_skipped_substitute() {
     has "status=skipped" || ok=1
     has "kaizen-search-knowledge.sh --also . <word>" "the note names the command of the step" || ok=1
     has "kaizen-check-refs.py --project" || ok=1
-    has ".claude/commands/kaizen-update-docs.md § 参照チェックの読み方" "the note leads to the rules for reading a hit" || ok=1
+    has ".claude/skills/kaizen-update-docs/REF_CHECK.md § 参照チェックの読み方" "the note leads to the rules for reading a hit" || ok=1
     assert_output_not_contains "$OUT" "by hand" || ok=1
     has "--also <memory dir>" || ok=1
     # Whether the references resolve is judged without git, by the command as the step writes it.
@@ -1155,7 +1173,8 @@ test_claude_md_rules_review() {
   assert_output_contains "$step1" 'どちらの回も、Step 2 の「`CLAUDE.md` の見直し」を行い' || ok=1
 
   # The three states, each with its condition and its action.
-  review="$(awk '/^\*\*`CLAUDE.md` の見直し\*\*/ { on = 1 } /^\*\*PROJECT_SUMMARY.md 専用チェック/ { on = 0 } on' <<<"$step2")"
+  assert_output_contains "$step2" '**`CLAUDE.md` の見直し**（`claude_md=` が `consider` か `over` の回は必ず。`ok` の回は不要）: `.claude/skills/kaizen-update-docs/CASES.md § CLAUDE.md の見直し` を読んで行う' || ok=1
+  review="$(section 'CLAUDE.md の見直し' "$CASES")" || ok=1
   assert_output_contains "$review" '（`claude_md=` が `consider` か `over` の回は必ず。`ok` の回は不要）' || ok=1
   assert_output_contains "$review" '| **縮める** | テスト・lint・スクリプトが、その規則への違反を検出している | 規則の本文（何をする・しないか、どこに効くか）と、詳細への参照だけを残す。' || ok=1
   assert_output_contains "$review" '| **外す** | 前提が無くなった（対象の機能・ファイルが無い、別の規則に含まれた） | 削除を、Step 3 の別枠の項目で提案する |' || ok=1
@@ -1206,9 +1225,8 @@ test_claude_md_rules_review() {
 test_decision_sorting() {
   local test_name="decisions: one without a reason or a scope is not proposed for the design decisions or CLAUDE.md"
   setup_test_env "$test_name"
-  local ok=0 step2 step3 sorting tpl lang f d="$KAIZEN_CLI_DIR/docs"
+  local ok=0 step2 sorting tpl lang f d="$KAIZEN_CLI_DIR/docs"
   step2="$(section 'Step 2: 作業履歴から更新候補を抽出')"
-  step3="$(section 'Step 3: 更新提案を一括表示')"
   tpl="$(template)"
   sorting="$(awk '/^\*\*判断の仕分け\*\*/ { on = 1 } /^\*\*教訓の振り分け基準\*\*/ { on = 0 } on' <<<"$step2")"
 
@@ -1247,14 +1265,14 @@ test_decision_sorting() {
 
   # The other places of the command that name the design decisions agree.
   assert_output_contains "$step2" "\`docs/PROJECT_SUMMARY.md § Design Decisions\`（理由と範囲を書ける判断だけ。上の「判断の仕分け」）" || ok=1
-  assert_output_contains "$(section '標準セクション構造')" "理由と範囲を書ける判断だけを置く（Step 2 の「判断の仕分け」）" || ok=1
-  assert_output_contains "$(section 'プロジェクト完了時チェックリスト')" "参考になる判断（理由と範囲が書かれたもの）" || ok=1
+  assert_output_contains "$(section '標準セクション構造' "$CASES")" "理由と範囲を書ける判断だけを置く（Step 2 の「判断の仕分け」）" || ok=1
+  assert_output_contains "$(section 'プロジェクト完了時チェックリスト' "$CASES")" "参考になる判断（理由と範囲が書かれたもの）" || ok=1
 
   # The proposal shows it, and a session that cannot ask does not write one.
   assert_output_contains "$tpl" "- [セクション名]: [追加内容の要約。判断なら、理由と範囲も書く]" || ok=1
   assert_output_contains "$tpl" "Design Decisions に書く判断なら、理由と範囲も書く]" || ok=1
   assert_output_contains "$tpl" "- **判断の仕分け**: [前例 N 件（書き先、理由、範囲） / 暫定・保留 N 件（置き場、見直すきっかけ） / なし]" || ok=1
-  assert_output_contains "$step3" "| それ以外（判断を Design Decisions・\`CLAUDE.md\` に書くこと、" || ok=1
+  assert_output_contains "$(section 'ユーザーに確認できないセッション' "$CASES")" "| それ以外（判断を Design Decisions・\`CLAUDE.md\` に書くこと、" || ok=1
 
   # New projects start with the form, in both languages.
   f="$KAIZEN_CLI_DIR/framework/templates/en/docs/PROJECT_SUMMARY.md.template"
@@ -1269,6 +1287,131 @@ test_decision_sorting() {
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "**判断は、理由と範囲が書かれ、ユーザーが承認するまで、暫定である。**" || ok=1
   assert_file_contains "$d/QUICKSTART.md" "- **Which decisions are recorded where**:" || ok=1
   assert_file_contains "$d/QUICKSTART.ja.md" "- **判断をどこに記録するか**:" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 20: a second inventory on the same day ---
+# The line of the day is rewritten, not added. With the counts of the last run
+# only, a lesson that graduated in the first run is on no line any more (its
+# entry is gone from the file as well).
+test_same_day_line() {
+  local test_name="inventory line: a second run on the same day writes the total of the day, and adds up only what graduated"
+  setup_test_env "$test_name"
+  local ok=0 step2 k doc h1 h2 day d="$KAIZEN_CLI_DIR/docs" t="$KAIZEN_CLI_DIR/framework/templates"
+  step2="$(section 'Step 2: 作業履歴から更新候補を抽出')"
+
+  assert_output_contains "$step2" "書き換えた行は、最後の回だけではなく、その日の合計を表す" || ok=1
+  assert_output_contains "$step2" "- **卒業**: 書き換える前の行の件数に、今回の件数を足す。" || ok=1
+  assert_output_contains "$step2" "回ごとの件数を \`卒業 3（1 + 2）\` の形で添え、今回が 0 件でも省かない（\`卒業 1（1 + 0）\`）" || ok=1
+  assert_output_contains "$step2" "「数値の規律」の「暗算で足さない」の例外はこの合計だけで、内訳があるので読む側が確かめられる" || ok=1
+  assert_output_contains "$step2" "前の回に数えたエントリは、本文が残っていても今回の件数に入れない" || ok=1
+  # What is left over is counted by every run: adding it up counts it twice.
+  assert_output_contains "$step2" \
+    "- **候補・先送り**: 足さない。棚卸しを終えた時点で残っている件数（スクリプトの \`candidates=\` の \`open\` と \`deferred\`）を書く。" || ok=1
+  assert_output_contains "$step2" \
+    "- **範囲**: \`全件\` の回が 1 回でもあれば \`全件\`、無ければ \`絞り込み\`。\`knowledge@<commit>\` は、今回の \`record=\` の値にする" || ok=1
+  assert_output_contains "$step2" "前の回が書いた内訳の文は、残したまま今回の分を足す" || ok=1
+
+  # The templates and the design principles say the same, in both languages.
+  assert_file_contains "$t/ja/knowledge/meta/DOCUMENTATION_GUIDELINES.md" \
+    "卒業はその日の合計を \`卒業 3（1 + 2）\` の形で、候補と先送りは残っている件数を書く" || ok=1
+  assert_file_contains "$t/en/knowledge/meta/DOCUMENTATION_GUIDELINES.md" \
+    "graduated is the total of the day, written as \`graduated 3 (1 + 2)\`; candidates and deferred are what is left" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" \
+    "A second inventory on the same day rewrites the line, and the line then stands for the day" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" \
+    "同じ日の 2 回目の棚卸しは行を書き換え、その行は 1 日分を表す。" || ok=1
+
+  # The script reads the rewritten line, and prints the two counts the rule names.
+  k="$TEST_HOME/k"
+  doc="$TEST_HOME/LEARNINGS.md"
+  mkdir -p "$k/aws"
+  echo a > "$k/aws/s3.md"
+  git -C "$k" init -q
+  git -C "$k" config commit.gpgsign false
+  git -C "$k" add aws/s3.md
+  git -C "$k" commit -q -m "init"
+  h1="$(git -C "$k" rev-parse --short HEAD)"
+  echo b >> "$k/aws/s3.md"
+  git -C "$k" add aws/s3.md
+  git -C "$k" commit -q -m "between the two runs"
+  h2="$(git -C "$k" rev-parse --short HEAD)"
+  day="$(date +%Y-%m-%d)"
+  printf '%s\n' '# T' '' '## 棚卸しの記録' '' \
+    "- **棚卸し**: $day (knowledge@$h2) — 全件。卒業 3（1 + 2） / 候補 0 / 先送り 1" '' \
+    '### One (2026-01-01)' '' '- **教訓**: x' '- **昇格候補**: y（先送り: 同じ失敗がもう一度起きたら）' > "$doc"
+  run_in "$TEST_HOME" bash "$INVENTORY" --file "$doc" --knowledge "$k"
+  rc_is 0 || ok=1
+  has "inventories=1 " || ok=1
+  has "last_inventory=$day" || ok=1
+  has "baseline=knowledge@$h2" || ok=1
+  has "candidates=1 (open 0, deferred 1)" || ok=1
+  assert_output_not_contains "$OUT" "warning:" "the form with the counts of each run is no broken marker" || ok=1
+  assert_output_not_contains "$OUT" "baseline=knowledge@$h1" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 21: a sync into a knowledge directory without git ---
+# With git, the sync stops before it erases uncommitted text of the mirror.
+# Without git it cannot tell, copies, and reports status=synced: the text is
+# gone without a word. The command has to look before it syncs.
+test_sync_without_git() {
+  local test_name="registry sync: without git in knowledge/, what the copy would erase is looked for before the sync"
+  setup_test_env "$test_name"
+  local ok=0 step5 R="$TEST_KNOWLEDGE_DIR" P="$TEST_HOME/demo"
+  step5="$(section 'Step 5: プロジェクトレジストリ同期')"
+
+  assert_output_contains "$step5" "**同期で消える文を、同期の前に確かめる**" || ok=1
+  assert_output_contains "$step5" "**止まらず上書きし、\`status=synced\` を返す**" || ok=1
+  in_order "$step5" 'kaizen-registry.sh" status knowledge' 'kaizen-registry.sh" sync knowledge' \
+    "the look at the mirrors comes before the sync" || ok=1
+  assert_output_contains "$step5" "\`note=before syncing\` で始まる行が出たら" || ok=1
+  assert_output_contains "$step5" "\`diff docs/PROJECT_SUMMARY.md knowledge/projects/details/<project_id= の値>.md\`" || ok=1
+  assert_output_contains "$step5" "\`diff docs/LEARNINGS.md knowledge/projects/learnings/<project_id= の値>.md\`" || ok=1
+  assert_output_contains "$step5" "あれば同期せずにユーザーに示し、残す文は \`docs/\` に移してから同期する（ユーザーに確認できないセッションでは同期せず、その行を最後の報告に残す）" || ok=1
+
+  assert_file_contains "$KAIZEN_CLI_DIR/docs/DESIGN_PRINCIPLES.md" \
+    "\`/kaizen-update-docs\` and the commit skill therefore run \`status\` first and compare the two files when it says so" || ok=1
+  assert_file_contains "$KAIZEN_CLI_DIR/docs/DESIGN_PRINCIPLES.ja.md" \
+    "\`/kaizen-update-docs\` とコミット用スキルは、先に \`status\` を実行し、そう知らされた回は 2 つのファイルを比べる" || ok=1
+
+  mkdir -p "$P/docs" "$R"
+  printf '%s\n' '---' 'project:' '  id: demo' '  name: Demo' '  status: active' \
+    '  created: 2026-01-01' '  updated: 2026-01-01' '---' '' '# Demo' > "$P/docs/PROJECT_SUMMARY.md"
+  printf '%s\n' '# L' '' '### One' '' '- **Lesson**: x' > "$P/docs/LEARNINGS.md"
+  ln -s "$R" "$P/knowledge"
+  if git -C "$R" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    echo "  FAIL: the knowledge directory of the fixture should not be in a git repository"; ok=1
+  fi
+  run_in "$P" bash "$REGISTRY" sync --new-mirror knowledge; rc_is 0 || ok=1
+
+  # Nothing to compare: no note, and the command goes on.
+  run_in "$P" bash "$REGISTRY" status knowledge
+  assert_output_not_contains "$OUT" "note=" || ok=1
+
+  # Someone wrote into the mirror, and the project file was edited after that.
+  echo "- **Note**: only in the mirror" >> "$R/projects/learnings/demo.md"
+  echo "- **Note**: of this session" >> "$P/docs/LEARNINGS.md"
+  run_in "$P" bash "$REGISTRY" status knowledge
+  has "project_id=demo" || ok=1
+  has "details=match" || ok=1
+  has "learnings=stale" || ok=1
+  grep -q '^note=before syncing' <<<"$OUT" \
+    || { echo "  FAIL: status should print a line that starts with note=before syncing"; ok=1; }
+  # The diff of the command shows the text on a `>` line.
+  run_in "$P" diff docs/LEARNINGS.md knowledge/projects/learnings/demo.md
+  has "> - **Note**: only in the mirror" || ok=1
+
+  # Why the look is needed: the sync neither stops nor says anything.
+  run_in "$P" bash "$REGISTRY" sync knowledge
+  rc_is 0 || ok=1
+  has "status=synced" || ok=1
+  assert_output_not_contains "$OUT" "confirm:" || ok=1
+  assert_output_not_contains "$(cat "$R/projects/learnings/demo.md")" "only in the mirror" || ok=1
 
   teardown_test_env
   record_result "$test_name" "$ok"
@@ -1296,4 +1439,6 @@ test_skipped_substitute
 test_reread_and_narrowed_scope
 test_claude_md_rules_review
 test_decision_sorting
+test_same_day_line
+test_sync_without_git
 print_results

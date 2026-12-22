@@ -4,13 +4,15 @@ description: >-
   Initial setup for a Kaizen-CLI project.
   Creates knowledge/, skills/, commands/, and agents/ symlinks, generates CLAUDE.md and PROJECT_SUMMARY.md,
   and registers the project in the registry (details/ mirror + regenerated INDEX.md).
+  In a project that is already initialized, it asks nothing and only syncs the links to the
+  distributed skills, commands, and agents (run it after updating Kaizen-CLI).
   Usage: "/kaizen-init-project"
 disable-model-invocation: true
 ---
 
 # kaizen-init-project
 
-プロジェクト初期化スキル。
+プロジェクト初期化スキル。初期化済みのプロジェクトで実行したときは、配布物へのリンクの同期だけを行う（Step 1.5）。
 
 ## 前提条件
 
@@ -34,6 +36,90 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" verify
   - `registries` — Step 3 のレジストリ選択肢として表示
   - `kaizen_cli_dir` — テンプレートパスの基点
   - `template_dir` — テンプレートの存在確認
+  - `initialized` — 次の Step 1.5 の分岐
+
+### 1.5 初期化済みなら、リンクの同期だけを行う
+
+Step 1 の `initialized` の値で分岐する（判定はスクリプトが行う。自分で `ls` などで判定し直さない）:
+
+| 値 | 条件 | 対応 |
+|---|---|---|
+| `yes` | `knowledge/` と `docs/PROJECT_SUMMARY.md` の両方がある | この節の手順だけを行って終了する。**Step 1.6 以降には進まない** |
+| `no` | どちらかが無い（clone した直後で `docs/` だけがある場合、`knowledge` のリンク先が無い場合を含む） | Step 1.6 に進む |
+
+`yes` の回は、ユーザーに質問しない。書き込むのは `.claude/` の配布物へのリンクだけで、`CLAUDE.md`・`docs/`・`knowledge/`・レジストリには書き込まない。
+
+1. リンクの差分を確認する:
+
+   ```bash
+   bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" check-links
+   ```
+
+   | 終了コード | `status` | 対応 |
+   |---|---|---|
+   | `0` | `clean` | 同期は不要。手順 3 へ |
+   | `1` | `drift` | 手順 2 へ |
+   | `3` | `error` | `error` の内容をユーザーに表示して終了 |
+
+2. 同期する:
+
+   ```bash
+   bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" sync-links
+   ```
+
+   出力の読み方は、Step 5 の表と同じ。`error` なら、その内容を表示して終了する（同期できたと報告しない）。
+
+3. ユーザーに報告して終了する:
+   - 初期化済みのプロジェクトなので、リンクの同期だけを行ったこと
+   - `linked:` / `removed:` の項目（`clean` だった回は「リンクは最新で、変更なし」）
+   - リンクを変更した回は、**新しいセッションから**一覧に反映されること
+   - `foreign:` の行があれば、その項目（スクリプトは触れない。意図した複製なら、そのままでよい。配布版に戻すなら、ユーザーが削除したあとで、もう一度このスキルを実行する）
+
+**初期化からやり直したいと言われたとき**（レジストリを替えるなど）: `knowledge` がシンボリックリンクなら、ユーザーがそのリンクだけを外して（`rm knowledge`。リンク先の中身は消えない）このスキルを再実行すると、`initialized=no` になり、質問から始まる。既存の `docs/` は上書きされない。元のレジストリの登録も消すなら、リンクを外す前に `/kaizen-unregister-project` を実行する。リンクを外す操作は、このスキルからは行わない。
+
+### 1.6 レジストリに写しだけが残っていれば、復元するかを確認する
+
+`docs/PROJECT_SUMMARY.md` を失ったプロジェクトでは、レジストリの写し（`knowledge/projects/details/{id}.md`）が、概要の唯一の残りである。このまま初期化すると、Step 7 がテンプレートから作ったファイルを、Step 9 が写しに上書きする（コミット済みの写しでは、`register` は止まらない）。`docs/LEARNINGS.md` も無ければ、教訓の写しも、空のテンプレートで上書きされる。質問とファイルの生成より前に、ここで確かめる。
+
+1. 写しだけが残っているかを調べる（読み取りだけ。判定はスクリプトが行う）:
+
+   ```bash
+   bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" status knowledge
+   ```
+
+   見るのは `source_lost=` の行の有無だけである。まだ初期化していないプロジェクトでは `status=error`（終了コード `3`）になるが、異常ではないので、ユーザーに表示しない。
+
+   - `source_lost=` の行が無い → Step 2 へ
+   - `source_lost=projects/details/<id>.md` がある → 手順 2 へ
+
+2. `knowledge/projects/details/<id>.md` と、あれば `knowledge/projects/learnings/<id>.md` を Read し、ユーザーに次を示して、2 択を提示する。**答えを得るまで、何も書き込まない**:
+   - `docs/PROJECT_SUMMARY.md` が無く、レジストリに写しが残っていること。写しの `project.name` と目的（同じディレクトリ名の、別のプロジェクトのものでないかを、ユーザーが判断できるように）
+   - 写しは、最後に同期した時点の内容であること（プロジェクトの git の履歴にもっと新しい版があるなら、ユーザーがそちらから戻してから、このスキルを再実行してもよい）
+
+   1. **写しから復元する**（推奨） — 手順 3 へ
+   2. **新しく作る** — Step 2 へ進み、質問から始める。写しは Step 9 で上書きされる。`docs/LEARNINGS.md` が無ければ、教訓の写しも空になる（`knowledge/` が git の管理下でなければ、どちらも戻せない）
+
+3. 復元する（`$PROJECT_ID` は、`source_lost=` のファイル名から `.md` を除いたもの）:
+
+   ```bash
+   mkdir -p docs
+   cp "knowledge/projects/details/$PROJECT_ID.md" docs/PROJECT_SUMMARY.md
+   if [ ! -f docs/LEARNINGS.md ] && [ -f "knowledge/projects/learnings/$PROJECT_ID.md" ]; then
+     cp "knowledge/projects/learnings/$PROJECT_ID.md" docs/LEARNINGS.md
+   fi
+   ```
+
+4. Step 2 → 5 → 6 → 8 → 9 → 10 → 11 の順に進む。**Step 3（質問）・Step 4（リンクは既にある）・Step 7（復元した）は行わない**。Step 3 で決めるはずの値は、次から取る:
+
+   | 値 | 取り方 |
+   |---|---|
+   | `$PROJECT_ID` | 手順 3 と同じ |
+   | プロジェクト名 | 復元した `docs/PROJECT_SUMMARY.md` の `project.name` |
+   | 概要（1行） | 同じファイルの目的・概要の節から 1 行にまとめる（Step 6 で `CLAUDE.md` を作る・追記する回だけ使う） |
+   | `$LANG` | `knowledge/.lang`（無ければ `en`） |
+   | `$REGISTRY_NAME` | `basename "$(readlink knowledge)"` |
+
+   Step 9 の `register` は `details=unchanged` を返すはずである。Step 10 では、生成ではなく、写しから復元したと報告する（どのファイルを復元したかも書く）。
 
 ### 2. 既存ファイルの確認
 
@@ -114,16 +200,11 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" validate-registry-name "$REG
    ```
 
    - **ファイルが存在しない** → 衝突なし。チェック完了。
-   - **ファイルが存在する** → まず初期化済みプロジェクトの再実行かどうかを判定:
-
-     ```bash
-     [ -L knowledge ] && [ "$(readlink knowledge)" = "$KAIZEN_KNOWLEDGE_DIR/$REGISTRY_NAME" ]
-     ```
-
-     - **上記が真、かつ `$PROJECT_ID` がデフォルト（`basename "$PWD"`）のまま** → 初期化済みプロジェクトの再実行であり、検出された `details/$PROJECT_ID.md` は自プロジェクト自身。「初期化済みプロジェクトの再実行を検出。`details/$PROJECT_ID.md` は Step 9 で再生成されます」と通知し、プロンプトなしで続行する。
-     - **それ以外**（新規 init、または ID をデフォルトから変更している） → 別プロジェクトのデータを上書きする恐れがある。ユーザーに以下の2択を提示:
-       1. **上書きして続行** — 既存の概要が Step 9 で上書きされることを承知のうえ採用
-       2. **別の ID を入力** — 新しい ID を入力させ、手順1から再検証（ループ）
+   - **ファイルが存在し、Step 1.6 で「新しく作る」が選ばれ、レジストリと ID がそこで示した写しのもの** → 上書きは承認済み。もう一度は聞かずに続行する。
+   - **それ以外でファイルが存在する** → 別プロジェクトのデータ、またはこのプロジェクトの唯一の写しを、上書きする恐れがある。**「再実行だから」と判断して、質問を省かない**。ユーザーに以下を提示:
+     1. **上書きして続行** — 既存の概要が Step 9 で上書きされることを承知のうえ採用（`docs/LEARNINGS.md` が無く、`projects/learnings/$PROJECT_ID.md` があれば、その教訓の写しも空のテンプレートで上書きされる。あるときは、そのことも示す）
+     2. **別の ID を入力** — 新しい ID を入力させ、手順1から再検証（ループ）
+     3. **写しから復元する**（`docs/PROJECT_SUMMARY.md` が無いときだけ示す） — 写しがこのプロジェクト自身のものである場合。Step 7 の代わりに、Step 1.6 の手順 3 のコマンドを実行する（Step 4 でリンクを作ったあとになる）。`docs/LEARNINGS.md` が復元されていれば、Step 8 もスキップする
 
 両ガードを通過するまで繰り返す。
 
@@ -143,7 +224,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" sync-links
 ```
 
 - 個別の項目ごとに symlink を作る（ユーザー独自のスキル・コマンド・エージェントと共存するため）。`kaizen-` 接頭辞の無い項目には触れない
-- べき等: 配布側に増えた項目だけを張り、配布側から消えた項目の宙吊りリンクを外す。初期化済みプロジェクトでの再実行は、フレームワーク更新後の再同期として働く
+- べき等: 配布側に増えた項目だけを張り、配布側から消えた項目の宙吊りリンクを外す
 - `kaizen-init-project` はグローバルリンク済みのため、プロジェクトには張らない
 
 出力の `[kaizen-links]` ブロックを解析:
