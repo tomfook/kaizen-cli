@@ -266,6 +266,141 @@ test_step4_follows_range() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 5b: observations in NEXT_STEPS ---
+# The format carries the model, a decision on a rule needs an observation of the
+# model in use, and a fold loses nothing that is not in a commit.
+test_next_steps_observations() {
+  local test_name="Step 2: an observation names its model, a rule rests on the model in use, and a fold keeps what decides"
+  setup_test_env "$test_name"
+  local ok=0 step2 step3 step4 fold item
+  step2="$(section 'Step 2: 作業履歴から更新候補を抽出')" || ok=1
+  step3="$(section 'Step 3: 更新提案を一括表示')" || ok=1
+  step4="$(section 'Step 4: 承認後に更新実行')" || ok=1
+  fold="$(bash "$EXTRACT" "$(dirname "$UPDATE_DOCS")/CASES.md" '観測を畳む')" || ok=1
+
+  assert_output_contains "$step2" '| **観測を足す** | 既にある項目について、' || ok=1
+  assert_output_contains "$step2" '項目の末尾に `観測（<日付>, <#番号か作業>, <モデル>）: <起きたこと>` を足す提案（英語のファイルでは `Observed (<date>, <#number or work>, <model>): …`）' || ok=1
+  assert_output_contains "$step2" '| **畳む** | Step 1 の出力の `next_steps_fold:` の行の項目 | `.claude/skills/kaizen-update-docs/CASES.md § 観測を畳む` を読み、' || ok=1
+  assert_output_contains "$step2" '**書くのは、このセッションが知らされている、自分のモデルの名前**' || ok=1
+  assert_output_contains "$step2" '途中で切り替えた回は、その出来事が起きたときのモデル。サブエージェントの振る舞いなら、そのエージェントのモデル。分からなければ `モデル不明`' || ok=1
+  assert_output_contains "$step2" '（推測で埋めない）' || ok=1
+  assert_output_contains "$step2" '**Claude の振る舞いを理由に規則・手順を足すのは、いま使っているモデルで、それが起きた観測があるときだけ**' || ok=1
+  assert_output_contains "$step2" 'いまのモデルの観測が、どれも問題の無かった回なら、足さない。外すのも同じで、' "an observation that went well is no reason for a rule" || ok=1
+  assert_output_contains "$step2" 'しか無い項目は、決めずに残し、もう一度観測してから決める。' || ok=1
+
+  assert_output_contains "$step2" 'モデルに関わらない項目（' || ok=1
+
+  assert_output_contains "$step3" '- **NEXT_STEPS の観測**: `next_steps=` の行を転記。' "whether it was done shows in the evidence" || ok=1
+  assert_output_contains "$step3" '畳まない項目（理由）' || ok=1
+  assert_output_contains "$step4" '観測を畳んだ回は、`next_steps=` の行（畳んだ項目が、`next_steps_fold:` に残っていないこと）' || ok=1
+
+  # The reader learns of the list in Step 1, and of the section from the table.
+  assert_output_contains "$(section 'Step 1: 現状把握')" '`docs/NEXT_STEPS.md` の畳んでいない観測、' || ok=1
+  assert_output_contains "$(section '分冊と読む条件')" \
+    '| `next_steps_fold:` の行がある | `.claude/skills/kaizen-update-docs/CASES.md § 観測を畳む` |' || ok=1
+
+  # What is folded, and what stays.
+  assert_output_contains "$fold" '畳んでいない観測が 5 件以上' || ok=1
+  assert_output_contains "$fold" '件数を手で数えない' || ok=1
+  # The three commands, each with the file named: without it the last commit of the
+  # project is taken for the one that has the text, and a staged change is not seen.
+  # One line at a time: a pattern of several lines matches when any of them does.
+  for item in 'git diff HEAD --stat -- docs/NEXT_STEPS.md' 'git log -1 --format=%h -- docs/NEXT_STEPS.md' \
+              'git show <2 つ目が返したコミット>:./docs/NEXT_STEPS.md'; do
+    if ! printf '%s\n' "$fold" | grep -xF -- "$item" >/dev/null; then
+      echo "  FAIL: the fold section should have the command line '$item'"; ok=1
+    fi
+  done
+  in_order "$fold" '**1. 畳む前の全文が、コミットにあることを確かめる**' '**2. 項目の観測を、次の形に置き換える**' || ok=1
+  assert_output_contains "$fold" 'まだコミットしていない変更がある。その変更が書いた観測は畳まない' || ok=1
+  assert_output_contains "$fold" '**2 つ目が何も返さない（git が追跡していない。終了コードは 0）、git の管理外でエラーになる、のどちらかなら、畳まない**' || ok=1
+  assert_output_contains "$fold" '作業ブランチを squash でマージするプロジェクトでは、既定のブランチにあるコミットを書く' || ok=1
+  assert_output_contains "$fold" '観測の集計（<最初の日付>〜<最後の日付>, <N> 件: <モデル> <n> / <モデル> <n>。回ごとの記録は `git show <コミット>:./docs/NEXT_STEPS.md`）: ' || ok=1
+  for item in '| 件数 | 直近の 1 件を含める。' '| モデル | 書かれていない古い観測は `モデル不明` に数える。' '| 割れた読み | ' \
+              '| 再開のきっかけ、見ること、まだ起きていない場合、残っている案、入れた手当て | 観測の中に書かれていても、消さずに残す' \
+              '| 直近の 1 件 | 最も新しい観測。本文を縮めない。' '| コミット | '; do
+    assert_output_contains "$fold" "$item" "what a fold keeps: $item" || ok=1
+  done
+  assert_output_contains "$fold" '**項目の件名と、最初の経緯は変えない**' "the audit log points at an item by its title" || ok=1
+  assert_output_contains "$fold" '前のコミットは消さずに、今回のコミットを並べる' || ok=1
+
+  # The mark in the text is the one the script uses.
+  assert_file_contains "$KAIZEN_CLI_DIR/framework/bin/kaizen-docs-inventory.sh" 'FOLD_FROM=5' || ok=1
+  assert_output_contains "$(section 'Step 1: 現状把握')" '`next_steps_fold:` は、畳んでいない観測が 5 件以上ある項目' || ok=1
+
+  # The two other places that lead to a decision about a rule, or start an item.
+  assert_file_contains "$KAIZEN_CLI_DIR/framework/.claude/commands/kaizen-suggest-next.md" \
+    '**Claude の振る舞いの観測は、いま使っているモデルのものを根拠にする**' || ok=1
+  assert_file_contains "$KAIZEN_CLI_DIR/framework/.claude/commands/kaizen-suggest-next.md" \
+    'または、いまのモデルでは起きていないなら、「あえて提案しないもの」に載せ、解除条件に「いまのモデルでもう一度起きる」と書く' || ok=1
+  assert_file_contains "$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-reflect-learning/SKILL.md" \
+    '①何が起きたか（日付とモデル、症状。' || ok=1
+
+  # The format in the templates, and the explanation in both languages.
+  local t="$KAIZEN_CLI_DIR/framework/templates" d="$KAIZEN_CLI_DIR/docs"
+  assert_file_contains "$t/ja/docs/NEXT_STEPS.md.template" '観測（YYYY-MM-DD, #番号か作業, モデル）: ' || ok=1
+  assert_file_contains "$t/en/docs/NEXT_STEPS.md.template" 'Observed (YYYY-MM-DD, #number or work, model): ' || ok=1
+  assert_file_contains "$t/ja/knowledge/meta/DOCUMENTATION_GUIDELINES.md" '5 件たまったら `/kaizen-update-docs` が集計と直近の 1 件に畳む' || ok=1
+  assert_file_contains "$t/en/knowledge/meta/DOCUMENTATION_GUIDELINES.md" 'from five of them, `/kaizen-update-docs` folds them' || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" '**観測にはモデルを書き、たまったら件数に畳む。**' || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" '**An observation names its model, and a pile of them is folded into counts.**' || ok=1
+  assert_file_contains "$d/QUICKSTART.ja.md" '- **`docs/NEXT_STEPS.md` の観測**: ' || ok=1
+  assert_file_contains "$d/QUICKSTART.md" '- **Observations in `docs/NEXT_STEPS.md`**: ' || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 5c: what the fold section says about git ---
+test_fold_git_claims() {
+  local test_name="CASES.md: what the fold section says about git holds in a throwaway repository"
+  setup_test_env "$test_name"
+  local ok=0 r="$TEST_HOME/repo" out rc first work
+  mkdir -p "$r/sub/docs"
+  git init -q "$r"
+  git -C "$r" config user.email "test@example.com"
+  git -C "$r" config user.name "Test"
+  echo "first" > "$r/sub/docs/NEXT_STEPS.md"
+  git -C "$r" add sub && git -C "$r" commit -q -m "first"
+  git -C "$r" branch -M main
+  first="$(git -C "$r" log -1 --format=%h)"
+  echo "x" > "$r/other" && git -C "$r" add other && git -C "$r" commit -q -m "other file"
+
+  # The last commit that changed the file, not the last commit.
+  out="$(git -C "$r/sub" log -1 --format=%h -- docs/NEXT_STEPS.md)"
+  [ "$out" = "$first" ] || { echo "  FAIL: git log -1 -- <file> returned '$out' (want $first)"; ok=1; }
+  # In a subdirectory, only the path that starts with ./ is found.
+  out="$(git -C "$r/sub" show "$first:./docs/NEXT_STEPS.md" 2>/dev/null)" || ok=1
+  [ "$out" = "first" ] || { echo "  FAIL: ./ should reach the file, got '$out'"; ok=1; }
+  if git -C "$r/sub" show "$first:docs/NEXT_STEPS.md" >/dev/null 2>&1; then
+    echo "  FAIL: without ./ the path should not be found in a subdirectory"; ok=1
+  fi
+  # A change that is not committed shows; a clean file shows nothing.
+  [ -z "$(git -C "$r/sub" diff HEAD --stat -- docs/NEXT_STEPS.md)" ] || { echo "  FAIL: a clean file should show nothing"; ok=1; }
+  echo "second" >> "$r/sub/docs/NEXT_STEPS.md"
+  git -C "$r" add sub
+  [ -n "$(git -C "$r/sub" diff HEAD --stat -- docs/NEXT_STEPS.md)" ] || { echo "  FAIL: a staged change should show"; ok=1; }
+  # A file git does not track: nothing, and exit code 0.
+  echo "u" > "$r/sub/docs/UNTRACKED.md"
+  rc=0; out="$(git -C "$r/sub" log -1 --format=%h -- docs/UNTRACKED.md 2>&1)" || rc=$?
+  { [ "$rc" -eq 0 ] && [ -z "$out" ]; } || { echo "  FAIL: untracked: rc=$rc, '$out' (want 0 and nothing)"; ok=1; }
+  # After a squash merge, the commit of the work branch is not in the default branch.
+  git -C "$r" checkout -q -b work && git -C "$r" commit -q -m "work"
+  work="$(git -C "$r" log -1 --format=%h)"
+  git -C "$r" checkout -q main
+  git -C "$r" merge -q --squash work >/dev/null 2>&1 && git -C "$r" commit -q -m "squashed"
+  if git -C "$r" merge-base --is-ancestor "$work" main; then
+    echo "  FAIL: a squash merge should not bring the commit itself"; ok=1
+  fi
+  # Outside git: an error, not an empty answer.
+  mkdir -p "$TEST_HOME/plain/docs"
+  rc=0; (cd "$TEST_HOME/plain" && GIT_CEILING_DIRECTORIES="$TEST_HOME" git log -1 --format=%h -- docs/NEXT_STEPS.md) >/dev/null 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] || { echo "  FAIL: outside git the command should fail"; ok=1; }
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Test 6: the commit step ---
 test_commit_step() {
   local test_name="Step 7: the commit comes after the sync, only when approved, through the commit skill, with the listed files, without a push"
@@ -1425,6 +1560,8 @@ test_scope_rules
 test_commit_request
 test_noninteractive
 test_step4_follows_range
+test_next_steps_observations
+test_fold_git_claims
 test_commit_step
 test_two_way_link
 test_completion_checklist
