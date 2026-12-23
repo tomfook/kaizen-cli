@@ -520,6 +520,71 @@ EOF
 }
 
 # --- Test 9: one measurement per thing ---
+test_next_steps_observations() {
+  local test_name="docs inventory: the unfolded observations of docs/NEXT_STEPS.md are counted per item, and listed from five"
+  setup_test_env "$test_name"
+  local ok=0 p="$TEST_HOME/proj" f
+  make_project "$p"
+  f="$p/docs/NEXT_STEPS.md"
+
+  run_doc --project "$p"
+  has "next_steps=no-file" "no file is said, not counted as zero" || ok=1
+
+  # The templates carry the format of an observation, not an observation.
+  local lang
+  for lang in ja en; do
+    cp "$KAIZEN_CLI_DIR/framework/templates/$lang/docs/NEXT_STEPS.md.template" "$f"
+    run_doc --project "$p"
+    has "next_steps=0 unfolded observation(s), 0 item(s) with 5 or more" "the $lang template has no observation" || ok=1
+  done
+
+  {
+    echo '# Next Steps'; echo; echo '## Open items'; echo
+    # Five on one line, one of them the latest of an earlier fold; the aggregate is not one.
+    echo '- **one line**（2026-12-01）: text 観測の集計（2026-12-01〜2026-12-02, 9 件: M 9。`git show abc:./docs/NEXT_STEPS.md`）: a 割れた読み: b 直近（2026-12-02, #1, M）: a 観測（2026-12-03, #2, M）: b 観測（2026-12-04、c）: c 観測（2026-12-05, #4, M）: d 観測(2026-12-06, #5, M): e'
+    # Four: below the mark.
+    echo '- **four**: 観測（2026-12-01, #1, M）: a 観測（2026-12-02, #2, M）: b 観測（2026-12-03, #3, M）: c 観測（2026-12-04, #4, M）: d'
+    # Five as bullets of their own, nested and in the first column.
+    echo '- **bullets**: text'
+    echo '  - 観測（2026-12-01, #1, M）: a'
+    echo '  - **観測**（2026-12-02, #2, M）: b'
+    echo '- 観測（2026-12-03, #3, M）: c'
+    echo '- **観測**（2026-12-04, #4, M）: d'
+    echo '* 直近（2026-12-05, #5, M）: e'
+    echo; echo '## Deferred'; echo
+    echo '- **English** — Observations folded (2026-12-01 to 2026-12-02, 9: M 9): x Latest (2026-12-02, #1, M): a Observed (2026-12-03, #2, M): b'
+    echo '  Observed (2026-12-04, #3, M): c Observed (2026-12-05, #4, M): d Observed (2026-12-06, #5, M): e Observed (2026-12-07, #6, M): f'
+    # A new item does not inherit the count of the one above, nor a heading the one before it.
+    echo '- no title 観測（2026-12-01, #1, M）: a'
+    echo; echo '### Heading item'; echo
+    echo '観測（2026-12-01, #1, M）: a 観測（2026-12-02, #1, M）: a 観測（2026-12-03, #1, M）: a 観測（2026-12-04, #1, M）: a 観測（2026-12-05, #1, M）: a'
+  } > "$f"
+  run_doc --project "$p"
+  rc_is 0 "a list to fold is work to propose, not a defect" || ok=1
+  has "next_steps=26 unfolded observation(s), 4 item(s) with 5 or more" || ok=1
+  has "next_steps_fold: L5 5 observation(s) **one line**" || ok=1
+  has "next_steps_fold: L7 5 observation(s) **bullets**" || ok=1
+  has "next_steps_fold: L16 6 observation(s) **English**" || ok=1
+  # An item without a bold title is listed by its line, without the title of another item.
+  if ! printf '%s\n' "$DOC_OUT" | grep -x 'next_steps_fold: L20 5 observation(s)' >/dev/null; then
+    echo "  FAIL: the item without a title should be listed by its line only"; ok=1
+  fi
+  hasnt "**four**" "four are not listed" || ok=1
+  if [ "$(printf '%s\n' "$DOC_OUT" | grep -c '^next_steps_fold: ')" != 4 ]; then
+    echo "  FAIL: exactly four items should be listed"; ok=1
+  fi
+
+  # Unreadable is not zero.
+  rm "$f" && ln -s "$TEST_HOME/gone.md" "$f"
+  run_doc --project "$p"
+  rc_is 3 || ok=1
+  has "next_steps=not-counted" || ok=1
+  hasnt "next_steps=0" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 test_no_second_count() {
   local test_name="docs inventory: it does not search knowledge/, read the registry, or count entries itself"
   setup_test_env "$test_name"
@@ -558,6 +623,9 @@ test_command_names_real_lines() {
 - **Lesson**: paginate
 EOF
 
+  echo "- **x**: 観測（2026-12-01, a）: 観測（2026-12-02, a）: 観測（2026-12-03, a）: 観測（2026-12-04, a）: 観測（2026-12-05, a）: b" \
+    > "$p/docs/NEXT_STEPS.md"
+
   run_doc --project "$p" --memory "$m"
   all="$DOC_OUT"
   run_doc --project "$p"
@@ -567,7 +635,7 @@ EOF
 
   for key in "claude_md=" "doc:" "docs=" "docs_subdir:" "read_all=" \
              "memory=" "memory:" "memory_unindexed:" "memory_missing:" "memory_unresolved:" "memory_refs=" \
-             "memory=not-given" "memory=no-dir" \
+             "memory=not-given" "memory=no-dir" "next_steps=" "next_steps_fold:" \
              "entries=" "bloat=" "new_entries=" "new_entry:" "scope=" "record=" "status="; do
     assert_output_contains "$all" "$key" "the scripts should print a line with '$key'" || ok=1
     assert_file_contains "$UPDATE_DOCS" "\`$key" "update-docs should name the line '$key' in backticks" || ok=1
@@ -704,6 +772,7 @@ test_memory_refs
 test_incomplete
 test_usage_and_errors
 test_exit_code_of_both_blocks
+test_next_steps_observations
 test_no_second_count
 test_command_names_real_lines
 test_command_evidence

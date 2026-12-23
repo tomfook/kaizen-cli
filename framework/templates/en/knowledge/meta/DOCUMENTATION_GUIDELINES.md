@@ -245,7 +245,7 @@ Project-specific `docs/` files have distinct, non-overlapping roles. Keep each f
 | `docs/PROJECT_SUMMARY.md` § Design Decisions | Decision records (ADR-style) | "Why did we decide this?" |
 | `docs/LEARNINGS.md` | Failures, constraints, pitfalls | "What went wrong, and what to avoid?" |
 
-**`docs/NEXT_STEPS.md`** is optional and **created on demand** (not scaffolded at `init`). It has two sections: `## Open items` (actionable, not-yet-done items with status) and `## Deferred` (postponed items with reason/condition and date). Keep it short — prune completed/obsolete items during `/kaizen-update-docs`. An unmaintained NEXT_STEPS is worse than none.
+**`docs/NEXT_STEPS.md`** is optional and **created on demand** (not scaffolded at `init`). It has two sections: `## Open items` (actionable, not-yet-done items with status) and `## Deferred` (postponed items with reason/condition and date). What happened to an existing item is added at its end as `Observed (date, #number, model):`; from five of them, `/kaizen-update-docs` folds them into counts and the latest one. Keep it short — prune completed/obsolete items during `/kaizen-update-docs`. An unmaintained NEXT_STEPS is worse than none.
 
 ---
 

@@ -1,7 +1,8 @@
 #!/bin/bash
 # kaizen-docs-inventory.sh — Measure what /kaizen-update-docs would otherwise
-# count by eye: how much there is to read, how large CLAUDE.md is, and whether
-# the auto memory directory and its index agree. Then print the inventory of
+# count by eye: how much there is to read, how large CLAUDE.md is, which items of
+# docs/NEXT_STEPS.md have observations to fold, and whether the auto memory
+# directory and its index agree. Then print the inventory of
 # docs/LEARNINGS.md (kaizen-learnings-inventory.sh), so one call is enough.
 #
 # Usage:
@@ -29,6 +30,11 @@
 #                             (not indexed / indexed but missing), [[links]]
 #                             that no memory answers to, and the references in
 #                             the files (kaizen-check-refs.py; needs python3)
+#   - docs/NEXT_STEPS.md      the observations that are not folded yet, per item:
+#                             the labels 観測（<date> and 直近（<date> (Observed
+#                             (<date>, Latest (<date>). An aggregate (観測の集計,
+#                             Observations folded) is not one. Listed from
+#                             FOLD_FROM observations in one item.
 #   - docs/LEARNINGS.md       left to kaizen-learnings-inventory.sh, whose block
 #                             follows this one unchanged
 #   Not here: the search of knowledge/ (kaizen-search-knowledge.sh) and the
@@ -46,6 +52,8 @@
 #   docs_subdir: docs/<dir>/ <n> file(s), <m> line(s)
 #   docs_other=<n> file(s) directly under docs/ that are not .md
 #   read_all=<n> file(s), <m> line(s) (CLAUDE.md and the .md files directly under docs/)
+#   next_steps=<n> unfolded observation(s), <k> item(s) with 5 or more | no-file | not-counted (<why>)
+#   next_steps_fold: L<line> <n> observation(s) [**<title>**]
 #   memory=<n> file(s) | not-given | no-dir (<path>)   neither of the last two is zero;
 #                                                      no-dir is a path to check (attention)
 #   memory_dir=<absolute path>
@@ -92,6 +100,12 @@ CLAUDE_CONSIDER=200
 CLAUDE_MUST=300
 CLAUDE_CONSIDER_BYTES=12000
 CLAUDE_MUST_BYTES=18000
+
+# From this many unfolded observations, an item of docs/NEXT_STEPS.md is listed
+# for folding. Folding costs about as much text as three or four short
+# observations (the counts, the split readings, the commit), so below this mark it
+# does not make the file shorter. After a fold one is left (the latest).
+FOLD_FROM=5
 
 usage() {
     cat >&2 <<'EOF'
@@ -252,6 +266,43 @@ EOF
     READ_LINES=$((READ_LINES + DOC_LINES))
 fi
 echo "read_all=$READ_FILES file(s), $READ_LINES line(s) (CLAUDE.md and the .md files directly under docs/)"
+
+# --- docs/NEXT_STEPS.md: observations that are not folded yet ------------------
+
+# An item starts at a heading or at a bullet in the first column. A bullet that
+# starts with the label of an observation belongs to the item above it. A label
+# counts only with a year after the parenthesis, so the format in a template
+# (YYYY-MM-DD) is not an observation. A file that cannot be read is already in
+# an unread: line above.
+NEXT_STEPS="docs/NEXT_STEPS.md"
+if [ ! -e "$NEXT_STEPS" ] && [ ! -L "$NEXT_STEPS" ]; then
+    echo "next_steps=no-file"
+elif [ ! -f "$NEXT_STEPS" ] || ! rows="$(awk -v from="$FOLD_FROM" '
+        function flush() {
+            if (n >= from) { k++; list = list "next_steps_fold: L" line " " n " observation(s)" title "\n" }
+            total += n; n = 0
+        }
+        BEGIN {
+            label = "(観測|直近|Observed|Latest)([*][*])?(（| ?[(])[0-9][0-9][0-9][0-9]-"
+            starts = "^[-*+] +([*][*])?" label
+        }
+        /^#+ / || (/^[-*+] / && $0 !~ starts) {
+            flush(); line = NR; title = ""
+            if (match($0, /[*][*][^*]+[*][*]/)) title = " " substr($0, RSTART, RLENGTH)
+        }
+        {
+            s = $0
+            while (match(s, label)) { n++; if (!line) line = NR; s = substr(s, RSTART + RLENGTH) }
+        }
+        END {
+            flush()
+            printf "next_steps=%d unfolded observation(s), %d item(s) with %d or more\n%s", total, k, from, list
+        }' "$NEXT_STEPS" 2>/dev/null)"; then
+    echo "next_steps=not-counted (the file could not be read)"
+    INCOMPLETE=1
+else
+    printf '%s\n' "$rows"
+fi
 
 # --- The auto memory directory --------------------------------------------------
 

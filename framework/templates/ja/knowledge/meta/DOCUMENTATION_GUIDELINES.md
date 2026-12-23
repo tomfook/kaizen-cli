@@ -245,7 +245,7 @@ grep -r "FILENAME.md" knowledge/
 | `docs/PROJECT_SUMMARY.md` § Design Decisions | 意思決定の記録（ADR的） | 「なぜそう決めたか」 |
 | `docs/LEARNINGS.md` | 失敗・制約・落とし穴 | 「何が失敗したか / 何を避けるか」 |
 
-**`docs/NEXT_STEPS.md`** は任意であり **必要時に作成**する（`init` ではスキャフォールドしない）。2節構成: `## Open items`（着手予定だが未着手の実行可能項目＋状態）と `## Deferred`（先送り項目＋理由・条件・日付）。短く保ち、完了・不要項目は `/kaizen-update-docs` で剪定する。維持されない NEXT_STEPS は無い方がマシ。
+**`docs/NEXT_STEPS.md`** は任意であり **必要時に作成**する（`init` ではスキャフォールドしない）。2節構成: `## Open items`（着手予定だが未着手の実行可能項目＋状態）と `## Deferred`（先送り項目＋理由・条件・日付）。既にある項目について起きたことは、項目の末尾に `観測（日付, #番号, モデル）:` で足し、5 件たまったら `/kaizen-update-docs` が集計と直近の 1 件に畳む。短く保ち、完了・不要項目は `/kaizen-update-docs` で剪定する。維持されない NEXT_STEPS は無い方がマシ。
 
 ---
 
