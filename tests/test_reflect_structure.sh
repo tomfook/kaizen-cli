@@ -326,23 +326,26 @@ test_purpose_criteria() {
   assert_file_contains "$SKILL_MD" "通過とした理由（「残す理由」「確度」）" || ok=1
 
   # No distributed file or public doc still describes the fixed rule.
-  # (CRITERIA.md names the old section once, to say what replaced it.)
   hits="$(grep -rnE '条件 ?3|無条件採用|無条件で採用されます|禁止フィルタ|unconditionally captured|auto-approved|[Gg]eneralization ([Tt]est|[Cc]riteria)|一般化条件' \
     "$KAIZEN_CLI_DIR/framework" "$KAIZEN_CLI_DIR"/docs/*.md \
-    "$KAIZEN_CLI_DIR/README.md" "$KAIZEN_CLI_DIR/README.ja.md" 2>/dev/null \
-    | grep -v '/CRITERIA.md:.*この節は以前「一般化テスト」' || true)"
+    "$KAIZEN_CLI_DIR/README.md" "$KAIZEN_CLI_DIR/README.ja.md" 2>/dev/null || true)"
   if [ -n "$hits" ]; then
     echo "  FAIL: the fixed rule is still described in:"
     echo "$hits" | sed 's/^/    | /'
     ok=1
   fi
-  hits="$(grep -rnF '一般化テスト' "$KAIZEN_CLI_DIR/framework" "$KAIZEN_CLI_DIR"/docs/*.md \
-    | grep -v '/CRITERIA.md:.*この節は以前「一般化テスト」' || true)"
+  hits="$(grep -rnF '一般化テスト' "$KAIZEN_CLI_DIR/framework" "$KAIZEN_CLI_DIR"/docs/*.md || true)"
   if [ -n "$hits" ]; then
     echo "  FAIL: the old section name is still used in:"
     echo "$hits" | sed 's/^/    | /'
     ok=1
   fi
+
+  # The audit promotes by the same criteria: having failed is no reason in itself.
+  local auditor="$DIST/agents/kaizen-learning-auditor.md"
+  assert_file_lacks "$auditor" "失敗・リトライに基づく知見" || ok=1
+  assert_file_contains "$auditor" "それだけでは候補にしない" || ok=1
+  assert_file_contains "$auditor" "\`$CRITERIA_PATH § 何を残すか\`" || ok=1
 
   record_result "$test_name" "$ok"
   teardown_test_env

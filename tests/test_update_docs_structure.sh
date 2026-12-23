@@ -150,6 +150,19 @@ test_every_run_steps_stay() {
     done
   done
 
+  # After a compaction, Claude Code may put back only the beginning of a long
+  # skill (seen with a 200K context window: this file was cut inside Step 2, and
+  # invoking the skill again brought back all of it). The line that says so has
+  # to stand before the part that can be missing.
+  local cut_line='**会話の圧縮をはさんだら**: ' at first
+  at="$(grep -nF -- "$cut_line" "$SKILL" | head -1 | cut -d: -f1 || true)"
+  first="$(grep -n '^## ' "$SKILL" | head -1 | cut -d: -f1)"
+  if [ -z "$at" ] || [ "$at" -ge "$first" ]; then
+    echo "  FAIL: the line on compaction should stand above the first section (line: '${at:-none}', first section: $first)"
+    ok=1
+  fi
+  assert_file_contains "$SKILL" "切れていたら、続ける前にこのスキルを発動し直し、途中だった Step から続ける" || ok=1
+
   teardown_test_env
   record_result "$test_name" "$ok"
 }

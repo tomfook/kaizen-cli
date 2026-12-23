@@ -441,6 +441,21 @@ The check lives in framework/bin/kaizen-tool.sh.
 EOF
 }
 
+mut_tool_call_markup() {
+  cat >> "$FX/.claude/commands/kaizen-cmd.md" <<'EOF'
+
+<invoke name="Skill">
+EOF
+}
+
+mut_tool_call_prose() {
+  # Naming the tool, and a placeholder in angle brackets, are not markup.
+  cat >> "$FX/.claude/commands/kaizen-cmd.md" <<'EOF'
+
+Run the `kaizen-alpha` skill (Skill tool) before editing `<file>` with `<parameter>`.
+EOF
+}
+
 mut_pipe_grep_q() {
   cat >> "$FX/bin/kaizen-tool.sh" <<'EOF'
 in_list() { printf '%s\n' "$1" | grep -qxF -- "$2"; }
@@ -609,6 +624,11 @@ run_case "bin-ref: referenced script does not exist" \
   mut_bin_ref_missing expect_only bin-ref "agents/kaizen-agent.md:"
 run_case "bin-ref: sentence-final dot is not part of the name" \
   mut_bin_ref_sentence_end expect_clean
+
+run_case "tool-call-markup: a tool call written out as markup" \
+  mut_tool_call_markup expect_only tool-call-markup "commands/kaizen-cmd.md:6"
+run_case "tool-call-markup: naming the tool in prose is allowed" \
+  mut_tool_call_prose expect_clean
 
 run_case "pipe-grep-q: a pipe into grep -q in a script" \
   mut_pipe_grep_q expect_only pipe-grep-q "bin/kaizen-tool.sh:2"

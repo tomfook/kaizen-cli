@@ -190,13 +190,7 @@ ls "$(readlink -f knowledge/projects/learnings)"/*.md 2>/dev/null
 
 ### Step 5: 編集の実行
 
-承認された候補について、まず kaizen-editing-knowledge Skill を発動する:
-
-```xml
-<invoke name="Skill">
-<parameter name="skill">kaizen-editing-knowledge</parameter>
-</invoke>
-```
+承認された候補について、まず `kaizen-editing-knowledge` スキルを発動する（Skill ツール）。
 
 Skill 発動後、承認された各候補の反映方法（削減・統合・新規セクション追加・既存セクションへの追記）に従って knowledge/ ファイルを編集する。
 
