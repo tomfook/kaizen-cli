@@ -1009,6 +1009,7 @@ test_sync_failures() {
   run_reg sync "$R" "$P"
   assert_rc 0 || ok=1
   assert_output_contains "$(last_block)" "status=synced" || ok=1
+  has "unpushed=not counted (no upstream" "the commits not pushed yet are part of what sync shows" || ok=1
 
   # The table cannot be rebuilt: found before the copies are made.
   cp "$R/projects/INDEX.md" "$TEST_HOME/index.bak"

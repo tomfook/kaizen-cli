@@ -23,6 +23,7 @@ SKILL_DIR="$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-committing-project"
 SKILL="$SKILL_DIR/SKILL.md"
 CASES="$SKILL_DIR/COMMIT_CASES.md"
 FORMAT="$SKILL_DIR/COMMIT_FORMAT.md"
+EDITING="$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-editing-knowledge"
 UPDATE_DOCS="$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-update-docs/SKILL.md"
 EXTRACT="$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh"
 
@@ -40,6 +41,7 @@ line_of() { grep -nF -- "$2" <<<"$1" | head -1 | cut -d: -f1; }
 # in_order <text> <first> <second>
 in_order() {
   local a b
+  assert_one_line "$2" && assert_one_line "$3" || return 1
   a="$(line_of "$1" "$2")"
   b="$(line_of "$1" "$3")"
   if [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; then return 0; fi
@@ -469,6 +471,9 @@ test_docs_both_languages() {
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "マージの途中では、git がパスを付けたコミットを拒否する" || ok=1
   assert_file_contains "$d/CUSTOMIZATION.ja.md" "ステージしたものの確認・パスを付けたコミット。" || ok=1
   assert_file_contains "$d/CUSTOMIZATION.ja.md" "は、分冊 \`COMMIT_CASES.md\` にある |" || ok=1
+
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "A file with long lines is read as a diff by character" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "1 行の長いファイルは、文字単位の差分で読む。" || ok=1
 
   # The description that decides when the skill is loaded names the rule as well.
   assert_file_contains "$SKILL" "registry sync before commit, and a commit that names its paths." || ok=1
@@ -927,6 +932,88 @@ test_git_merge_conflict() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 18: a file with long lines is read as a diff by character ---
+test_git_long_lines() {
+  local test_name="git: the character diff of the skill shows the changed characters of a long Japanese line, does not mark a change of line breaks, and needs a UTF-8 locale"
+  setup_test_env "$test_name"
+  local ok=0 stage cmd del utf8 marks
+
+  stage="$(section "$SKILL" 'ステージと確認')" || ok=1
+  assert_output_contains "$stage" "  - **1 行が長くて、どこが変わったかを読み取れないファイル**" || ok=1
+  assert_output_contains "$stage" "節の全文を読むことでは代えない" || ok=1
+  assert_output_contains "$stage" "\`--word-diff-regex=.\` を外さない" || ok=1
+  assert_output_contains "$stage" "**改行だけの変更には、\`+\` も \`-\` も付かない**" || ok=1
+  assert_output_contains "$stage" "どちらも無いハンクは、上の 2 つ目のコマンドで読む" || ok=1
+  assert_output_contains "$stage" "\`locale charmap\` が \`UTF-8\` を返す環境で実行する" || ok=1
+  in_order "$stage" "  git diff --cached -- <paths>" "    git diff --cached --word-diff=porcelain" || ok=1
+  in_order "$stage" "    git diff --cached --word-diff=porcelain" "**機密情報を、足した行から探す**" || ok=1
+
+  # The commands are taken from the skills, so the runs below check what is distributed.
+  cmd="$(grep -F 'git diff --cached --word-diff=porcelain ' "$SKILL" | head -1 | sed 's/^ *//')"
+  cmd="${cmd//<paths>/long.md}"
+  del="$(grep -oE 'git diff --word-diff[^`]* -- <file>' "$EDITING/DELETION_MOVE.md" | head -1 || true)"
+  del="${del//<file>/long.md}"
+  if [ -z "$cmd" ] || [ -z "$del" ]; then
+    echo "  FAIL: the commands should be in SKILL.md and DELETION_MOVE.md (got '$cmd', '$del')"
+    ok=1
+  fi
+
+  # The names differ: C.UTF-8, C.utf8, en_US.UTF-8.
+  utf8="$(locale -a 2>/dev/null | grep -iE '^(C|en_US)[.]utf-?8$' | head -1 || true)"
+  if [ -z "$utf8" ]; then
+    echo "  NOTE: no UTF-8 locale here — the runs are skipped"
+    teardown_test_env
+    record_result "$test_name" "$ok"
+    return 0
+  fi
+
+  new_repo longlines
+  printf '前の文は長いので、語あをここに書く。後ろの文も続く。\n' > "$R/long.md"
+  (cd "$R" && git add long.md && git commit -q -m 'docs: long' -- long.md)
+  printf '前の文は長いので、語いをここに書く。後ろの文も続く。\n' > "$R/long.md"
+
+  # Not staged yet: the command of the editing skill.
+  run_in "$R" env LC_ALL="$utf8" bash -c "$del"
+  rc_is 0 || ok=1
+  has "語[-あ-]{+い+}をここに書く" || ok=1
+
+  (cd "$R" && git add long.md)
+  run_in "$R" env LC_ALL="$utf8" bash -c "$cmd"
+  rc_is 0 || ok=1
+  marks="$(printf '%s\n' "$OUT" | grep -E '^[-+~]' | grep -vE '^(---|[+][+][+]) ' | tr '\n' '|')"
+  if [ "$marks" != "-あ|+い|~|" ]; then
+    echo "  FAIL: only the changed characters should be marked, got '$marks'"
+    ok=1
+  fi
+
+  # Without the regular expression a line without spaces is one word.
+  run_in "$R" env LC_ALL="$utf8" git diff --cached --word-diff=porcelain -U0 -- long.md
+  has "-前の文は長いので、語あをここに書く。後ろの文も続く。" || ok=1
+  has "+前の文は長いので、語いをここに書く。後ろの文も続く。" || ok=1
+
+  # Outside UTF-8 a character is cut into bytes, and nothing says so.
+  run_in "$R" env LC_ALL=C bash -c "$cmd"
+  rc_is 0 || ok=1
+  lacks "+い" "in the C locale the changed character is not shown whole" || ok=1
+
+  # A line that was split: no mark here, both lines in the ordinary diff.
+  (cd "$R" && git commit -q -m 'docs: long 2' -- long.md)
+  printf '前の文は長いので、語いをここに書く。\n後ろの文も続く。\n' > "$R/long.md"
+  (cd "$R" && git add long.md)
+  run_in "$R" env LC_ALL="$utf8" bash -c "$cmd"
+  has "@@ -1 +1,2 @@" "the hunk is there" || ok=1
+  marks="$(printf '%s\n' "$OUT" | grep -E '^[-+]' | grep -vE '^(---|[+][+][+]) ' || true)"
+  if [ -n "$marks" ]; then
+    echo "  FAIL: a change of line breaks alone should have no mark, got '$marks'"
+    ok=1
+  fi
+  run_in "$R" git diff --cached -- long.md
+  has "+後ろの文も続く。" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Run all tests ---
 test_invoked_every_time
 test_commit_form
@@ -945,4 +1032,5 @@ test_git_secret_search
 test_merge_wording
 test_git_merge
 test_git_merge_conflict
+test_git_long_lines
 print_results

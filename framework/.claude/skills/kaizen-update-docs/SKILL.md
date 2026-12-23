@@ -616,6 +616,8 @@ Step 5 の `sync` が、**自分のプロジェクトのミラーと INDEX だ�
 
 `other:` の行（今回のコミットに含めなかった他の未コミット変更）があれば、**触らず**、あることをユーザーに伝える。
 
+`unpushed=` の値（knowledge/ の未 push のコミット。ほかのセッションのものも入る）は、報告に写す。`not counted` は 0 件ではない。
+
 > 詳細: `.claude/skills/kaizen-editing-knowledge/FILE_OPERATIONS.md § knowledge/ のコミット`
 
 ### Step 7: プロジェクト内変更のコミット

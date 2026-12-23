@@ -37,6 +37,7 @@ CRITERIA_PATH=".claude/skills/kaizen-reflect-learning/CRITERIA.md"
 assert_file_lacks() {
   local file="$1" pattern="$2"
   local msg="${3:-$(basename "$file") should not contain '$pattern'}"
+  assert_one_line "$pattern" || return 1
   # A missing file must not read as "does not contain".
   if [ ! -f "$file" ]; then
     echo "  FAIL: file does not exist: $file"
@@ -52,6 +53,7 @@ assert_file_lacks() {
 # assert_has_heading <file> <heading line>
 assert_has_heading() {
   local file="$1" heading="$2"
+  assert_one_line "$heading" || return 1
   if ! grep -qxF -- "$heading" "$file"; then
     echo "  FAIL: $(basename "$file") should have the heading '$heading'"
     return 1
@@ -61,6 +63,7 @@ assert_has_heading() {
 # assert_no_heading <file> <heading line>
 assert_no_heading() {
   local file="$1" heading="$2"
+  assert_one_line "$heading" || return 1
   if grep -qxF -- "$heading" "$file"; then
     echo "  FAIL: $(basename "$file") should not have the heading '$heading'"
     return 1

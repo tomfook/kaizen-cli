@@ -89,7 +89,7 @@ source ~/.bashrc   # または: source ~/.zshrc
 > bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-knowledge-commit.sh" -m "kaizen: <変更内容>" -- knowledge/<path/to/file.md>
 > ```
 >
-> 指定したファイルだけをコミットします。追加した行が、存在しない見出しやファイルを指している場合は、コミットせずに止まります。
+> 指定したファイルだけをコミットします。追加した行が、存在しない見出しやファイルを指している場合は、コミットせずに止まります。コミットのあとには、まだ push していないコミットの一覧（`unpushed=`）が、他のセッションのものも含めて出ます。push はしません。
 
 ---
 

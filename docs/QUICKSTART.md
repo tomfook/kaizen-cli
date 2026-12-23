@@ -89,7 +89,7 @@ source ~/.bashrc   # or: source ~/.zshrc
 > bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-knowledge-commit.sh" -m "kaizen: <what changed>" -- knowledge/<path/to/file.md>
 > ```
 >
-> It commits the listed files and nothing else, and stops if a line you added points at a heading or file that does not exist.
+> It commits the listed files and nothing else, and stops if a line you added points at a heading or file that does not exist. After the commit it lists the commits you have not pushed (`unpushed=`), including those of other sessions; it never pushes.
 
 ---
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests for tests/helper.sh: what a failed assertion prints.
+# Tests for tests/helper.sh: what a failed assertion prints, and what it refuses.
 # Usage: bash tests/test_helper.sh
 #
 # A failed assertion names the line of the test it stands on and shows the output
@@ -79,10 +79,53 @@ test_failed_assertion_shows_the_output_once() {
   record_result "$test_name" "$ok"
 }
 
+# grep reads a pattern with a newline as one pattern per line. The assertions
+# refuse it: each call below would pass if the pattern went to grep.
+test_multi_line_pattern_is_refused() {
+  local test_name="helper: a pattern with a newline is refused, also where one of its lines matches"
+  setup_test_env "$test_name"
+  local ok=0 f="$TEST_HOME/two.txt" text multi absent call out rc
+  text="$(printf 'alpha\nbeta')"
+  multi="$(printf 'no such line\nbeta')"
+  absent="$(printf 'no such line\nnor this one')"
+  printf '%s\n' "$text" > "$f"
+
+  # The fact the refusal rests on.
+  if ! grep -qF -- "$multi" "$f"; then
+    echo "  FAIL: grep -F should match when one line of the pattern does"
+    ok=1
+  fi
+
+  for call in file_contains file_matches output_contains output_not_contains; do
+    rc=0
+    case "$call" in
+      file_*) out="$("assert_$call" "$f" "$multi" 2>&1)" || rc=$? ;;
+      output_contains) out="$(assert_output_contains "$text" "$multi" 2>&1)" || rc=$? ;;
+      *) out="$(assert_output_not_contains "$text" "$absent" 2>&1)" || rc=$? ;;
+    esac
+    if [ "$rc" -ne 1 ]; then
+      echo "  FAIL: assert_$call should refuse a pattern with a newline, got exit code $rc"
+      ok=1
+    fi
+    assert_output_contains "$out" "pass one line at a time: 'no such line'" "assert_$call says what to do" || ok=1
+    assert_output_contains "$out" "(test_helper.sh:" "assert_$call names the line of the test" || ok=1
+  done
+
+  # One line at a time is still what it was.
+  assert_file_contains "$f" "beta" || ok=1
+  assert_file_matches "$f" "^be" || ok=1
+  assert_output_contains "$text" "alpha" || ok=1
+  assert_output_not_contains "$text" "gamma" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 echo "=== helper.sh tests ==="
 echo ""
 
 test_failed_assertion_names_its_line
 test_failed_assertion_shows_the_output_once
+test_multi_line_pattern_is_refused
 
 print_results

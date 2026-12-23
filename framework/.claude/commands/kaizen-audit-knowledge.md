@@ -272,7 +272,7 @@ Step 1.5 の時点には無かった行が「Broken relative links」「Broken a
    | `1` | `blocked` | 今回コミットする行に壊れた参照がある（コミットはされていない）。ブロックの後ろの `MISS` 行を直し、同じコマンドを再実行する |
    | `2` | `error` | git の失敗。`git:` / `failed:` の内容を警告として表示して続行 |
    | `3` | `error` | パス・引数の誤り。`error=` を読んで直し、再実行する |
-3. `other:` の行（今回のコミットに含めなかった他の未コミット変更）があれば、**触らず**、あることをユーザーに伝える。`gate=` が `passed` 以外なら、その値を報告に含める
+3. `other:` の行（今回のコミットに含めなかった他の未コミット変更）があれば、**触らず**、あることをユーザーに伝える。`gate=` が `passed` 以外なら、その値を報告に含める。`unpushed=` の値（未 push のコミット。ほかのセッションのものも入る）は、報告に写す（`not counted` は 0 件ではない）
 
 > 詳細: `.claude/skills/kaizen-editing-knowledge/FILE_OPERATIONS.md § knowledge/ のコミット`
 
