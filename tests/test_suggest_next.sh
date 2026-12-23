@@ -1,7 +1,8 @@
 #!/bin/bash
 # Tests for the wording of /kaizen-suggest-next that a reader cannot check from
 # the output: what the re-proposal guard may rest on, the section that shows
-# what was held back, and the optional issue source.
+# what was held back, the optional issue source, what a run without a
+# conversation starts from, and the section that names what was not read.
 # Usage: bash tests/test_suggest_next.sh
 #
 # The command is read by a model, and a rule that is dropped from it fails
@@ -45,6 +46,13 @@ line_of() { printf '%s\n' "$1" | grep -nF -- "$2" | head -n 1 | sed 's/:.*//' | 
 
 has_in() { assert_output_contains "$1" "$2" "${3:-should contain '$2'}"; }
 hasnt_in() { assert_output_not_contains "$1" "$2" "${3:-should not contain '$2'}"; }
+
+# is <got> <want> <what> — the two strings are the same
+is() {
+  [ "$1" = "$2" ] && return 0
+  echo "  FAIL: $3: got '$1', want '$2'"
+  return 1
+}
 
 # --- Test 1: the output shows what was held back ---
 test_held_back_section() {
@@ -197,7 +205,15 @@ test_issue_source() {
   has_in "$s1" "切れている" "a list as long as its limit is a cut list" || ok=1
   has_in "$s1" "同じ内容を新しい提案として作り直さず" || ok=1
   # A closed issue is a rejection only when it was closed as not planned.
-  has_in "$s1" "gh issue list --state closed --search" || ok=1
+  # The search asks for the reason. The value is one word: written with a
+  # space and no quotes, GitHub answers zero, and gh exits 0.
+  has_in "$s1" "gh issue list --state closed --search '<語> reason:not_planned'" || ok=1
+  has_in "$s1" '下線でつないで `not_planned` と書く' || ok=1
+  has_in "$s1" "語は 1 つずつ渡す" "two words in one search are an AND" || ok=1
+  # A filter that does not work looks like "no such issue", so a zero is asked
+  # again without it, and only then is the reason read one issue at a time.
+  has_in "$s1" "**0 件を、そのまま「棄却の記録なし」と読まない**" || ok=1
+  has_in "$s1" '`reason:` を外してもう 1 回引き' || ok=1
   has_in "$s1" "--jq .state_reason" || ok=1
   has_in "$s1" '`completed` は実施済みであり、棄却ではない' || ok=1
 
@@ -228,6 +244,170 @@ test_proposal_wording() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 5: a run without a conversation says what it took as the work ---
+test_no_conversation() {
+  local test_name="no conversation: the work is taken from commits, NEXT_STEPS or issues, named, and the selection rule holds"
+  local ok=0 s1 s2 a row commits next issues
+  s1="$(section 'Step 1: コンテキスト収集')"
+  s2="$(section 'Step 2: 作業内容の深い理解')"
+  a="$(section 'A. 発展的なアクション（codify-track）')"
+
+  row="$(printf '%s\n' "$s1" | grep -F '| **当該セッションの会話履歴**' || true)"
+  has_in "$row" "Step 2 の「会話履歴が無い回」" "the required source should say what stands in for it" || ok=1
+  has_in "$s2" "**会話履歴が無い回**" || ok=1
+
+  # The order: what was changed last, then what is planned.
+  commits="$(line_of "$s2" '1. **まだコミットしていない変更と、直近のコミット**')"
+  next="$(line_of "$s2" '2. **`docs/NEXT_STEPS.md` の `## Open items`**')"
+  issues="$(line_of "$s2" '3. **open の issue**')"
+  if [ "$commits" -eq 0 ] || [ "$next" -le "$commits" ] || [ "$issues" -le "$next" ]; then
+    echo "  FAIL: the sources should be in the order commits, NEXT_STEPS, issues (lines: $commits, $next, $issues)"
+    ok=1
+  fi
+
+  has_in "$s2" "**何から決めたかを、出力の「今回の作業」に書く**" || ok=1
+  has_in "$(template)" "**今回の作業**: [作業内容の要約]（会話履歴なし — [何から決めたか:" || ok=1
+
+  # The rule that keeps the same items from filling every run is not loosened.
+  has_in "$s2" "選定ルール（Step 3.1 A）は緩めない" || ok=1
+  has_in "$s2" "issue に載っていることは、選ぶ理由にならない" || ok=1
+  has_in "$a" "（会話履歴が無い回は、Step 2 で決めた「今回の作業」）" || ok=1
+
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 6: one condition for reading another project in full ---
+test_other_projects() {
+  local test_name="other projects: the list is read every run, a summary on one condition that is written once"
+  local ok=0 s1 row n
+  s1="$(section 'Step 1: コンテキスト収集')"
+
+  row="$(printf '%s\n' "$s1" | grep -F '| `knowledge/projects/INDEX.md` |' || true)"
+  has_in "$row" "毎回読む" || ok=1
+  row="$(printf '%s\n' "$s1" | grep -F '| `knowledge/projects/details/*.md` |' || true)"
+  has_in "$row" "下の「他プロジェクト参照の手順」" "the table should point at the condition, not state one" || ok=1
+  hasnt_in "$row" "任意" || ok=1
+
+  n="$(grep -cF -- '他プロジェクトに触れるとき' "$CMD" || true)"
+  is "$n" "1" "the condition should be written once" || ok=1
+  has_in "$(section 'A. 発展的なアクション（codify-track）')" \
+    '`details/` を読む条件は、Step 1 の「他プロジェクト参照の手順」' || ok=1
+  has_in "$s1" "候補に関係するプロジェクトのものだけを、最後まで読む" || ok=1
+
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 7: the output names what was not read ---
+test_reading_range() {
+  local test_name="reading range: the output names the sections and projects left unread, and has a place for the notes"
+  local ok=0 t rest s25 formal range n
+  t="$(template)"
+  rest="$(after_template)"
+  s25="$(subtree 'Step 2.5: 既存規約との整合性チェック（必須）')"
+
+  formal="$(line_of "$t" '### 形式的な作業')"
+  range="$(line_of "$t" '### 読んだ範囲')"
+  if [ "$formal" -eq 0 ] || [ "$range" -le "$formal" ]; then
+    echo "  FAIL: the reading range should be the last section of the output (lines: $formal, $range)"
+    ok=1
+  fi
+  has_in "$t" '当たった節 [N] 件（`[R]` の件数）のうち [M] 件を最後まで読んだ / 読まなかった節: [ファイル § 節（理由） / なし]' || ok=1
+  has_in "$t" "- 他プロジェクト: 最後まで読んだ: [ID / なし] / 一部だけ読んだ: [ID（理由） / なし] / 読まなかった: [ID（理由） / なし]" || ok=1
+  has_in "$t" "- 注記: [読めなかった情報源、実行できなかった確認 / なし]" || ok=1
+  has_in "$rest" "**「読んだ範囲」に書くこと**（欄は省かない。3 行とも、該当が無ければ「なし」と書く" || ok=1
+
+  # What counts as read, and the line the search prints for it.
+  has_in "$s25" '3. `[R]` に並んだ節を最後まで読み' || ok=1
+  has_in "$s25" "ヒット行だけを見た節、\`head\`・\`grep\` を通した節は数えない" || ok=1
+  has_in "$(cat "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh")" '[R] sections with a hit: ' \
+    "the search should still print the line the command points at" || ok=1
+
+  # Every step that leaves a note says where the note goes.
+  n="$(grep -F '1 行で注記し' "$CMD" | grep -vcE 'Step 4 の「読んだ範囲」の注記|同じ場所' || true)"
+  is "$n" "0" "a note without a place" || ok=1
+
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 8: the guard covers every candidate of the first track, and only that one ---
+test_guard_scope() {
+  local test_name="guard: every candidate of the first track, no search for the second, and a rejection says what would overturn it"
+  local ok=0 s25 row
+  s25="$(subtree 'Step 2.5: 既存規約との整合性チェック（必須）')"
+
+  has_in "$s25" "**発展的なアクション（codify-track、Step 3.1 A）の候補すべて**" || ok=1
+  hasnt_in "$s25" "新規ルール / 規約 / 運用パターンを提案する候補が出た場合" "the narrower scope should be gone" || ok=1
+  has_in "$s25" "検索を免除する（棄却の記録とも照合しない）" || ok=1
+  has_in "$s25" "ユーザーが昇格させた時点で、必ず本チェックに乗せる" || ok=1
+
+  row="$(printf '%s\n' "$s25" | grep -F '| **理由のある棄却**' || true)"
+  has_in "$row" "解除条件は「覆す新事実（元の理由: <記録にある理由>）」" || ok=1
+  has_in "$(template)" "解除条件: 覆す新事実（元の理由: [記録にある理由]）" || ok=1
+
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 9: commits that were not pushed ---
+# The command reads one line of git. What that line looks like is reproduced
+# here, with the command as it is written in the step.
+test_unpushed_commits() {
+  local test_name="unpushed commits: shown, never pushed, and git prints the line as the table says"
+  local ok=0 s33 cmd w out
+  setup_test_env "$test_name"
+  s33="$(section '3.3 形式的チェック（最低限）')"
+
+  has_in "$s33" "**案内だけで、push しない**" || ok=1
+  has_in "$(template)" '- [ ] push: [ブランチ] に未 push のコミットが [N] 件' || ok=1
+  has_in "$(template)" "両方とも無ければ「なし」" || ok=1
+
+  cmd="$(printf '%s\n' "$s33" | grep -E '^git status ' || true)"
+  is "$cmd" "git status --porcelain -b" "the step should have one command" || ok=1
+
+  w="$TEST_HOME/work"
+  git init -q --bare "$TEST_HOME/remote.git"
+  git init -q "$w"
+  git -C "$w" config user.name test
+  git -C "$w" config user.email test@example.invalid
+  git -C "$w" config commit.gpgsign false
+  git -C "$w" checkout -q -b topic
+  git -C "$w" commit -q --allow-empty -m one
+
+  # no upstream: `## <branch>` alone
+  out="$(cd "$w" && $cmd | head -n 1)"
+  is "$out" "## topic" "no upstream" || ok=1
+  has_in "$s33" '| `...` が無い（`## <ブランチ>` だけ、`## HEAD (no branch)`） | 追跡先が無い。' || ok=1
+
+  # level with the upstream: none of the marks
+  git -C "$w" remote add origin "$TEST_HOME/remote.git"
+  git -C "$w" push -q -u origin topic 2>/dev/null
+  out="$(cd "$w" && $cmd | head -n 1)"
+  is "$out" "## topic...origin/topic" "level with the upstream" || ok=1
+
+  # two commits ahead, and an uncommitted file from the second line on
+  git -C "$w" commit -q --allow-empty -m two
+  git -C "$w" commit -q --allow-empty -m three
+  : > "$w/new.txt"
+  out="$(cd "$w" && $cmd)"
+  is "$out" "## topic...origin/topic [ahead 2]
+?? new.txt" "two commits ahead" || ok=1
+  has_in "$s33" '| `[ahead N]` がある | 未 push のコミットが N 件' || ok=1
+
+  # the branch is gone from the remote
+  git -C "$w" push -q origin :topic 2>/dev/null
+  git -C "$w" fetch -q --prune origin
+  out="$(cd "$w" && $cmd | head -n 1)"
+  is "$out" "## topic...origin/topic [gone]" "the upstream is gone" || ok=1
+  has_in "$s33" '| `[gone]` がある | 追跡先のブランチが、リモートから消えている。' || ok=1
+
+  # a detached HEAD
+  git -C "$w" checkout -q --detach
+  out="$(cd "$w" && $cmd | head -n 1)"
+  is "$out" "## HEAD (no branch)" "a detached HEAD" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Run ---
 
 echo "=== kaizen-suggest-next.md tests ==="
@@ -238,5 +418,10 @@ test_guard_sources
 test_deferral_is_not_rejection
 test_issue_source
 test_proposal_wording
+test_no_conversation
+test_other_projects
+test_reading_range
+test_guard_scope
+test_unpushed_commits
 
 print_results
