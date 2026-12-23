@@ -135,6 +135,23 @@ MSG
 # What the skill says
 # ============================================================
 
+# --- Every commit request starts the skill ---
+test_invoked_every_time() {
+  local test_name="start: the skill is invoked for every commit request, also when it is already loaded"
+  setup_test_env "$test_name"
+  local ok=0 fm intro
+
+  # The description decides whether it is invoked; the body is what is in the
+  # context when it was loaded earlier in the session. Both have to say it.
+  fm="$(awk 'NR > 1 && $0 == "---" { exit } NR > 1' "$SKILL")"
+  assert_output_contains "$fm" "every time, even when it is already loaded in this session." || ok=1
+  intro="$(section "$SKILL" 'kaizen-committing-project' | awk '/^## /{ exit } { print }')"
+  assert_output_contains "$intro" "**コミットの依頼のたびに、発動し直す**" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Test 1: the commit command names its paths ---
 test_commit_form() {
   local test_name="form: the examples commit with -- <paths>, and the message comes from stdin or a file"
@@ -911,6 +928,7 @@ test_git_merge_conflict() {
 }
 
 # --- Run all tests ---
+test_invoked_every_time
 test_commit_form
 test_stage_and_look
 test_reference_scan

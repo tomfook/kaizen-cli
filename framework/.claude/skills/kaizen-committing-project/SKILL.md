@@ -2,7 +2,8 @@
 name: kaizen-committing-project
 description: >-
   Applied when committing project code with git.
-  Must auto-activate on commit-related requests ("commit", "git commit", "/commit", "コミットして").
+  Must auto-activate on commit-related requests ("commit", "git commit", "/commit", "コミットして"),
+  every time, even when it is already loaded in this session.
   Ensures Conventional Commits messages, secret scanning, symlink-safe staging,
   registry sync before commit, and a commit that names its paths.
   Scope is the project's own repository; in knowledge/ it only syncs this
@@ -12,6 +13,8 @@ description: >-
 # kaizen-committing-project
 
 プロジェクト内コードを git commit するときに毎回チェックすべき項目。
+
+**コミットの依頼のたびに、発動し直す**（Skill ツール）。同じセッションで読み込み済みでも、覚えている内容で済ませない — 確認の飛ばしは、発動し直さなかった回に集まっていた。読み込み済みのときに発動し直しても、本文は、ふつう二重には載らない。
 
 ## このSkillの範囲
 
