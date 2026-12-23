@@ -199,12 +199,7 @@ reflector / verifier は判定（通過/不通過）と反映先の候補を返�
 
 ### Step 6: kaizen-editing-knowledge Skill発動
 
-承認後、ファイル編集前に以下でSkillを発動すること:
-```xml
-<invoke name="Skill">
-<parameter name="skill">kaizen-editing-knowledge</parameter>
-</invoke>
-```
+承認後、ファイルを編集する前に、`kaizen-editing-knowledge` スキルを発動する（Skill ツール）。
 
 ### Step 7: ファイル反映
 

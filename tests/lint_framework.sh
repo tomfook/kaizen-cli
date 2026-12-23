@@ -34,6 +34,11 @@
 #                             through framework/bin/kaizen-knowledge-commit.sh.
 #                             (Prose that says not to use them is outside a fence, and a
 #                             `#` comment line inside a fence is not a command.)
+#   tool-call-markup          a tool call written out as markup (an opening `invoke`,
+#                             `parameter`, or `function_calls` tag) in any .md under
+#                             .claude/. Name the tool and the skill in prose: the
+#                             reader is a model, and markup in its instructions can be
+#                             copied into a reply as text, where nothing runs it.
 #   pipe-grep-q               in a script under bin/ (*.sh): a pipe into `grep -q`.
 #                             grep -q exits at the first match; when the writer has
 #                             not finished, it dies of SIGPIPE, and under pipefail the
@@ -309,6 +314,16 @@ while IFS= read -r file; do
     }
   ' "$file")
 done < <(find "$ROOT/.claude" -type f -name '*.md' | sort)
+
+# --- no tool call written out as markup ---
+
+while IFS= read -r hit; do
+  [ -n "$hit" ] || continue
+  file="${hit%%:*}"
+  rest="${hit#*:}"
+  err tool-call-markup "${file#"$ROOT"/}:${rest%%:*}" "tool call written as markup — name the tool in prose (e.g. \"with the Skill tool\")"
+done < <(find "$ROOT/.claude" -type f -name '*.md' \
+  -exec grep -HnE '<([a-z]+:)?(invoke|parameter)[[:space:]]+name=|<([a-z]+:)?function_calls>' {} + | sort)
 
 # --- no pipe into `grep -q` in a script ---
 
