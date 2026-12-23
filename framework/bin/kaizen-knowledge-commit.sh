@@ -34,8 +34,12 @@
 #      lines being committed. Existing broken references elsewhere do not
 #      block. Needs python3; without it the gate is skipped and says so.
 #   5. Commits with `git commit -- <paths>`, never without paths.
-#   6. Prints the commit message as recorded, the files of the commit, and
-#      what is still uncommitted.
+#   6. Prints the commit message as recorded, the files of the commit, what is
+#      still uncommitted, and the commits that are not pushed yet. The last list
+#      is there because other sessions commit here too: a push sends all of
+#      them, not only the commit just made. Nothing is fetched and nothing is
+#      pushed, so the list is as old as the last fetch or push. Where there is
+#      nothing to compare with, `unpushed=` says so — it never reads 0 then.
 #
 # Output: a [kaizen-knowledge-commit] block of key=value and `label: text`
 # lines. The gate's own output follows the block when it found something.
@@ -111,6 +115,30 @@ print_list() {
   if [ "$total" -gt "$LIST_LIMIT" ]; then
     echo "$label: ... ($((total - LIST_LIMIT)) more)"
   fi
+}
+
+# print_unpushed — `unpushed=<N> (…)` and one line per commit, newest first.
+print_unpushed() {
+  local branch upstream name log count
+  branch="$(git -C "$TOP" symbolic-ref -q HEAD)" || branch=""
+  if [ -z "$branch" ]; then
+    echo "unpushed=not counted (no branch is checked out: detached HEAD)"
+    return 0
+  fi
+  upstream="$(git -C "$TOP" for-each-ref --format='%(upstream)' "$branch" 2>/dev/null)" || upstream=""
+  if [ -z "$upstream" ]; then
+    echo "unpushed=not counted (no upstream: ${branch#refs/heads/} does not track a remote branch)"
+    return 0
+  fi
+  name="${upstream#refs/remotes/}"
+  if ! log="$(git -C "$TOP" log --format='%h %s' "$upstream..HEAD" -- 2>/dev/null)"; then
+    echo "unpushed=not counted (the upstream $name is not in this repository: it was removed, or never fetched)"
+    return 0
+  fi
+  count=0
+  if [ -n "$log" ]; then count="$(printf '%s\n' "$log" | wc -l | tr -d ' ')"; fi
+  echo "unpushed=$count (compared with $name as of the last fetch or push)"
+  print_list "unpushed" "$log"
 }
 
 # --- Arguments ---
@@ -318,4 +346,5 @@ if [ -n "$REMAINING" ]; then
 else
   echo "remaining=0"
 fi
+print_unpushed
 finish committed 0

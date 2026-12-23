@@ -42,7 +42,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --also docs --al
 - [ ] **行番号つきの参照**を探す: ファイル名で検索し、ヒットした行に `L123`・`:123` の形が無いかを見る。見つけたら、番号を直さず、見出し名での参照に書き換える（番号は次の編集でまたずれる）
 - [ ] 集約した節に含まれていた**キーワード**（手順名・設定値・規約名）でも検索する
 - [ ] ヒットした参照が、新しい場所（集約後の節）を指すように直したか？
-- [ ] **複数の項目を 1 つにまとめた・言い換えたなら、内容も照合したか？** 上の検索は参照しか見ない。`git diff --word-diff -- <file>` で、旧い文の列挙項目と、確度の表現（「未確定」「〜なら」「1 例だけ」）が新しい文に残ったかを見る（残すものの線引き: `.claude/skills/kaizen-reflect-learning/CRITERIA.md § 簡潔性の原則`）
+- [ ] **複数の項目を 1 つにまとめた・言い換えたなら、内容も照合したか？** 上の検索は参照しか見ない。`git diff --word-diff --word-diff-regex=. -- <file>`（knowledge/ なら `git -C knowledge diff …`。`--word-diff` だけでは、空白の無い日本語は行全体が旧と新で出る。UTF-8 のロケールで実行する）で、旧い文の列挙項目と、確度の表現（「未確定」「〜なら」「1 例だけ」）が新しい文に残ったかを見る（残すものの線引き: `.claude/skills/kaizen-reflect-learning/CRITERIA.md § 簡潔性の原則`）
 
 → なぜ: RATIONALE.md §1
 

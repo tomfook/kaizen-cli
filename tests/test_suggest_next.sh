@@ -42,7 +42,7 @@ after_template() {
 }
 
 # line_of <text> <fixed string> — the first line number the string is on, or 0
-line_of() { printf '%s\n' "$1" | grep -nF -- "$2" | head -n 1 | sed 's/:.*//' | grep . || echo 0; }
+line_of() { assert_one_line "$2" >&2 || { echo 0; return 0; }; printf '%s\n' "$1" | grep -nF -- "$2" | head -n 1 | sed 's/:.*//' | grep . || echo 0; }
 
 has_in() { assert_output_contains "$1" "$2" "${3:-should contain '$2'}"; }
 hasnt_in() { assert_output_not_contains "$1" "$2" "${3:-should not contain '$2'}"; }
@@ -194,7 +194,7 @@ test_deferral_is_not_rejection() {
 # --- Test 3: issues are an optional source, and "could not read" is not "none" ---
 test_issue_source() {
   local test_name="issues: an optional source, skipped with a note, never read as zero"
-  local ok=0 s1 row
+  local ok=0 s1 row nolimit
   s1="$(section 'Step 1: コンテキスト収集')"
 
   row="$(printf '%s\n' "$s1" | grep -F '| 課題トラッカーの issue' || true)"
@@ -202,18 +202,30 @@ test_issue_source() {
   has_in "$s1" "gh issue list --state open" || ok=1
   has_in "$s1" "その旨を 1 行で注記して先へ進む" || ok=1
   has_in "$s1" "読めなかったことを「issue は 0 件」と読まない" || ok=1
-  has_in "$s1" "切れている" "a list as long as its limit is a cut list" || ok=1
+  has_in "$s1" '- **一覧の件数が `--limit` の値（付けなければ 30）と同じなら、切れている**（open の一覧も、閉じた issue の検索も）' "a list as long as its limit is a cut list" || ok=1
+  # Not reporting a total is not enough: a list that was cut is asked again.
+  has_in "$s1" '件数は、同じコマンドに `--json number --jq length` を足して数える' || ok=1
+  has_in "$s1" "件数が上限より少なくなるまで引き直す。" || ok=1
+  has_in "$s1" "切れた一覧のまま「候補に関わるものは無い」と判断しない。" || ok=1
+  # Every example that lists issues has a limit of its own (the default is 30).
+  nolimit="$(grep -F 'gh issue list' "$CMD" | grep -vF -- '--limit' | grep -vF '| 課題トラッカーの issue' || true)"
+  if [ -n "$nolimit" ]; then
+    echo "  FAIL: an issue list without --limit: $nolimit"
+    ok=1
+  fi
+  has_in "$(cat "$KAIZEN_CLI_DIR/docs/DESIGN_PRINCIPLES.md")" "is asked again with a higher one" || ok=1
+  has_in "$(cat "$KAIZEN_CLI_DIR/docs/DESIGN_PRINCIPLES.ja.md")" "上限を上げて引き直す" || ok=1
   has_in "$s1" "同じ内容を新しい提案として作り直さず" || ok=1
   # A closed issue is a rejection only when it was closed as not planned.
   # The search asks for the reason. The value is one word: written with a
   # space and no quotes, GitHub answers zero, and gh exits 0.
-  has_in "$s1" "gh issue list --state closed --search '<語> reason:not_planned'" || ok=1
+  has_in "$s1" "gh issue list --state closed --limit 200 --search '<語> reason:not_planned'" || ok=1
   has_in "$s1" '下線でつないで `not_planned` と書く' || ok=1
   has_in "$s1" "語は 1 つずつ渡す" "two words in one search are an AND" || ok=1
   # A filter that does not work looks like "no such issue", so a zero is asked
   # again without it, and only then is the reason read one issue at a time.
   has_in "$s1" "**0 件を、そのまま「棄却の記録なし」と読まない**" || ok=1
-  has_in "$s1" '`reason:` を外してもう 1 回引き' || ok=1
+  has_in "$s1" '`reason:` を外してもう 1 回引き（`--limit` は付けたまま）' || ok=1
   has_in "$s1" "--jq .state_reason" || ok=1
   has_in "$s1" '`completed` は実施済みであり、棄却ではない' || ok=1
 

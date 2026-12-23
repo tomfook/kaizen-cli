@@ -39,6 +39,7 @@ expect_out() {
 expect_err() {
   local label="$1" want_rc="$2" sub="$3"
   shift 3
+  assert_one_line "$sub" || return 1
   run_es "$@"
   if [ "$ES_RC" -eq "$want_rc" ] && grep -qF -- "$sub" "$ES_ERR"; then
     return 0
@@ -52,6 +53,7 @@ expect_err() {
 expect_quiet() {
   local label="$1" sub="$2"
   shift 2
+  assert_one_line "$sub" || return 1
   run_es "$@"
   if [ "$ES_RC" -eq 0 ] && ! grep -qF -- "$sub" "$ES_ERR"; then
     return 0

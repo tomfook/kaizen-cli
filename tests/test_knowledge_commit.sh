@@ -532,6 +532,94 @@ test_gate_without_python() {
   teardown_test_env
 }
 
+# --- Test 12: the commits that are not pushed yet ---
+
+test_unpushed_commits() {
+  local test_name="unpushed: every commit ahead of the upstream is listed, and nothing to compare with is not zero"
+  setup_repo "$test_name"
+  local ok=0 branch other mine i
+  branch="$(git -C "$KN" symbolic-ref --short HEAD)"
+
+  # No upstream.
+  echo "a" >> "$REG/aws/S3.md"
+  run_kc "$P" -m "kaizen: no upstream" -- knowledge/aws/S3.md
+  assert_rc 0 || ok=1
+  has "unpushed=not counted (no upstream: $branch does not track a remote branch)" || ok=1
+  hasnt "unpushed=0" || ok=1
+
+  # Another session committed and did not push: its commit is in the list too.
+  git init -q --bare "$TEST_HOME/remote.git"
+  git -C "$KN" remote add origin "$TEST_HOME/remote.git"
+  git -C "$KN" push -q -u origin "$branch" 2>/dev/null
+  echo "theirs" >> "$REG/aws/OTHER.md"
+  git -C "$KN" commit -q -m "another session" -- default/aws/OTHER.md
+  other="$(git -C "$KN" rev-parse --short HEAD)"
+  echo "b" >> "$REG/aws/S3.md"
+  run_kc "$P" -m "kaizen: mine" -- knowledge/aws/S3.md
+  assert_rc 0 || ok=1
+  mine="$(git -C "$KN" rev-parse --short HEAD)"
+  has "unpushed=2 (compared with origin/$branch as of the last fetch or push)" || ok=1
+  has "unpushed: $mine kaizen: mine" || ok=1
+  has "unpushed: $other another session" || ok=1
+  hasnt "no upstream" || ok=1
+  hasnt "kaizen: no upstream" "a commit that was pushed is not in the list" || ok=1
+  assert_eq "$(printf '%s\n' "$KC_OUT" | tail -n 2 | head -n 1)" "status=committed" "status stays the last line of the block" || ok=1
+  assert_eq "$(git -C "$TEST_HOME/remote.git" rev-list --count "$branch")" "2" "nothing is pushed" || ok=1
+
+  # A long list is cut, and the count is not.
+  i=0
+  while [ "$i" -lt 20 ]; do git -C "$KN" commit -q --allow-empty -m "more $i"; i=$((i + 1)); done
+  echo "c" >> "$REG/aws/S3.md"
+  run_kc "$P" -m "kaizen: many" -- knowledge/aws/S3.md
+  has "unpushed=23 (" || ok=1
+  has "unpushed: ... (3 more)" || ok=1
+
+  # The upstream is configured, but its ref is gone.
+  git -C "$KN" update-ref -d "refs/remotes/origin/$branch"
+  echo "d" >> "$REG/aws/S3.md"
+  run_kc "$P" -m "kaizen: gone" -- knowledge/aws/S3.md
+  assert_rc 0 || ok=1
+  has "unpushed=not counted (the upstream origin/$branch is not in this repository" || ok=1
+
+  # No branch at all.
+  git -C "$KN" checkout -q --detach
+  echo "e" >> "$REG/aws/S3.md"
+  run_kc "$P" -m "kaizen: detached" -- knowledge/aws/S3.md
+  assert_rc 0 || ok=1
+  has "unpushed=not counted (no branch is checked out: detached HEAD)" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# --- Test 13: the number in a report is the one the script counted ---
+
+test_unpushed_is_reported() {
+  local test_name="unpushed: the commands that report a knowledge commit copy the value, and the documents say what it is"
+  setup_test_env "$test_name"
+  local ok=0 fw="$KAIZEN_CLI_DIR/framework/.claude" d="$KAIZEN_CLI_DIR/docs" f
+
+  f="$fw/skills/kaizen-editing-knowledge/FILE_OPERATIONS.md"
+  assert_file_contains "$f" "**未 push の件数を報告に書くときは、この値を写す**" || ok=1
+  assert_file_contains "$f" "ほかのセッションのコミットも入る — push すれば、その全部が出ていく" || ok=1
+  assert_file_contains "$f" "最後に fetch か push をした時点との比較である" || ok=1
+  assert_file_contains "$f" "\`not counted (…)\` は 0 件ではない。" || ok=1
+  assert_file_contains "$f" "git -C knowledge log --oneline '@{u}..HEAD'" || ok=1
+  for f in skills/kaizen-reflect-learning/SKILL.md skills/kaizen-update-docs/SKILL.md commands/kaizen-audit-knowledge.md; do
+    assert_file_matches "$fw/$f" '`unpushed=` の値（.*未 push のコミット。ほかのセッションのものも入る）は、報告に写す' || ok=1
+    assert_file_contains "$fw/$f" '`not counted` は 0 件ではない' || ok=1
+  done
+  assert_file_contains "$fw/skills/kaizen-committing-project/SKILL.md" "未 push: <unpushed= の値>" || ok=1
+
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "it lists every commit that is not pushed yet, those of other sessions included" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "まだ push していないコミットを、ほかのセッションのものも含めて一覧にする" || ok=1
+  assert_file_contains "$d/QUICKSTART.md" '(`unpushed=`), including those of other sessions; it never pushes.' || ok=1
+  assert_file_contains "$d/QUICKSTART.ja.md" '（`unpushed=`）が、他のセッションのものも含めて出ます。push はしません。' || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Run all tests ---
 
 echo "=== kaizen-knowledge-commit.sh tests ==="
@@ -548,5 +636,7 @@ test_literal_paths
 test_gate_blocks
 test_gate_scope
 test_gate_without_python
+test_unpushed_commits
+test_unpushed_is_reported
 
 print_results

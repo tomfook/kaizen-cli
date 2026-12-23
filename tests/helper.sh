@@ -8,6 +8,7 @@
 #   - assert_file_exists / assert_file_not_exists
 #   - assert_file_contains (fixed string) / assert_file_matches (regex)
 #   - assert_output_contains / assert_output_not_contains
+#   - assert_one_line (for a helper of a test file that runs grep on a pattern itself)
 #   - record_result / print_results
 #   - SCRIPT_DIR, KAIZEN_CLI_DIR, PASS, FAIL, ERRORS
 
@@ -74,6 +75,18 @@ _assert_dump() {
   sed 's/^/    | /' <<<"$1"
 }
 
+# assert_one_line <pattern> — refuse a pattern with a newline in it. grep reads
+# such a pattern as one pattern per line and matches when any one of them does:
+# a recipe of three lines, checked as one string, passes with two of them broken.
+# An assertion that hands a pattern to grep calls this first.
+assert_one_line() {
+  case "$1" in
+    *$'\n'*)
+      echo "  FAIL: the pattern has a newline in it, and grep matches when any one of its lines does — pass one line at a time: '${1%%$'\n'*}' … $(_assert_where)"
+      return 1 ;;
+  esac
+}
+
 assert_file_exists() {
   local file="$1"
   local msg="${2:-File should exist: $file}"
@@ -93,6 +106,7 @@ assert_file_contains() {
   local file="$1"
   local pattern="$2"
   local msg="${3:-File $file should contain '$pattern'}"
+  assert_one_line "$pattern" || return 1
   if grep -qF -- "$pattern" "$file" 2>/dev/null; then
     return 0
   else
@@ -107,6 +121,7 @@ assert_file_matches() {
   local file="$1"
   local pattern="$2"
   local msg="${3:-File $file should match '$pattern'}"
+  assert_one_line "$pattern" || return 1
   if grep -q -- "$pattern" "$file" 2>/dev/null; then
     return 0
   else
@@ -130,6 +145,7 @@ assert_output_contains() {
   local output="$1"
   local pattern="$2"
   local msg="${3:-Output should contain '$pattern'}"
+  assert_one_line "$pattern" || return 1
   if grep -qF -- "$pattern" <<<"$output"; then
     return 0
   else
@@ -143,6 +159,7 @@ assert_output_not_contains() {
   local output="$1"
   local pattern="$2"
   local msg="${3:-Output should not contain '$pattern'}"
+  assert_one_line "$pattern" || return 1
   if grep -qF -- "$pattern" <<<"$output"; then
     echo "  FAIL: $msg $(_assert_where)"
     _assert_dump "$output"

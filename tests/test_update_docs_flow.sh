@@ -57,6 +57,7 @@ line_of() { printf '%s\n' "$1" | grep -nF -- "$2" | head -1 | cut -d: -f1; }
 # in_order <text> <first> <second> [message]
 in_order() {
   local a b
+  assert_one_line "$2" && assert_one_line "$3" || return 1
   a="$(line_of "$1" "$2")"
   b="$(line_of "$1" "$3")"
   if [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; then return 0; fi
