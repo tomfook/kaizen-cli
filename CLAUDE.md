@@ -67,6 +67,9 @@ Rules that prevent bugs or design violations. For design rationale, see [DESIGN_
 - **[docs/DESIGN_PRINCIPLES.md](./docs/DESIGN_PRINCIPLES.md)** — Architecture decisions and knowledge management patterns
 
 ### Knowledge Base
+
+`knowledge/` is the developer's own private knowledge (a symlink created by Kaizen-CLI) and is not part of this repository. Where it is missing, skip the references to `knowledge/` and the `/kaizen-*` commands.
+
 - **[knowledge/meta/INDEX.md](./knowledge/meta/INDEX.md)** — Find documents by what you want to do
 
 ### Kaizen-CLI Workflow
