@@ -890,6 +890,71 @@ test_reread_in_step4() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 6b: an item that is watched after a fix has a way out ---
+# Folding shortens an item and removes none. An item with a fix in it had no
+# "done": the only rule for removing an open item was "completed in this
+# session". What the count rests on is written, and what the text says about
+# finding a closed item again is run in a throwaway repository.
+test_close_watched_item() {
+  local test_name="NEXT_STEPS: a fix is written with the condition that closes the item, and only occasions where the problem could occur are counted"
+  setup_test_env "$test_name"
+  local ok=0 step2 close repo out sha d="$KAIZEN_CLI_DIR/docs" t="$KAIZEN_CLI_DIR/framework/templates"
+  step2="$(section 'Step 2: 作業履歴から更新候補を抽出')" || ok=1
+  close="$(section '手当てを入れた項目を閉じる' "$CASES")" || ok=1
+
+  assert_output_contains "$step2" '| **閉じる** | 手当てを入れ、効いたかを見ている項目のうち、閉じる条件に達したもの | `.claude/skills/kaizen-update-docs/CASES.md § 手当てを入れた項目を閉じる` を読み、' || ok=1
+  assert_output_contains "$(section 'Step 3: 更新提案を一括表示')" '閉じる項目: [項目（続けて n 回 / 条件 N 回） / なし]' "the count shows in the evidence" || ok=1
+  assert_output_contains "$close" '閉じる条件: <数える場面>で、続けて <N> 回問題なし' || ok=1
+  assert_output_contains "$close" '**N は、5 を既定にする**' || ok=1
+  assert_output_contains "$close" '**まれな問題では、N を増やす**' || ok=1
+  assert_output_contains "$close" '**数えるのは、その問題が起こりえた回だけである**' || ok=1
+  assert_output_contains "$close" '1 回でも起きたら、0 に戻す' || ok=1
+  assert_output_contains "$close" 'いま使っているモデルの回だけを数える。モデルが替わったら、数え直す' || ok=1
+  assert_output_contains "$close" '起きたかを確かめていない回は、問題の無かった回に数えない' || ok=1
+  assert_output_contains "$close" '項目ごとは消さない。済んだ部分を消し、残りだけにする' || ok=1
+  assert_output_contains "$close" '消した回は、節全体を読み返す' || ok=1
+  in_order "$close" '**1. 手当てを入れたら、閉じる条件も書く**' '**3. 条件に達したら、削除を提案する**' || ok=1
+  # A fold keeps the count: the order of the occasions cannot be read from totals.
+  assert_output_contains "$(section '観測を畳む' "$CASES")" '手当てのあとに続けて問題の無かった回数も書く' || ok=1
+
+  assert_file_contains "$t/ja/knowledge/meta/DOCUMENTATION_GUIDELINES.md" '閉じる条件（続けて何回問題が無ければ消すか）' || ok=1
+  assert_file_contains "$t/en/knowledge/meta/DOCUMENTATION_GUIDELINES.md" 'carries the condition that closes it' || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" '手当てを入れるときに閉じる条件を書く' || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" 'a fix is written down with the condition that closes the item' || ok=1
+  assert_file_contains "$d/QUICKSTART.ja.md" '手当てを入れて様子を見る項目には、閉じる条件' || ok=1
+  assert_file_contains "$d/QUICKSTART.md" 'An item that is watched after a fix carries the condition that closes it' || ok=1
+
+  # The two commands of the text find a deleted item by its title.
+  assert_output_contains "$close" "git log --format='%h %s' -S'<件名>' -- docs/NEXT_STEPS.md" || ok=1
+  assert_output_contains "$close" 'git show <1 行目のコミット>^:./docs/NEXT_STEPS.md' || ok=1
+  repo="$(mktemp -d)"
+  git -C "$repo" init -q
+  git -C "$repo" config user.email t@example.com
+  git -C "$repo" config user.name t
+  mkdir "$repo/docs"
+  printf '%s\n' '- **Item [A]**: one' '- **B**: b' > "$repo/docs/NEXT_STEPS.md"
+  git -C "$repo" add docs/NEXT_STEPS.md
+  git -C "$repo" commit -qm add
+  printf '%s\n' '- **Item [A]**: one two' '- **B**: b' > "$repo/docs/NEXT_STEPS.md"
+  git -C "$repo" commit -qm grow -- docs/NEXT_STEPS.md
+  printf '%s\n' '- **B**: b' > "$repo/docs/NEXT_STEPS.md"
+  git -C "$repo" commit -qm close -- docs/NEXT_STEPS.md
+  printf '%s\n' '- **B**: b2' > "$repo/docs/NEXT_STEPS.md"
+  git -C "$repo" commit -qm later -- docs/NEXT_STEPS.md
+  run_in "$repo" git log --format='%h %s' -S'Item [A]' -- docs/NEXT_STEPS.md
+  sha="${OUT%% *}"
+  [ "$(printf '%s\n' "$OUT" | sed -n '1s/^[^ ]* //p')" = "close" ] || { echo "  FAIL: the first line should be the commit that deleted the item: $OUT"; ok=1; }
+  run_in "$repo" git show "$sha^:./docs/NEXT_STEPS.md"
+  has '- **Item [A]**: one two' "the parent has the last text of the item" || ok=1
+  run_in "$repo" git log --format='%h %s' -S'No such item' -- docs/NEXT_STEPS.md
+  rc_is 0 || ok=1
+  [ -z "$OUT" ] || { echo "  FAIL: a title that was never there should print nothing: $OUT"; ok=1; }
+  rm -rf "$repo"
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Test 14b: a list with one item per line is read back by the item ---
 # The whole list was asked for after every fix of one word in it. With a list of
 # tens of kilobytes the rule was not followed, and the report had to say so each
@@ -1638,6 +1703,7 @@ test_commit_request
 test_noninteractive
 test_step4_follows_range
 test_next_steps_observations
+test_close_watched_item
 test_fold_git_claims
 test_commit_step
 test_two_way_link
