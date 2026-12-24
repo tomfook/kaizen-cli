@@ -67,7 +67,7 @@ source ~/.bashrc   # または: source ~/.zshrc
 
 > **いつ `--force` を実行すべき？** `git pull` で kaizen-cli を更新するたびに実行してください。繰り返し実行しても安全です。
 
-> **既存プロジェクトに新コマンドを反映するには？** コマンド・スキル・エージェントはプロジェクトごとに個別の symlink で届くため、`git pull` で増えた項目は既存プロジェクトには自動では届きません。プロジェクトで `/kaizen-init-project` をもう一度実行してください。初期化済み（`knowledge/` と `docs/PROJECT_SUMMARY.md` の両方がある）なら、質問をせずに、リンクの同期だけを行います。シェルから同期する場合は、プロジェクトのディレクトリで次を実行します:
+> **既存プロジェクトに新コマンドを反映するには？** コマンド・スキル・エージェントはプロジェクトごとに個別の symlink で届くため、`git pull` で増えた項目は既存プロジェクトには自動では届きません。プロジェクトで `/kaizen-init-project` をもう一度実行してください。初期化済み（`knowledge/` と `docs/PROJECT_SUMMARY.md` の両方がある）なら、質問をせずにリンクを同期し、ほかは変更しません。シェルから同期する場合は、プロジェクトのディレクトリで次を実行します:
 >
 > ```bash
 > bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" sync-links
@@ -78,6 +78,14 @@ source ~/.bashrc   # または: source ~/.zshrc
 > **プロジェクトのリンクが古いことに気づくには？** `/kaizen-suggest-next` と `/kaizen-audit-knowledge` が最初にリンクを確認し、欠落・宙吊りの項目と同期コマンドを表示します。手動で確認する場合は `kaizen-init.sh check-links` を実行してください（終了コード `0` = 同期済み、`1` = 差分あり）。
 
 > **更新後に `/kaizen-reflect-learning` や `/kaizen-update-docs` が見つからない。** この 2 つは、単一のコマンドファイルから、スキルディレクトリへ移りました。必要なところだけを読めるようにするためです。`/kaizen-reflect-learning` では、2 つのサブエージェントが、メインのフローを読まずに判定基準だけを読みます。`/kaizen-update-docs` では、一部の回にだけ要る節を、条件が成立したときだけ開きます。移行前にリンクしたプロジェクトには旧ファイルへのリンクが残っていて、その先はもうありません。各プロジェクトで `/kaizen-init-project` か上の `sync-links` を実行し、新しいセッションを開始してください。古いリンクを外し、新しいリンクを追加します。実行の仕方は変わりません。コマンドを自分のコピーに差し替えていた場合（`.claude/commands/kaizen-<名前>.md` がリンクでなくファイル）、`sync-links` はそのコピーを残しますが、実行されるのはコピーではなくなります。Claude Code は、同名のコマンドよりスキルを優先するためです。変更した内容はスキルディレクトリ（`.claude/skills/kaizen-<名前>/`）のコピーへ移し、古いファイルは削除してください。
+
+> **プロジェクトを clone した人の手元に `knowledge/` が無い。既存のプロジェクトでは何を直す？** 新しいプロジェクトでは、`CLAUDE.md` と `docs/LEARNINGS.md` に説明が入ります。テンプレートの変更は、既にあるファイルには届きません。`CLAUDE.md` の「ナレッジベース」の節に、次を手で足してください:
+>
+> ```markdown
+> `knowledge/` は、開発者の手元にある私有のナレッジ（[Kaizen-CLI](https://github.com/tomfook/kaizen-cli) が張る symlink）で、このリポジトリには含まれない。無い環境では、`knowledge/` への参照と `/kaizen-*` は飛ばしてよい。
+> ```
+>
+> 初期化済みのプロジェクトで `/kaizen-init-project` を実行すると、`.gitignore` で除外されていないリンクも報告します（ファイルは変えません）。足りない行を追記するには、プロジェクトのディレクトリで `bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" add-ignore` を実行してください。
 
 > **新しい `knowledge/projects/learnings/` ディレクトリはどうなる？** アップグレード後、各登録プロジェクトで `/kaizen-update-docs` を初回実行した時に自動生成されます。手動操作は不要 — 既存の `docs/LEARNINGS.md` は次回以降の `/kaizen-audit-knowledge` クロスプロジェクトパスへの入力になります。
 
@@ -122,6 +130,8 @@ Claude Code 内で:
 
 > **`CLAUDE.md` が既にある場合**、足りない節の追記・上書き・スキップから選びます。節がすべて揃っていれば、質問は出ず、ファイルはそのまま残ります。
 
+> **リンクが git のコミットに入る状態の場合**、`.gitignore` に足りない行が示され、追記してよいかを聞かれます。`knowledge/` と `kaizen-*` のリンクは、手元のパスを持ち、私有のナレッジを指すので、プロジェクトのリポジトリには入れません。
+
 完了すると、以下が作成されます:
 
 ```
@@ -135,6 +145,8 @@ my-python-project/
 ```
 
 `knowledge/` が共有ディレクトリへのsymlinkになっていることがポイントです。他のプロジェクトで蓄積された知識が、ここからすぐに参照できます。
+
+プロジェクトを clone した人の手元には、`knowledge/` はありません。生成される `CLAUDE.md` と `docs/LEARNINGS.md` には、その説明が入っています。自分で書く文書やコードのコメントでは、要点をその場に書き、`knowledge/` への参照は補足にしてください。
 
 ---
 

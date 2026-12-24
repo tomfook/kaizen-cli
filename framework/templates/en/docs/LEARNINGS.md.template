@@ -4,6 +4,8 @@ Project-specific lessons. Record failures, constraints, and pitfalls discovered 
 
 > **Distribution criteria**: If a lesson is a general pattern applicable across projects, promote it to `knowledge/` using `/kaizen-reflect-learning`. Keep only project-specific lessons here.
 
+> **`knowledge/` is not in this repository**: it is the developer's own private knowledge. A "Promoted" line points there; the lesson itself is in the entry.
+
 ## Inventory Log
 
 Written by `/kaizen-update-docs`: one line per day an inventory was made, newest first, three days at most. A promotion candidate that has no entry (one that comes from auto memory, for example) is also placed here. The format is under "Markers" below.

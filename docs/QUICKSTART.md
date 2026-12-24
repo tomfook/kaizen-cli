@@ -67,7 +67,7 @@ source ~/.bashrc   # or: source ~/.zshrc
 
 > **When should you run `--force`?** Every time you update kaizen-cli with `git pull`. It is safe to run repeatedly.
 
-> **How do existing projects get new commands?** Commands, skills, and agents are linked into each project one by one, so a project does not pick up items added by `git pull` on its own. Run `/kaizen-init-project` again in the project: when the project is already initialized (`knowledge/` and `docs/PROJECT_SUMMARY.md` both exist), it asks nothing and only syncs the links. Or sync them from the shell, in the project directory:
+> **How do existing projects get new commands?** Commands, skills, and agents are linked into each project one by one, so a project does not pick up items added by `git pull` on its own. Run `/kaizen-init-project` again in the project: when the project is already initialized (`knowledge/` and `docs/PROJECT_SUMMARY.md` both exist), it asks nothing, syncs the links, and changes nothing else. Or sync them from the shell, in the project directory:
 >
 > ```bash
 > bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" sync-links
@@ -78,6 +78,14 @@ source ~/.bashrc   # or: source ~/.zshrc
 > **How do I know a project is out of sync?** `/kaizen-suggest-next` and `/kaizen-audit-knowledge` check the links first and show the missing or dangling items together with the sync command. To check by hand, run `kaizen-init.sh check-links` (exit code `0` = in sync, `1` = differences found).
 
 > **`/kaizen-reflect-learning` or `/kaizen-update-docs` is not found after an update.** Each of the two moved from a single command file to a skill directory, so that a part of it is read only where it is needed: the two subagents of `/kaizen-reflect-learning` read the judgment criteria without reading the main flow, and the sections of `/kaizen-update-docs` that only some runs need are opened only when their condition holds. A project linked before the move still has a link to the old file, and that link now points nowhere. Run `/kaizen-init-project` or `sync-links` (above) in each project and start a new session: it removes the old link and adds the new one. The way you run them is unchanged. If you had replaced a command with your own copy (`.claude/commands/kaizen-<name>.md` as a file, not a link), `sync-links` leaves the copy in place, but it is no longer what runs: Claude Code gives a skill precedence over a command of the same name. Move your changes into a copy of the skill directory (`.claude/skills/kaizen-<name>/`), then delete the old file.
+
+> **`knowledge/` is missing for people who clone my project. What should an existing project change?** New projects get an explanation in `CLAUDE.md` and `docs/LEARNINGS.md`; a template change does not reach files that already exist. Add this by hand to the "Knowledge Base" section of `CLAUDE.md`:
+>
+> ```markdown
+> `knowledge/` is the developer's own private knowledge (a symlink created by [Kaizen-CLI](https://github.com/tomfook/kaizen-cli)) and is not part of this repository. Where it is missing, skip the references to `knowledge/` and the `/kaizen-*` commands.
+> ```
+>
+> `/kaizen-init-project` in an initialized project also reports links that `.gitignore` does not cover, without changing the file. To append the missing lines, run `bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" add-ignore` in the project directory.
 
 > **What about the new `knowledge/projects/learnings/` directory?** It is created automatically the first time `/kaizen-update-docs` runs in any registered project after upgrade. No manual action needed — your existing `docs/LEARNINGS.md` files become input for `/kaizen-audit-knowledge`'s cross-project pass on the next run.
 
@@ -122,6 +130,8 @@ Answer a few questions:
 
 > **If the project already has a `CLAUDE.md`**, you choose between appending the missing sections, overwriting, and skipping. When the sections are all there, nothing is asked and the file is left as it is.
 
+> **If git would commit the links**, you are shown the lines missing from `.gitignore` and asked whether to append them. `knowledge/` and the `kaizen-*` links hold paths of your machine and point at your private knowledge, so they do not belong in the project's repository.
+
 Once complete, the following structure is created:
 
 ```
@@ -135,6 +145,8 @@ my-python-project/
 ```
 
 The key point is that `knowledge/` is a symlink to the shared directory. Knowledge accumulated in other projects is immediately accessible from here.
+
+Someone who clones your project does not get `knowledge/`. The generated `CLAUDE.md` and `docs/LEARNINGS.md` say so; in your own documents and code comments, write the point itself and add the reference to `knowledge/` as a supplement.
 
 ---
 

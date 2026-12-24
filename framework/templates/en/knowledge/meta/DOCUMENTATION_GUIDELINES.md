@@ -154,6 +154,11 @@ Put the path, the `§`, and the heading inside **one pair of backticks**. If onl
 
 **Rationale**: Relative paths (`../../../`) may break in symlink environments. Use project-root-relative paths.
 
+**A committed file has to make sense without `knowledge/`**: `knowledge/` is a private symlink and is not in the project's repository. Someone who cloned it, or Claude running elsewhere, cannot open what a reference points at.
+
+- In a project's `docs/`, `CLAUDE.md`, and code comments, write the point on the spot and add the reference as a supplement
+- Do not write only "read `knowledge/...` first": what has to be read is then missing for exactly the reader who needs it
+
 ### Checkable References
 
 A reference to a section can be correct when written and still break **without any error** when the target heading is renamed or merged. References written in the two formats above, and promotion markers (see "Learning Promotion Marker"), are checked by `kaizen-check-refs.py` down to the existence of the heading. Anything else is not checked.
@@ -331,7 +336,7 @@ When a project-specific lesson in `docs/LEARNINGS.md` is promoted to a cross-pro
 - **Promoted**: → knowledge/<path>.md § <section>
 ```
 
-**Placement**: Last bullet of the entry, after `- **Lesson**:`.
+**Placement**: Last bullet of the entry, after `- **Lesson**:`. Keep the body of the entry, or delete the whole entry; do not leave the marker alone (see "Reference Format": `knowledge/` is not in the repository).
 
 **Example**:
 
@@ -375,4 +380,4 @@ The "Inventory Log" section of `docs/LEARNINGS.md` keeps one line per day an inv
 
 ---
 
-**Last updated**: 2026-12-22
+**Last updated**: 2026-12-24

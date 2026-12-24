@@ -24,6 +24,9 @@
 - **[docs/LEARNINGS.md](./docs/LEARNINGS.md)** — プロジェクト固有の教訓（失敗、制約、落とし穴）
 
 ### ナレッジベース
+
+`knowledge/` は、開発者の手元にある私有のナレッジ（[Kaizen-CLI](https://github.com/tomfook/kaizen-cli) が張る symlink）で、このリポジトリには含まれない。無い環境では、`knowledge/` への参照と `/kaizen-*` は飛ばしてよい。コミットするファイル（文書、コードのコメント）から `knowledge/` を指すときは、要点をその場に書き、参照は補足にする。
+
 - **[knowledge/meta/INDEX.md](./knowledge/meta/INDEX.md)** — やりたいことからドキュメントを探す
 
 ### Kaizen-CLI ワークフロー
