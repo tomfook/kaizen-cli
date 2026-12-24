@@ -859,8 +859,8 @@ test_reread_in_step4() {
 
   # The report line is always written, and holds what was read against the count of the script.
   assert_output_contains "$step4" \
-    "最後の報告に 1 行で書く: \`読み返した節: rewritten <N> 件のうち、全文を読んだ <M> 件 — 読み返さなかった節: <ファイル § 見出し（理由）、… / なし>。差分を読んだファイル: other_changed <N> 件のうち <M> 件 — 読まなかったファイル: <ファイル（理由）、… / なし>。今回作った未追跡のファイル: <Read したファイル、… / なし>\`" || ok=1
-  assert_output_contains "$step4" "件数の差は、読まなかったものとして挙げた数と一致する" || ok=1
+    "最後の報告に 1 行で書く: \`読み返した節: rewritten <N> 件のうち、全文を読んだ <M> 件、項目だけを読んだ <K> 件（<ファイル § 見出し>、… / なし） — 読み返さなかった節: <ファイル § 見出し（理由）、… / なし>。差分を読んだファイル: other_changed <N> 件のうち <M> 件 — 読まなかったファイル: <ファイル（理由）、… / なし>。今回作った未追跡のファイル: <Read したファイル、… / なし>\`" || ok=1
+  assert_output_contains "$step4" "件数の差（\`rewritten\` は、\`<M>\` と \`<K>\` の両方を引く）は、読まなかったものとして挙げた数と一致する" || ok=1
   assert_output_contains "$step4" "\`rewritten\` の件数の代わりに \`一覧なし\` と書く" || ok=1
   # Every name the step and the checklist use is printed by the script.
   for k in "rewritten=" "rewritten: " "other_changed=" "other_changed: " "(before the first heading)" ": Read the file" "untracked=" "untracked: "; do
@@ -885,6 +885,82 @@ test_reread_in_step4() {
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "最後の報告には、一覧の件数のうち何件を全文で読んだかを書く。" || ok=1
   assert_file_contains "$d/QUICKSTART.md" '`読み返した節:` (sections read back)' || ok=1
   assert_file_contains "$d/QUICKSTART.ja.md" '`読み返した節:` の行' || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 14b: a list with one item per line is read back by the item ---
+# The whole list was asked for after every fix of one word in it. With a list of
+# tens of kilobytes the rule was not followed, and the report had to say so each
+# time. The exception rests on what git prints, so that is run here as well: the
+# whole new line of a rewritten item, and a deleted, moved or renamed item as a
+# "-" line with no "+" line of the same title in its hunk.
+test_reread_by_item() {
+  local test_name="Step 4: in a list with one item per line the rewritten items are read whole, and a deleted item asks for the whole section"
+  setup_test_env "$test_name"
+  local ok=0 step4 rule repo d="$KAIZEN_CLI_DIR/docs" ops
+  step4="$(section 'Step 4: 承認後に更新実行')"
+  rule="$(printf '%s\n' "$step4" | awk '/^- \*\*1 行 1 項目の一覧は/ { on = 1; print; next } on && !/^  / { exit } on { print }')"
+  ops="$(section 'Bash・スクリプトで書いたあとの Edit' "$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-editing-knowledge/FILE_OPERATIONS.md")"
+
+  assert_output_contains "$rule" "**1 行 1 項目の一覧は、書き換えた項目の全体を読めば、読み返したと数える**" || ok=1
+  # The conditions: what kind of list, what kind of edit, and what is left out.
+  assert_output_contains "$rule" "互いに独立した記録を 1 行に 1 つずつ書いた箇条書きだけの節" || ok=1
+  assert_output_contains "$rule" "どの書き換えも項目の中に収まった回" || ok=1
+  assert_output_contains "$rule" "**項目を消した・移した・件名を変えた回は、節全体を読む**" || ok=1
+  assert_output_contains "$rule" "同じハンクに同じ件名の \`+\` の行が無いもの" || ok=1
+  assert_output_contains "$rule" "手順・規則の箇条書き（項目が互いを前提にしている）、表、下位の箇条書きや段落のある節には使わない" || ok=1
+  assert_output_contains "$rule" "git の管理外の回にも使わない。迷ったら、節全体を読む" || ok=1
+  # How it is read, and what it does not show.
+  assert_output_contains "$rule" "\`git diff HEAD -U0 -- <file>\`" || ok=1
+  assert_output_contains "$rule" "途中で切れた出力は数えない" || ok=1
+  assert_output_contains "$rule" "旧い値を、下の「参照の確認」に \`--term\` で渡す" || ok=1
+  # The general rule names its one exception, and the report counts it apart.
+  assert_output_contains "$step4" "例外は、次の「1 行 1 項目の一覧」だけである" || ok=1
+  assert_output_contains "$step4" "項目だけで済ませた節は、\`<M>\` に入れない" || ok=1
+  # The editing skill points here and does not repeat the conditions.
+  assert_output_contains "$ops" "の「1 行 1 項目の一覧は、書き換えた項目の全体を読めば、読み返したと数える」" || ok=1
+  assert_output_not_contains "$ops" "同じハンク" "the conditions are written once, in Step 4" || ok=1
+
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "One kind of section is read by the item" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "a list of steps or rules is never read by the item" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "項目の単位で読んでよい節が 1 種類だけある" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "手順や規則の箇条書きは、項目が互いを前提にしているので、項目の単位では読まない" || ok=1
+  assert_file_contains "$d/QUICKSTART.md" "(in a list with one item per line, the rewritten items)" || ok=1
+  assert_file_contains "$d/QUICKSTART.ja.md" "（1 行 1 項目の一覧では、書き換えた項目を読み返し）" || ok=1
+
+  # What git prints for each kind of edit.
+  repo="$(mktemp -d)"
+  git -C "$repo" init -q
+  git -C "$repo" config user.email t@example.com
+  git -C "$repo" config user.name t
+  printf '## Open items\n\n- **A**: one. two old. three\n- **B**: see A\n- **C**: c\n- **D**: d\n' > "$repo/N.md"
+  git -C "$repo" add N.md
+  git -C "$repo" commit -qm base
+
+  # item_diff <expected rows, without the headers> <what>
+  item_diff() {
+    local got
+    got="$(git -C "$repo" diff HEAD -U0 -- N.md | sed -n '/^@@/,$p' | sed 's/^@@.*/@@/')"
+    [ "$got" = "$1" ] && return 0
+    echo "  FAIL: $2 — git diff HEAD -U0 prints:"
+    printf '%s\n' "$got" | sed 's/^/    | /'
+    return 1
+  }
+
+  printf '## Open items\n\n- **A**: one. two new. three\n- **B**: see A\n- **C**: c\n- **D**: d\n' > "$repo/N.md"
+  git -C "$repo" add N.md   # staged: a plain "git diff" would print nothing
+  item_diff $'@@\n-- **A**: one. two old. three\n+- **A**: one. two new. three' "a rewritten item, whole" || ok=1
+  printf '## Open items\n\n- **A**: one. two old. three\n- **B**: see A\n- **D**: d\n' > "$repo/N.md"
+  item_diff $'@@\n-- **C**: c' "a deleted item" || ok=1
+  printf '## Open items\n\n- **A**: one. two old. three\n- **B**: b\n- **D**: d\n' > "$repo/N.md"
+  item_diff $'@@\n-- **B**: see A\n-- **C**: c\n+- **B**: b' "a rewrite next to a deletion" || ok=1
+  printf '## Open items\n\n- **B**: see A\n- **C**: c\n- **D**: d\n- **A**: one. two old. three\n' > "$repo/N.md"
+  item_diff $'@@\n-- **A**: one. two old. three\n@@\n+- **A**: one. two old. three' "a moved item is in two hunks" || ok=1
+  printf '## Open items\n\n- **A**: one. two old. three\n- **B**: see A\n- **C2**: c\n- **D**: d\n' > "$repo/N.md"
+  item_diff $'@@\n-- **C**: c\n+- **C2**: c' "a renamed item has a + line, of another title" || ok=1
+  rm -rf "$repo"
 
   teardown_test_env
   record_result "$test_name" "$ok"
@@ -1572,6 +1648,7 @@ test_flow_order
 test_term_before_edit
 test_memory_rule_stays_read
 test_reread_in_step4
+test_reread_by_item
 test_record_point
 test_skipped_substitute
 test_reread_and_narrowed_scope
