@@ -44,7 +44,7 @@ description: >-
 |---------|------|
 | プロジェクト内コード（`docs/`、ソース、設定ファイル等） | **このスキル** |
 | `knowledge/`（`$KAIZEN_KNOWLEDGE_DIR` への symlink 配下） | kaizen コマンド（`/kaizen-reflect-learning`、`/kaizen-update-docs` 等）が自動コミット。手動コミットが必要な場合は `kaizen-knowledge-commit.sh` に編集したファイルを渡す（→ `kaizen-editing-knowledge/FILE_OPERATIONS.md` の「knowledge/ のコミット」）。このスキルが `knowledge/` に書くのは、下の「コミットの依頼が覆う範囲」にある同期だけである |
-| マージコミット（`git merge` が作るコミット。衝突を解消したあとの確定を含む） | **下のチェックリストと、メッセージの書式（type・body）は当てない**。チェックリストは、取り込まれるコミットを作るときに当てるものである。手順は `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § マージコミット` |
+| マージコミット（`git merge` が作るコミット。衝突を解消したあとの確定を含む） | **下のチェックリストと、メッセージの書式（type・body）は当てない**。チェックリストは、取り込まれるコミットを作るときに当てるものである。レジストリのずれだけは、マージのあとに見る。手順は `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § マージコミット` |
 
 **判定方法**: ステージ対象が `knowledge/` 配下のみなら、このスキルではなく上記の kaizen コマンドまたは `kaizen-knowledge-commit.sh` を案内する。
 
@@ -64,6 +64,7 @@ description: >-
 | push（プロジェクトと `knowledge/` の、どちらのリポジトリも） | 含まない |
 
 - 同期に確認を取らないのは、写しが、コミットを頼まれたファイルの複製だからである。ユーザーが新しく決めることは無く、書き換えた写しは `knowledge/` の履歴から戻せる。決めることがある場合（写しにしか無い文が消える、レジストリに無い id が増える）は、スクリプトが書き込む前に止まる
+- **頼まれたマージ（`git pull` を含む）も、同じ範囲で同期を含む**: 取り込んだ結果、写しが古くなった回に、マージのあとで同期する（手順は `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § マージコミット`）。理由も、止まる場合も、コミットの回と同じである。コミットの依頼は、マージを含まない
 - ユーザーが `knowledge/` に触らないよう求めた回は、同期しない。写しが古いままであることを、報告に書く
 
 ---
@@ -111,7 +112,7 @@ description: >-
   - **省けるのは 1 つの場合だけ**: `/kaizen-update-docs` の Step 4 でこの確認を済ませ、そのあと作業ツリーを編集していない（`docs/` もソースも、1 ファイルも）回。Step 4 のあとに 1 か所でも直したなら、ここで実行する
   - `fired=` に方向（`d1`〜`d7`）が出たら、ヒットを分類してから直す。分類の規則は `.claude/skills/kaizen-update-docs/REF_CHECK.md § 参照チェックの読み方`（張り替える行と据え置く行、MISS の読み方）
   - **`fired=none` を読む前に、`refs_total=` を見る**: その行の `scanned N file(s)` が、今回編集した `docs/` 配下と `CLAUDE.md` の数と合っているか。`refs_total=` の行が無い回と、`d4=not-run`・`changed=0` の回は「問題なし」ではなく、参照を判定していない。数が足りないなら、同じセッションでコミット済みの編集が範囲の外にある（`--base <セッションを始めたときのコミット>` を足す）
-  - **`rewritten:` と `other_changed:` の行を読む**（ヒットではないので、`fired=none` の回にも出る）: `rewritten:` は既存の行を書き換えた節で、コミットの前に節全体を読み返す。`other_changed:` は、差分を読むファイルである（`untracked:` は、今回作ったものだけを Read する）。全文を読んだと数える条件と、長い節の読み方は `.claude/skills/kaizen-update-docs/SKILL.md § Step 4: 承認後に更新実行` の「節を書き換えたら、節全体を読み返す（必須）」。コミットの報告に、そこにある `読み返した節:` の 1 行を書く
+  - **`rewritten:` と `other_changed:` の行を読む**（ヒットではないので、`fired=none` の回にも出る）: `rewritten:` は既存の行を書き換えた節で、コミットの前に節全体を読み返す。`other_changed:` は、差分を読むファイルである（`untracked:` は、今回作ったものだけを Read する）。全文を読んだと数える条件と、長い節の読み方は `.claude/skills/kaizen-update-docs/SKILL.md § Step 4: 承認後に更新実行` の「節を書き換えたら、節全体を読み返す（必須）」。コミットの報告に、そこにある `読み返した節:` の 1 行を書く。**書き換えた節が 0 件の回も書く**（`rewritten 0 件`。行の無い報告は、読み返さなかった回と見分けられない）
   - 参照を判定するのは、`docs/` 配下と `CLAUDE.md` に書いたものだけである。それ以外の `.md` は、参照する側として検索されるが、そこに書いた参照が実在するかは判定されない（自分で開いて確かめる）
   - **既存の記述を訂正・撤回・限定した変更**なら、`--term <旧い記述の語>` を足す（複数可）。渡すのは、消した側の値・名前である。文を 1 行も消していなくても、新しく書いた記述が既存の記述を否定していれば当たる（「〜は誤りだった」「実は〜だった」と書いた回）
   - 走査するのは Markdown だけである。ソースコードのコメントや設定ファイルが旧い名前を指していないかは、下の表の `grep` で確かめる
@@ -136,7 +137,7 @@ description: >-
   | `git rm --cached` で追跡を外した。同じファイルに、自分のものでない未コミットの変更がある | `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § ステージした版と作業ツリーの版が違うファイル` |
   | 1 回の作業を、複数のコミットに分けたい | `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § コミットを分ける` |
   | どのブランチにコミットするかが決まっていない（既定のブランチに直接コミットしてよいか） | `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § ブランチ` |
-  | マージコミットを作る（`git merge`。衝突を解消したあとの確定を含む） | `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § マージコミット` |
+  | マージする（`git merge`・`git pull`。衝突を解消したあとの確定を含む） | `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § マージコミット` |
 
 ---
 
@@ -208,7 +209,7 @@ description: >-
 
 コミットの範囲は、同コマンドの Step 3 で承認されている（`.claude/skills/kaizen-update-docs/SKILL.md § Step 3: 更新提案を一括表示` の「この承認に含まれる実行範囲」）。ここで決め直さない。
 
-- ステージするのは、Step 3 に列挙したファイルだけ。ほかの未コミットの変更が見えても、足さない
+- ステージするのは、Step 3 に列挙したファイルと、選ばれた別枠の項目の「コミットに加わるファイル」だけ。ほかの未コミットの変更が見えても、足さない
 - コミットの分け方は、Step 3 で決めたとおりにする
 - 「コミットは見送り」が選ばれた回は、コミットしない
 

@@ -1096,6 +1096,8 @@ test_command_step() {
   # A commit asked for directly does not go through Step 4: the checklist carries the re-read itself.
   item="$(bash "$EXTRACT" "$COMMITTING" 'コミット前チェックリスト')" || ok=1
   assert_output_contains "$item" "**\`rewritten:\` と \`other_changed:\` の行を読む**（ヒットではないので、\`fired=none\` の回にも出る）" || ok=1
+  # The line is written by a commit that rewrote no section, too: the reader of the checklist does not open Step 4 (#143).
+  assert_output_contains "$item" "**書き換えた節が 0 件の回も書く**" || ok=1
   assert_output_contains "$item" "\`.claude/skills/kaizen-update-docs/SKILL.md § Step 4: 承認後に更新実行\` の「節を書き換えたら、節全体を読み返す（必須）」" || ok=1
   assert_output_contains "$item" "コミットの報告に、そこにある \`読み返した節:\` の 1 行を書く" || ok=1
   assert_file_contains "$COMMITTING" "走査するのは Markdown だけである" \

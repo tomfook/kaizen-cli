@@ -93,7 +93,7 @@ test_scope_in_template() {
     "- **更新（Step 4）**: 上の提案（別枠の項目を除く）と、作業中に出た残件の \`docs/NEXT_STEPS.md\` への起票" \
     "- **レジストリ同期（Step 5〜6）**: [あり — 自分のプロジェクトのミラーと INDEX を、\`knowledge/\` のリポジトリにコミットする / なし（理由: " \
     "- **プロジェクト内のコミット（Step 7）**: [あり — ファイル名を列挙、N コミット / なし（理由: git の管理外、変更なし）]" \
-    "- **含まないもの**: push（どのリポジトリにも行わない）、別枠の項目、上に列挙していないファイルのコミット" \
+    "- **含まないもの**: push（どのリポジトリにも行わない）、選ばれなかった別枠の項目、上にも、選ばれた項目の「コミットに加わるファイル」にも無いファイルのコミット" \
     "- **省く Step**: [なし / Step N（理由）]"; do
     assert_output_contains "$tpl" "$item" "the range should have the line '$item'" || ok=1
   done
@@ -120,8 +120,10 @@ test_separate_items_in_template() {
   tpl="$(template)"
 
   assert_output_contains "$tpl" "### 別枠の項目（「はい」に含めない。無ければ「なし」と書く）" || ok=1
-  assert_output_contains "$tpl" "| 記号 | 項目 | 別枠にした理由 | 選ばれなかったときの行き先 |" || ok=1
-  assert_output_contains "$tpl" "| A | memory の削除: [ファイル名] | 消すと戻せない | memory を残す |" || ok=1
+  assert_output_contains "$tpl" "| 記号 | 項目 | 別枠にした理由 | 選ぶとコミットに加わるファイル | 選ばれなかったときの行き先 |" || ok=1
+  assert_output_contains "$tpl" "| A | memory の削除: [ファイル名] | 消すと戻せない | なし（git の管理外） | memory を残す |" || ok=1
+  # A chosen item can add files to the commit: they are named before the answer (#143).
+  assert_output_contains "$tpl" "| [ファイル名を列挙 / なし（下に列挙済み）] | \`docs/NEXT_STEPS.md\` に起票（既定）" || ok=1
   assert_output_contains "$tpl" \
     "| \`docs/NEXT_STEPS.md\` に起票（既定） / 記録せずに破棄 |" "filing is the default destination" || ok=1
 
@@ -151,6 +153,7 @@ test_scope_rules() {
     "- **覆うのは「この承認に含まれる実行範囲」に書いたものだけ**" \
     "- **コミットの依頼は、この承認の代わりにならない**" \
     "- **コミットするファイルは、名前で列挙する**" \
+    "- **別枠の項目を選ぶと増えるファイルは、その項目の行に書く**" \
     "- **コミットを分けるなら、ここで決める**（Step 4 の編集を始める前）" \
     "- **memory の削除は「はい」に含めない**" \
     "- **件数の多い機械的な書き換えと、今回の作業から直接は出てこない更新は、別枠の項目にする**" \
@@ -164,6 +167,7 @@ test_scope_rules() {
   assert_output_contains "$rules" "コミットを範囲に入れた回は、「はい（コミットは見送り）」の選択肢を必ず並べる" \
     "a commit is in the range only next to the answer that leaves it out" || ok=1
   assert_output_contains "$rules" "提案を書く前に \`git status --short\` で確かめる。列挙しなかった未コミットの変更は、コミットしない" || ok=1
+  assert_output_contains "$rules" "記号を挙げた承認は、その列のファイルのコミットも覆う（「コミットは見送り」の回を除く）。どの列挙にも無いファイルを変更することになったら、コミットの前にユーザーに確認する。" || ok=1
   assert_output_contains "$rules" "同じファイルが 2 つの意図に現れたら、分けずに 1 コミットにし、メッセージに両方を書く" || ok=1
   assert_output_contains "$rules" "コミットが 1 件も無いリポジトリ（\`git log --oneline -1\` が何も返さない）でも、1 コミットにする" || ok=1
   assert_output_contains "$rules" "memory は git の管理外にあり、消すと戻せない。" || ok=1
@@ -425,7 +429,7 @@ test_commit_step() {
   assert_output_contains "$step7" "順序は、更新 → レジストリ同期 → コミットである。" || ok=1
   assert_output_contains "$step7" "1. \`kaizen-committing-project\` スキルを発動する（Skill ツール）。" || ok=1
   assert_output_contains "$step7" "チェックリストを、覚えている内容で済ませない" || ok=1
-  assert_output_contains "$step7" "\`git add\` するのは、Step 3 に列挙したファイルだけである。" || ok=1
+  assert_output_contains "$step7" "\`git add\` するのは、Step 3 に列挙したファイルと、選ばれた別枠の項目の「コミットに加わるファイル」だけである。" || ok=1
   assert_output_contains "$step7" "ほかの未コミットの変更が見えても、足さない（足すなら、ユーザーに確認する）" || ok=1
   assert_output_contains "$step7" "コミットの分け方は、Step 3 で決めたとおりにする。ここで分け直さない" || ok=1
   assert_output_contains "$step7" \
@@ -473,7 +477,7 @@ test_two_way_link() {
 
   assert_file_contains "$COMMITTING" "### \`/kaizen-update-docs\` の Step 7 から来たとき" || ok=1
   assert_file_contains "$COMMITTING" "ここで決め直さない。" || ok=1
-  assert_file_contains "$COMMITTING" "- ステージするのは、Step 3 に列挙したファイルだけ。ほかの未コミットの変更が見えても、足さない" || ok=1
+  assert_file_contains "$COMMITTING" "- ステージするのは、Step 3 に列挙したファイルと、選ばれた別枠の項目の「コミットに加わるファイル」だけ。ほかの未コミットの変更が見えても、足さない" || ok=1
   assert_file_contains "$COMMITTING" "- コミットの分け方は、Step 3 で決めたとおりにする" || ok=1
   assert_file_contains "$COMMITTING" "- 「コミットは見送り」が選ばれた回は、コミットしない" || ok=1
   assert_file_contains "$COMMITTING" \
@@ -1472,7 +1476,7 @@ test_claude_md_rules_review() {
   assert_output_contains "$tpl" '**現在のサイズ**: XXX行 / XXXバイト、判定 [ok / consider by … / over by …]' || ok=1
   assert_output_contains "$tpl" '- **`CLAUDE.md` の見直し**: [規則 N 件: 縮める N / 外す N / 残す N。' || ok=1
   apart="$(awk '/^### 別枠の項目/ { on = 1; next } /^### / { on = 0 } on' <<<"$tpl")"
-  assert_output_contains "$apart" '`CLAUDE.md` の規則を外す: [規則（無くなった前提）] | 外すと、次のセッションから効かなくなる | 規則を残す |' || ok=1
+  assert_output_contains "$apart" '`CLAUDE.md` の規則を外す: [規則（無くなった前提）] | 外すと、次のセッションから効かなくなる | `CLAUDE.md` | 規則を残す |' || ok=1
   assert_output_contains "$step3" '**`CLAUDE.md` の規則を外すことも「はい」に含めない**' || ok=1
 
   # The marks are written out in the command, and are those of the script and
