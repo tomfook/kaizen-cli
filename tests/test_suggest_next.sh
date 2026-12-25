@@ -202,11 +202,11 @@ test_issue_source() {
   has_in "$s1" "gh issue list --state open" || ok=1
   has_in "$s1" "その旨を 1 行で注記して先へ進む" || ok=1
   has_in "$s1" "読めなかったことを「issue は 0 件」と読まない" || ok=1
-  has_in "$s1" '- **一覧の件数が `--limit` の値（付けなければ 30）と同じなら、切れている**（open の一覧も、閉じた issue の検索も）' "a list as long as its limit is a cut list" || ok=1
+  has_in "$s1" '**一覧の件数が `--limit` の値（付けなければ 30）と同じなら、切れている**' "a list as long as its limit is a cut list" || ok=1
   # Not reporting a total is not enough: a list that was cut is asked again.
   has_in "$s1" '件数は、同じコマンドに `--json number --jq length` を足して数える' || ok=1
   has_in "$s1" "件数が上限より少なくなるまで引き直す。" || ok=1
-  has_in "$s1" "切れた一覧のまま「候補に関わるものは無い」と判断しない。" || ok=1
+  has_in "$s1" "切れた一覧のまま「候補に関わるものは無い」と判断しない（open も、閉じた issue も）。" || ok=1
   # Every example that lists issues has a limit of its own (the default is 30).
   nolimit="$(grep -F 'gh issue list' "$CMD" | grep -vF -- '--limit' | grep -vF '| 課題トラッカーの issue' || true)"
   if [ -n "$nolimit" ]; then
@@ -216,20 +216,64 @@ test_issue_source() {
   has_in "$(cat "$KAIZEN_CLI_DIR/docs/DESIGN_PRINCIPLES.md")" "is asked again with a higher one" || ok=1
   has_in "$(cat "$KAIZEN_CLI_DIR/docs/DESIGN_PRINCIPLES.ja.md")" "上限を上げて引き直す" || ok=1
   has_in "$s1" "同じ内容を新しい提案として作り直さず" || ok=1
-  # A closed issue is a rejection only when it was closed as not planned.
-  # The search asks for the reason. The value is one word: written with a
-  # space and no quotes, GitHub answers zero, and gh exits 0.
-  has_in "$s1" "gh issue list --state closed --limit 200 --search '<語> reason:not_planned'" || ok=1
-  has_in "$s1" '下線でつないで `not_planned` と書く' || ok=1
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 3b: closed issues come with the reason they were closed, in one call ---
+# Filtering by the reason answered zero without an error when the value was
+# misspelled, and reading the reason one issue at a time was skipped. The call
+# lists every closed issue with its reason instead. gh is replaced by a script
+# that prints what it was given: what is checked is how the shell puts the
+# query together, and that nothing is searched without a repository name.
+test_closed_issues() {
+  local test_name="closed issues: one call lists the reasons, the query is put together as written, and no name means no search"
+  local ok=0 s1 cmd out row
+  setup_test_env "$test_name"
+  s1="$(section 'Step 1: コンテキスト収集')"
+
+  cmd="$(printf '%s\n' "$s1" | awk '/^  R=\$\(gh repo view/ { inside = 1 } inside && /^  ```/ { exit } inside { print }')"
+  if [ -z "$cmd" ]; then
+    echo "  FAIL: the call for closed issues is not in Step 1"; ok=1
+  fi
+  has_in "$cmd" '\(.number) \(.state_reason) \(.title)' "each row should carry the reason" || ok=1
+  has_in "$cmd" 'total=\(.total_count) rows=\(.items|length) incomplete=\(.incomplete_results)' || ok=1
+  hasnt_in "$cmd" "reason:" "the call should not filter by the reason" || ok=1
+  hasnt_in "$(cat "$CMD")" "gh issue list --state closed" "the older search should be gone" || ok=1
+
+  mkdir -p "$TEST_HOME/fake"
+  cat > "$TEST_HOME/fake/gh" <<'EOF'
+#!/bin/bash
+if [ "$1" = repo ]; then
+  [ -z "${NO_REPO:-}" ] || exit 1
+  echo "owner/name"
+  exit 0
+fi
+for arg in "$@"; do printf '[%s]\n' "$arg"; done
+EOF
+  chmod +x "$TEST_HOME/fake/gh"
+  cmd="${cmd//<語>/a \$HOME word}"
+  out="$(PATH="$TEST_HOME/fake:$PATH" bash -c "$cmd")"
+  has_in "$out" '[q=repo:owner/name is:issue is:closed a $HOME word]' "the query is one argument, and the word is not expanded" || ok=1
+  has_in "$out" '[per_page=100]' || ok=1
+  has_in "$out" '[GET]' "fields without a method would make it a POST" || ok=1
+  out="$(NO_REPO=1 PATH="$TEST_HOME/fake:$PATH" bash -c "$cmd" || true)"
+  is "$out" "" "no repository name, no search" || ok=1
+
   has_in "$s1" "語は 1 つずつ渡す" "two words in one search are an AND" || ok=1
-  # A filter that does not work looks like "no such issue", so a zero is asked
-  # again without it, and only then is the reason read one issue at a time.
-  has_in "$s1" "**0 件を、そのまま「棄却の記録なし」と読まない**" || ok=1
-  has_in "$s1" '`reason:` を外してもう 1 回引き（`--limit` は付けたまま）' || ok=1
-  has_in "$s1" "--jq .state_reason" || ok=1
-  has_in "$s1" '`completed` は実施済みであり、棄却ではない' || ok=1
+  # A closed issue is a rejection only when it was closed as not planned.
+  row="$(printf '%s\n' "$s1" | grep -F '| `not_planned` |' || true)"
+  has_in "$row" "棄却の記録になりうるのは、これだけである" || ok=1
+  row="$(printf '%s\n' "$s1" | grep -F '| `completed` |' || true)"
+  has_in "$row" "実施済みであり、棄却ではない" || ok=1
+  row="$(printf '%s\n' "$s1" | grep -F '| `duplicate` |' || true)"
+  has_in "$row" "重複先の issue で読む" || ok=1
+  has_in "$s1" '理由で絞り込む検索（`reason:`）に代えない' || ok=1
+  # A list that was cut, and a search that did not run, are not "none".
+  has_in "$s1" '**`rows=` が `total=` より少なければ、切れている**（1 回に出るのは 100 件まで）' || ok=1
+  has_in "$s1" '`total=` の行が出なければ、検索できていない（0 件ではない）' || ok=1
 
   record_result "$test_name" "$ok"
+  teardown_test_env
 }
 
 # --- Test 4: what a proposal may state ---
@@ -429,6 +473,7 @@ test_held_back_section
 test_guard_sources
 test_deferral_is_not_rejection
 test_issue_source
+test_closed_issues
 test_proposal_wording
 test_no_conversation
 test_other_projects
