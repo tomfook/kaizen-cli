@@ -13,10 +13,12 @@ says nothing about a rule that no test checks; this names such a rule.
                 [
                   ("the limit is gone", "framework/bin/x.sh", 'head -n 5', 'cat'),
                   ("a forbidden step is added", "docs/A.md", "## Next\\n", "## Next\\nPush it.\\n"),
+                  ("a file nobody names is added", "docs/B.md", "", "# B\\n"),
                 ]
 
               name, path from the repository root, old text, new text. The old
-              text must be in the file exactly once.
+              text must be in the file exactly once. An empty old text adds a new
+              file: nothing may be at that path yet.
 <test file>   The tests to run against each mutation, e.g. tests/test_x.sh.
 
 Each mutation gets its own copy of the working tree (tracked files and new ones
@@ -96,11 +98,19 @@ def inside(base, name):
 
 def mutated(base, item):
     name, path, old, new = item
+    if not old:  # a new file; its folder, too, must not lead out of the copy
+        target = base / path
+        if not new or os.path.lexists(str(target)):
+            die('%s: an empty old text adds a file, and %s' % (
+                name, 'there is already something at ' + path if new else 'the new text is empty'))
+        if base.resolve() not in target.resolve().parents:
+            die('%s: outside the repository: %s' % (name, path))
+        return target, new
     target = inside(base, path)
     if target is None:
         die('%s: no such file in the copy: %s' % (name, path))
     text = target.read_bytes().decode('utf-8')
-    count = text.count(old) if old else 0
+    count = text.count(old)
     if count != 1:
         die('%s: the old text is %d times in %s, not once: %r' % (name, count, path, old))
     if old == new:
@@ -159,6 +169,7 @@ def main(argv):
             try:
                 if n > 0:
                     target, text = mutated(copy, items[n - 1])
+                    target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_bytes(text.encode('utf-8'))
                 return [run_test(copy, test) for test in tests]
             finally:

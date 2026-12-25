@@ -74,6 +74,13 @@ test_verdicts() {
   has "MISSED       three" || ok=1
   has "MISSED       new" || ok=1
 
+  # An empty old text adds a file, also in a folder that is not there yet.
+  run_mc '[("stop", "stop", "", "x"), ("deep", "a/b/c.md", "", "x")]'
+  expect_rc 1 "new files" || ok=1
+  has "NOT JUDGED   stop" "the new file is in the copy" || ok=1
+  has "MISSED       deep — a/b/c.md" || ok=1
+  if [ -e "$REPO/stop" ] || [ -e "$REPO/a" ]; then echo "  FAIL: a new file was written to the repository"; ok=1; fi
+
   # A file deleted but not committed; a second test file, which sees the second line.
   rm "$REPO/new.md"
   printf 'x\n' > "$REPO/gone.md"
@@ -163,7 +170,13 @@ test_wrong_input() {
   expect_rc 2 "old text twice" || ok=1
   has "both: the old text is 2 times in x.sh" || ok=1
   run_mc '[("empty", "x.sh", "", "a")]'
-  expect_rc 2 "empty old text" || ok=1
+  expect_rc 2 "empty old text, and the file is there" || ok=1
+  has "empty: an empty old text adds a file, and there is already something at x.sh" || ok=1
+  run_mc '[("nothing", "new.sh", "", "")]'
+  expect_rc 2 "a new file without text" || ok=1
+  run_mc '[("out", "../new.sh", "", "a")]'
+  expect_rc 2 "a new file outside" || ok=1
+  has "out: outside the repository: ../new.sh" || ok=1
   run_mc '[("same", "x.sh", "echo first", "echo first")]'
   expect_rc 2 "nothing changes" || ok=1
   run_mc '[("path", "y.sh", "a", "b")]'

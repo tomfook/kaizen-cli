@@ -659,6 +659,58 @@ test_exit_codes_and_arguments() {
   teardown_test_env
 }
 
+# --- Test 13: a section that was not judged is in the exit code ---
+
+test_incomplete_exits_2() {
+  local test_name="check-knowledge: exit 2 and 'incomplete' when a section could not be judged"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" bin="$TEST_HOME/bin" out rc want stub mode
+
+  create_test_knowledge "$kn"
+  mkdir -p "$bin"
+  cp "$KAIZEN_CHECK" "$bin/"
+
+  # A stand-in for the reference check: missing, files it could not read (2), broken (5).
+  for stub in missing 2 5; do
+    rm -f "$bin/kaizen-check-refs.py"
+    [ "$stub" = missing ] || echo "raise SystemExit($stub)" > "$bin/kaizen-check-refs.py"
+    case "$stub" in
+      missing) want="kaizen-check-refs.py not found" ;;
+      2)       want="unreadable files" ;;
+      *)       want="kaizen-check-refs.py exited 5" ;;
+    esac
+    command -v python3 >/dev/null 2>&1 || want="python3 not found"
+    for mode in "" --links-only; do
+      rc=0; out=$(KAIZEN_KNOWLEDGE_DIR="$kn" bash "$bin/$(basename "$KAIZEN_CHECK")" $mode 2>&1) || rc=$?
+      [ "$rc" -eq 2 ] || { echo "  FAIL: reference check '$stub' $mode: exit $rc, expected 2"; ok=1; }
+      assert_output_contains "$(tail -n 1 <<<"$out")" "==== result: incomplete" "the last line says incomplete" || ok=1
+      assert_output_contains "$(tail -n 1 <<<"$out")" "$want" "the last line names the section" || ok=1
+    done
+  done
+
+  # git answers, except for one command: the section that needs it was not judged.
+  printf '# AUDIT_HISTORY\n\n## Log\n\n### %s — meta/\n' "$(days_ago 9)" > "$kn/meta/AUDIT_HISTORY.md"
+  git -C "$kn" init -q
+  git -C "$kn" add meta
+  commit_at "$kn" "$(days_ago 20)" "first import"
+  mkdir -p "$TEST_HOME/shim"
+  for stub in "log -M" "rev-list"; do
+    cat > "$TEST_HOME/shim/git" <<EOF
+#!/bin/bash
+case " \$* " in *" $stub "*) exit 128 ;; esac
+exec "$(command -v git)" "\$@"
+EOF
+    chmod +x "$TEST_HOME/shim/git"
+    rc=0; out=$(PATH="$TEST_HOME/shim:$PATH" run_check_raw "$kn") || rc=$?
+    [ "$rc" -eq 2 ] || { echo "  FAIL: git $stub fails: exit $rc, expected 2"; ok=1; }
+    assert_output_contains "$(tail -n 1 <<<"$out")" "since the last audit: git ${stub%% *} failed" "the last line names the section" || ok=1
+    assert_output_contains "$out" "not run (git ${stub%% *} failed: rc=128)" || ok=1
+  done
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Run all tests ---
 
 echo "=== kaizen-check-knowledge.sh tests ==="
@@ -680,5 +732,6 @@ test_git_freshness_and_changes_since_audit
 test_origin_unknown_on_template_ledger
 test_links_and_links_only
 test_exit_codes_and_arguments
+test_incomplete_exits_2
 
 print_results

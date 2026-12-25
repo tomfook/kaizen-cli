@@ -195,8 +195,8 @@ def footer_start(lines):
 
 def shift_heading(line, by):
     """The heading line with `by` fewer # marks (more, when negative)."""
-    m = re.match(r'^(#{1,6})', line)
-    return '#' * (len(m.group(1)) - by) + line[len(m.group(1)):]
+    marks = len(CR.HEADING.match(bare(line)).group(1))
+    return '#' * (marks - by) + line[marks:]
 
 
 def shift_block(block, by):

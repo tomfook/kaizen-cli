@@ -28,9 +28,16 @@ description: >-
 # kaizen-alpha
 
 Run `bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-tool.sh"` and read the output.
+
+| 分冊 | 読む条件 |
+|---|---|
+| [REFERENCE.md](REFERENCE.md) | When a field is not clear |
+| `.claude/skills/kaizen-alpha/GUIDE.md § Steps` | When committing |
+| [LONG.md](LONG.md) | When the file is long |
 EOF
 
   # Supporting file: read with the Read tool, so positional variables are allowed.
+  # The table above and the agent both name it: a test may write either of them anew.
   cat > "$FX/.claude/skills/kaizen-alpha/REFERENCE.md" <<'EOF'
 # Reference
 
@@ -54,6 +61,8 @@ tools: Read, Grep, Bash
 ---
 
 # kaizen-agent
+
+Read `.claude/skills/kaizen-alpha/REFERENCE.md` first.
 EOF
 
   echo '#!/bin/bash' > "$FX/bin/kaizen-tool.sh"
@@ -479,6 +488,109 @@ last="$(printf '%s\n' "$out" | grep -E '^total:' | tail -n 1)"
 EOF
 }
 
+# add_doc <path under .claude/> — append stdin
+add_doc() { cat >> "$FX/.claude/$1"; }
+
+mut_supporting_no_row() { echo "# Extra" | add_doc skills/kaizen-alpha/EXTRA.md; }
+
+mut_supporting_in_folder() {
+  mkdir -p "$FX/.claude/skills/kaizen-alpha/more"
+  echo "# Reference" | add_doc skills/kaizen-alpha/more/REFERENCE.md
+}
+
+mut_supporting_prose_only() {
+  # Named in prose, in a table without conditions, and as the end of another name.
+  echo "# Rules" | add_doc skills/kaizen-alpha/RULES.md
+  add_doc skills/kaizen-alpha/SKILL.md <<'EOF'
+
+See [RULES.md](RULES.md).
+
+| File | Lines |
+|---|---|
+| RULES.md | 10 |
+
+| 分冊 | 読む条件 |
+|---|---|
+| [MORE_RULES.md](MORE_RULES.md) | Always |
+EOF
+}
+
+mut_supporting_empty_condition() {
+  echo "# Extra" | add_doc skills/kaizen-alpha/EXTRA.md
+  printf '\n| 分冊 | 読む条件 |\n|---|---|\n| [EXTRA.md](EXTRA.md) | |\n' | add_doc skills/kaizen-alpha/SKILL.md
+}
+
+mut_supporting_read_by_agent() {
+  echo "# Criteria" | add_doc skills/kaizen-alpha/CRITERIA.md
+  echo 'Read `.claude/skills/kaizen-alpha/CRITERIA.md` first.' | add_doc agents/kaizen-agent.md
+}
+
+# in_fence <path under .claude/> <command> — append the command inside a code fence
+in_fence() { printf '\n```bash\n%s\n```\n' "$2" | add_doc "$1"; }
+
+mut_search_fence() { in_fence commands/kaizen-cmd.md "grep -rn '<word>' knowledge/"; }
+mut_search_long_option() { in_fence agents/kaizen-agent.md 'grep -l --recursive "$W" "$KN"'; }
+mut_search_option_last() { in_fence agents/kaizen-agent.md 'grep -F "$W" -R "$(readlink -f knowledge)"'; }
+mut_search_rg() { in_fence skills/kaizen-alpha/GUIDE.md 'rg -l "$W" "$KN"'; }
+mut_search_find() {
+  in_fence skills/kaizen-alpha/GUIDE.md 'find "$KN" -name "*.md" \
+  -exec grep -l "$W" {} +'
+}
+mut_search_git_grep() { in_fence commands/kaizen-cmd.md 'git -C knowledge grep -n "$W"'; }
+mut_search_span() { echo 'Look for the word with `grep -rln <word> "$(readlink -f knowledge)"`.' | add_doc commands/kaizen-cmd.md; }
+
+mut_search_allowed() {
+  add_doc commands/kaizen-cmd.md <<'EOF'
+
+Never use `grep -r`: a zero of `grep -r knowledge/` or `grep -r ... knowledge/` proves nothing.
+In the project itself: `grep -rn '<old name>' .`
+
+```bash
+# grep -rn word knowledge/
+bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-tool.sh" --recursive knowledge
+git diff --cached | grep -iE '^\+.*token' | sort -r
+find knowledge/ -name '*.md' | sort
+git grep -n -F -e '<old>'
+```
+EOF
+}
+
+mut_label_fence() { in_fence commands/kaizen-cmd.md "grep -n '昇格候補' docs/LEARNINGS.md"; }
+mut_label_awk() { in_fence agents/kaizen-agent.md "awk '/Promotion candidate/' docs/LEARNINGS.md"; }
+mut_label_span() { echo '- `grep -c "棚卸し" docs/LEARNINGS.md` gives the number.' | add_doc skills/kaizen-alpha/GUIDE.md; }
+
+mut_label_allowed() {
+  add_doc commands/kaizen-cmd.md <<'EOF'
+
+Write `- **昇格候補**: <reason>`; do not look for the label with `grep`.
+
+```markdown
+- **棚卸し**: 2026-01-01 — 昇格候補 2
+```
+EOF
+}
+
+mut_reader_py() { echo "HEAD = re.compile(r'^(#{1,6})\s+(.+)')" > "$FX/bin/kaizen-new.py"; }
+mut_reader_py_fence() { echo "    if line.lstrip().startswith('\`\`\`'):" > "$FX/bin/kaizen-new.py"; }
+mut_reader_py_startswith() { echo "    if line.startswith('#'):" > "$FX/bin/kaizen-new.py"; }
+mut_reader_sh_grep() { echo "n=\$(grep -c '^### ' \"\$f\")" >> "$FX/bin/kaizen-tool.sh"; }
+mut_reader_sh_awk() { echo "awk '/^[ \t]*(\`\`\`|~~~)/ { f = !f } !f && /^#+ / { n++ }' x" >> "$FX/bin/kaizen-tool.sh"; }
+
+mut_reader_allowed() {
+  # The listed reader; a comment, a filter for comment lines, a printed heading,
+  # the marks taken off a heading that was found, an anchor in a link.
+  echo "HEADING = re.compile(r'^(#{1,6})\s+(.+?)\s*\$')" > "$FX/bin/kaizen-check-refs.py"
+  echo "if href.startswith(('#', '/')): pass" > "$FX/bin/kaizen-new.py"
+  cat >> "$FX/bin/kaizen-tool.sh" <<'EOF'
+# grep -c '^### ' would be a second count
+grep -v '^[[:space:]]*#' "$f"
+echo "### Results"
+awk '
+  sub(/^#+[ \t]+/, "", t)
+' "$f"
+EOF
+}
+
 # The tests source helper.sh (set -euo pipefail), so the same shape in a test is
 # a test that fails now and then. The rule has one reader: the scripts under
 # tests/ are copied into the fixture's bin/ and linted there. This file is left
@@ -637,6 +749,56 @@ run_case "pipe-grep-q: options before -q, and command grep" \
 run_case "pipe-grep-q: here-string, file argument, || and comments are allowed" \
   mut_pipe_grep_q_allowed expect_clean
 test_tests_have_no_pipe_grep_q
+
+run_case "supporting-file: a file without a row" \
+  mut_supporting_no_row expect_only supporting-file "skills/kaizen-alpha/EXTRA.md"
+run_case "supporting-file: a file in a folder is not the one of the same name beside SKILL.md" \
+  mut_supporting_in_folder expect_only supporting-file "skills/kaizen-alpha/more/REFERENCE.md"
+run_case "supporting-file: prose, a table without conditions, and a longer name do not count" \
+  mut_supporting_prose_only expect_only supporting-file "skills/kaizen-alpha/RULES.md"
+run_case "supporting-file: a row with an empty condition does not count" \
+  mut_supporting_empty_condition expect_only supporting-file "skills/kaizen-alpha/EXTRA.md"
+run_case "supporting-file: a file that an agent definition names is allowed" \
+  mut_supporting_read_by_agent expect_clean
+
+run_case "hand-search: grep -rn in a code fence" \
+  mut_search_fence expect_only hand-search "commands/kaizen-cmd.md:7"
+run_case "hand-search: --recursive after another option, in an agent" \
+  mut_search_long_option expect_only hand-search "agents/kaizen-agent.md:"
+run_case "hand-search: the option after the word" \
+  mut_search_option_last expect_only hand-search "agents/kaizen-agent.md:"
+run_case "hand-search: rg, in a supporting file" \
+  mut_search_rg expect_only hand-search "skills/kaizen-alpha/GUIDE.md:"
+run_case "hand-search: find with grep, across a continued line" \
+  mut_search_find expect_only hand-search "skills/kaizen-alpha/GUIDE.md:3"
+run_case "hand-search: git grep in knowledge/" \
+  mut_search_git_grep expect_only hand-search "commands/kaizen-cmd.md:"
+run_case "hand-search: a recipe in a code span" \
+  mut_search_span expect_only hand-search "commands/kaizen-cmd.md:"
+run_case "hand-search: naming the command, a search of the project, comments and other commands are allowed" \
+  mut_search_allowed expect_clean
+
+run_case "label-grep: a marker label in a code fence" \
+  mut_label_fence expect_only label-grep "commands/kaizen-cmd.md:7"
+run_case "label-grep: awk with the English label" \
+  mut_label_awk expect_only label-grep "agents/kaizen-agent.md:"
+run_case "label-grep: a recipe in a code span" \
+  mut_label_span expect_only label-grep "skills/kaizen-alpha/GUIDE.md:"
+run_case "label-grep: the format of a marker, and the label beside the word grep, are allowed" \
+  mut_label_allowed expect_clean
+
+run_case "heading-reader: a heading pattern in a Python script" \
+  mut_reader_py expect_only heading-reader "bin/kaizen-new.py:1"
+run_case "heading-reader: a code fence in a Python script" \
+  mut_reader_py_fence expect_only heading-reader "bin/kaizen-new.py:1"
+run_case "heading-reader: startswith('#')" \
+  mut_reader_py_startswith expect_only heading-reader "bin/kaizen-new.py:1"
+run_case "heading-reader: grep -c for headings in a shell script" \
+  mut_reader_sh_grep expect_only heading-reader "bin/kaizen-tool.sh:2"
+run_case "heading-reader: awk with fences and headings" \
+  mut_reader_sh_awk expect_only heading-reader "bin/kaizen-tool.sh:2"
+run_case "heading-reader: a listed reader, comments, printed headings and stripped marks are allowed" \
+  mut_reader_allowed expect_clean
 
 test_lint_nothing_to_lint
 

@@ -44,6 +44,27 @@
 #                             not finished, it dies of SIGPIPE, and under pipefail the
 #                             match comes back as "no match" now and then. Feed the
 #                             text with a here-string: grep -q … <<<"$text"
+#   supporting-file           a *.md beside SKILL.md that nobody is told to read: no row
+#                             with a condition names it in a table of SKILL.md whose
+#                             header says 読む条件, and no agent definition names its
+#                             path. (That each section has a row, where the rows name
+#                             sections, is checked by the test of that skill.)
+#   hand-search               in any .md under .claude/: a search recipe instead of
+#                             kaizen-search-knowledge.sh. Inside a code fence: a
+#                             recursive grep, rg, find with grep, or `git grep` in
+#                             knowledge/. In a code span: the same with knowledge/ as
+#                             the place and a word to search for (`grep -r knowledge/`
+#                             and `grep -r ... knowledge/` only talk about it).
+#   label-grep                in a code fence or a code span: grep, rg, awk or sed for a
+#                             marker label of docs/LEARNINGS.md. The one reader is
+#                             kaizen-learnings-inventory.sh.
+#   heading-reader            in a script under bin/ that is not in HEADING_READERS: a
+#                             pattern of its own for a Markdown heading or a code fence.
+#                             A second reader drifts from the first; borrow the functions
+#                             of kaizen-check-refs.py, or call the script that counts.
+#
+# The last four see the usual forms, not every form (a recipe in plain prose, a
+# search spread over two commands, line[0] == "#" are not seen).
 #
 # The YAML check is a limited syntax check on purpose (no runtime dependencies):
 # it reads top-level `name` / `description` only and does not parse YAML in full.
@@ -61,6 +82,17 @@ set -uo pipefail
 # and splitting a single-file tool to satisfy a number costs more than it buys.
 readonly MAX_LINES=800
 readonly MAX_SCRIPT_LINES=1500
+
+# The scripts that read headings or fences themselves. Adding a name here is a
+# decision: say what it reads that none of the others does.
+#   kaizen-check-refs.py            the reader the Python scripts borrow
+#   kaizen-extract-section.sh       one section, by its heading
+#   kaizen-learnings-inventory.sh   the entries of docs/LEARNINGS.md
+#   kaizen-docs-inventory.sh        the items of docs/NEXT_STEPS.md
+#   kaizen-check-knowledge.sh       the dated entries of the audit log
+#   kaizen-rotate-ledger.py         the same entries, to move them
+#   test-kaizen-check-knowledge.sh  the output of kaizen-check-knowledge.sh
+readonly HEADING_READERS=" kaizen-check-refs.py kaizen-extract-section.sh kaizen-learnings-inventory.sh kaizen-docs-inventory.sh kaizen-check-knowledge.sh kaizen-rotate-ledger.py test-kaizen-check-knowledge.sh "
 
 if [ "$#" -gt 1 ]; then
   echo "Usage: lint_framework.sh [framework_dir]" >&2
@@ -192,6 +224,36 @@ check_prefix() {  # <name> <rel>
   esac
 }
 
+# has_reading_condition <SKILL.md> <file name> — is there a row for the file, with
+# no empty cell, in a table whose header says 読む条件?
+has_reading_condition() {
+  LC_ALL=C awk -v name="$2" '
+    !/^[ \t]*\|/ { rows = 0; next }
+    { rows++ }
+    rows == 1 { cond = index($0, "読む条件"); next }
+    cond && !/\|[ \t]*\|/ {
+      rest = $0; before = ""
+      while ((i = index(rest, name)) > 0) {
+        if (i > 1) before = substr(rest, i - 1, 1)
+        if (before !~ /[A-Za-z0-9_-]/) { found = 1; exit }
+        rest = substr(rest, i + length(name))
+        before = "x"
+      }
+    }
+    END { exit !found }
+  ' "$1"
+}
+
+check_supporting_files() {  # <skill dir> <rel>
+  local file name
+  while IFS= read -r file; do
+    name="${file#"$1"/}"
+    has_reading_condition "$1/SKILL.md" "$name" && continue
+    grep -rqF -- "$2/$name" "$ROOT/.claude/agents" 2>/dev/null && continue
+    err supporting-file "$2/$name" "nobody is told when to read it — add a row to the table of reading conditions (読む条件) in SKILL.md"
+  done < <(find "$1" -type f -name '*.md' ! -path "$1/SKILL.md" | sort)
+}
+
 # --- skills ---
 
 for dir in "$ROOT"/.claude/skills/*/; do
@@ -206,6 +268,7 @@ for dir in "$ROOT"/.claude/skills/*/; do
   fi
   check_frontmatter "$dir/SKILL.md" "$rel/SKILL.md" "$name" required
   check_positional "$dir/SKILL.md" "$rel/SKILL.md"
+  check_supporting_files "${dir%/}" "$rel"
 done
 
 # --- commands ---
@@ -315,6 +378,64 @@ while IFS= read -r file; do
   ' "$file")
 done < <(find "$ROOT/.claude" -type f -name '*.md' | sort)
 
+# --- no hand-made search of knowledge/, no grep for a marker label ---
+
+while IFS= read -r file; do
+  while IFS= read -r hit; do
+    [ -n "$hit" ] || continue
+    rest="${hit#*:}"
+    err "${rest%%:*}" "${file#"$ROOT"/}:${hit%%:*}" "${rest#*:}"
+  done < <(LC_ALL=C awk '
+    BEGIN {
+      START = "(^|[^A-Za-z0-9_.-])"
+      GREP = START "[ef]?grep[ \t]"
+      RECURSIVE = GREP "([^|;&]*[ \t])?(-[A-Za-z]*[rR][A-Za-z]*|--recursive|--dereference-recursive)([ \t]|$)"
+      LABEL = START "([ef]?grep|rg|awk|sed)[ \t].*(昇格候補|昇格先|棚卸し|Promotion candidate|Promoted|Inventory)"
+      PLACE = "knowledge|KAIZEN_KNOWLEDGE_DIR"
+    }
+    function searches(cmd) {
+      return cmd ~ RECURSIVE || cmd ~ (START "rg[ \t]") || cmd ~ (START "find[ \t].*[ \t]([ef]?grep|rg)[ \t]") || (cmd ~ (START "git[ \t].*[ \t]grep[ \t]") && cmd ~ PLACE)
+    }
+    # Is there a word to search for before the place? "grep -r knowledge/" names the command only.
+    function has_word(cmd,   n, i, w) {
+      n = split(cmd, w, /[ \t]+/)
+      for (i = 1; i <= n; i++) if (w[i] ~ /grep$|^rg$/) break
+      for (i++; i <= n; i++) {
+        if (w[i] ~ /^-/) continue
+        return w[i] != "..." && w[i] != "…" && w[i] !~ PLACE
+      }
+      return 0
+    }
+    function report(rule, n) {
+      if (rule == "hand-search")
+        printf "%d:hand-search:a search recipe — call kaizen-search-knowledge.sh (it follows the links, and says when nothing was searched)\n", n
+      else
+        printf "%d:label-grep:a search for a marker label — kaizen-learnings-inventory.sh reads the markers\n", n
+    }
+    function check(cmd, n) {
+      if (cmd ~ /^[ \t]*#/) return
+      if (searches(cmd)) report("hand-search", n)
+      if (cmd ~ LABEL) report("label-grep", n)
+    }
+    /^[ \t]*(```|~~~)/ { in_fence = !in_fence; buf = ""; next }
+    !in_fence {
+      n = split($0, span, "`")
+      for (i = 2; i <= n; i += 2) {
+        if (span[i] ~ PLACE && searches(span[i]) && has_word(span[i])) report("hand-search", NR)
+        if (span[i] ~ LABEL) report("label-grep", NR)
+      }
+      next
+    }
+    {
+      line = $0
+      if (buf == "") start = NR
+      if (line ~ /\\[ \t]*$/) { sub(/\\[ \t]*$/, " ", line); buf = buf line; next }
+      check(buf line, start)
+      buf = ""
+    }
+  ' "$file")
+done < <(find "$ROOT/.claude" -type f -name '*.md' | sort)
+
 # --- no tool call written out as markup ---
 
 while IFS= read -r hit; do
@@ -337,6 +458,24 @@ if [ -d "$ROOT/bin" ]; then
       /(^|[^|])\|[ \t]*(command[ \t]+)?grep([ \t]+-[A-Za-z]+)*[ \t]+-[A-Za-z]*q/ { print NR }
     ' "$file")
   done < <(find "$ROOT/bin" -type f -name '*.sh' | sort)
+fi
+
+# --- one reader of headings and code fences ---
+
+if [ -d "$ROOT/bin" ]; then
+  # "^" (after a quote, a slash or a bracket, with room for spaces and groups), then the marks.
+  marks='(#[#+*{ []|```|~~~|`\{3|~\{3|`\+|~\+)'
+  anchored='\^(\\?\(|\?:|\[\[?[^]]*\]\]?[*+?]?|\\[st][*+?]?| |\*)*'"$marks"
+  starts='startswith\(\(?["'"'"'](#["'"'"']\)|##|# |```|~~~)'
+  while IFS= read -r file; do
+    case "$HEADING_READERS" in *" $(basename "$file") "*) continue ;; esac
+    # Left out: a comment, and sub(/^#+ */, "", t), which takes the marks off a
+    # heading that another script found.
+    while IFS= read -r hit; do
+      [ -n "$hit" ] || continue
+      err heading-reader "bin/$(basename "$file"):${hit%%:*}" "a pattern of its own for headings or code fences — borrow it (HEADING_READERS in the lint lists who reads them)"
+    done < <(grep -nE "$anchored|$starts" "$file" | grep -vE '^[0-9]+:[[:space:]]*(#|g?sub\(/)')
+  done < <(find "$ROOT/bin" -type f \( -name '*.sh' -o -name '*.py' \) | sort)
 fi
 
 # --- summary ---
