@@ -417,16 +417,24 @@ fi
 # pass does not look at the files listed here, and taking its date would hide
 # every change made before it. The same holds for the entry of a one-file
 # audit (target ending in .md): it did not look at the rest of the tree.
+#
+# What is a heading and what is quoted in a fence is decided by
+# kaizen-extract-section.sh --list ("<line>: <heading>"), by the same rules as
+# kaizen-check-refs.py, which kaizen-rotate-ledger.py borrows: both scripts
+# have to name the same origin. Returns 1 when the headings could not be read.
+EXTRACT_SECTION="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/kaizen-extract-section.sh"
 ledger_origin() {
-    awk -v t="$TODAY_YMD" '
-        /^[ \t]*(```|~~~)/ { inf = !inf; next }
-        !inf && /^### [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/ {
+    local headings
+    headings="$(bash "$EXTRACT_SECTION" --list "$1" 2>/dev/null)" || return 1
+    LC_ALL=C awk -v t="$TODAY_YMD" '
+        /^[0-9]+: ### +[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/ {
             if (index($0, "projects/")) next
             if ($0 ~ /\.md[ \t`]*$/) next
-            d = substr($0, 5, 10)
+            match($0, /[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/)
+            d = substr($0, RSTART, 10)
             if (d < t && d > best) best = d
         }
-        END { print best }' "$1" 2>/dev/null
+        END { print best }' <<< "$headings"
 }
 
 # changes_since <root> <prefix> <origin> — files added, deleted, renamed
@@ -532,8 +540,10 @@ if [ -z "$TARGET_SUBDIR" ]; then
             ledger_rel="${ledger#$KNOWLEDGE_DIR/}"
             root="${ledger%/$LEDGER_REL}"
             prefix="${ledger_rel%$LEDGER_REL}"
-            origin="$(ledger_origin "$ledger")"
-            if [ -z "$origin" ]; then
+            if ! origin="$(ledger_origin "$ledger")"; then
+                echo "not run (the headings of \`$ledger_rel\` could not be read)"
+                mark_incomplete "changes since the last audit: headings of the ledger not read"
+            elif [ -z "$origin" ]; then
                 echo "not run (origin unknown: no \`### YYYY-MM-DD\` entry before today in \`$ledger_rel\`)"
             else
                 echo "- **origin**: ${origin} (latest entry before today in \`$ledger_rel\`)"
@@ -553,8 +563,10 @@ if [ -z "$TARGET_SUBDIR" ]; then
         while IFS= read -r ledger; do
             [ -z "$ledger" ] && continue
             ledger_rel="${ledger#$KNOWLEDGE_DIR/}"
-            origin="$(ledger_origin "$ledger")"
-            if [ -z "$origin" ]; then
+            if ! origin="$(ledger_origin "$ledger")"; then
+                echo "not run (the headings of \`$ledger_rel\` could not be read)"
+                mark_incomplete "growth since the last audit: headings of the ledger not read"
+            elif [ -z "$origin" ]; then
                 echo "not run (origin unknown: no \`### YYYY-MM-DD\` entry before today in \`$ledger_rel\`)"
             else
                 echo "- **origin**: ${origin} (latest entry before today in \`$ledger_rel\`; --since does not move it)"

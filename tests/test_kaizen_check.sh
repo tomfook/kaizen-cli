@@ -573,6 +573,81 @@ test_origin_unknown_on_template_ledger() {
   teardown_test_env
 }
 
+# --- Test 10b: the ledger's headings are read like everywhere else ---
+
+test_origin_with_nested_fences() {
+  local test_name="check-knowledge: a quoted entry inside a longer fence, a fence in a list item and CRLF do not move the origin"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_HOME/kn" bin="$TEST_HOME/bin" out rc sect title f d3 d5 d20 d40
+  d3=$(days_ago 3); d5=$(days_ago 5); d20=$(days_ago 20); d40=$(days_ago 40)
+  mkdir -p "$kn/meta" "$bin"
+
+  # Four backticks quote an example that holds a fence of three: the inner
+  # lines do not close the outer fence.
+  cat > "$TEST_HOME/nested" <<EOF
+# AUDIT_HISTORY
+
+## Log
+
+### $d40 — meta/
+
+\`\`\`\`markdown
+\`\`\`bash
+true
+### $d3 — quoted example
+\`\`\`
+### $d5 — quoted example
+\`\`\`\`
+
+### $d20 — meta/
+EOF
+  # A fence opened right after a list marker: its closing line opens nothing,
+  # and the entry below it is an entry.
+  cat > "$TEST_HOME/list" <<EOF
+# AUDIT_HISTORY
+
+## Log
+
+### $d40 — meta/
+
+- \`\`\`text
+  quoted
+  \`\`\`
+
+### $d20 — meta/
+EOF
+  # CRLF: the audit of one file is recognized by the end of its heading.
+  printf '# AUDIT_HISTORY\r\n\r\n## Log\r\n\r\n### %s — meta/BIG.md\r\n\r\n### %s — meta/\r\n' "$d3" "$d20" > "$TEST_HOME/crlf"
+
+  git -C "$kn" init -q
+  for f in nested list crlf; do
+    cp "$TEST_HOME/$f" "$kn/meta/AUDIT_HISTORY.md"
+    git -C "$kn" add meta
+    commit_at "$kn" "$(days_ago 2)" "$f"
+    out=$(run_check "$kn") || ok=1
+    for title in "### Changes since the last audit" "### Growth of files over 60KB"; do
+      sect=$(section_of "$out" "$title")
+      assert_output_contains "$sect" "- **origin**: $d20 (" "$f: the origin is the latest real entry ($title)" || ok=1
+    done
+  done
+
+  # The reader is missing: that is not "no entry".
+  cp "$KAIZEN_CHECK" "$KAIZEN_CLI_DIR/framework/bin/kaizen-check-refs.py" "$bin/"
+  rc=0; out=$(KAIZEN_KNOWLEDGE_DIR="$kn" bash "$bin/$(basename "$KAIZEN_CHECK")" 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || { echo "  FAIL: headings not read: exit $rc, expected 2"; ok=1; }
+  for title in "### Changes since the last audit" "### Growth of files over 60KB"; do
+    sect=$(section_of "$out" "$title")
+    assert_output_contains "$sect" 'not run (the headings of `meta/AUDIT_HISTORY.md` could not be read)' "$title" || ok=1
+  done
+  assert_output_not_contains "$out" "origin unknown" "an unread ledger is not a ledger without entries" || ok=1
+  sect=$(tail -n 1 <<<"$out")
+  assert_output_contains "$sect" "changes since the last audit: headings of the ledger not read" || ok=1
+  assert_output_contains "$sect" "growth since the last audit: headings of the ledger not read" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Test 11: links — a missing target, a target outside knowledge/, --links-only ---
 
 test_links_and_links_only() {
@@ -730,6 +805,7 @@ test_long_lines
 test_freshness_footer_without_git
 test_git_freshness_and_changes_since_audit
 test_origin_unknown_on_template_ledger
+test_origin_with_nested_fences
 test_links_and_links_only
 test_exit_codes_and_arguments
 test_incomplete_exits_2
