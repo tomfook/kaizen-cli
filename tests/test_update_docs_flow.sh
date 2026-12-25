@@ -863,8 +863,8 @@ test_reread_in_step4() {
 
   # The report line is always written, and holds what was read against the count of the script.
   assert_output_contains "$step4" \
-    "最後の報告に 1 行で書く: \`読み返した節: rewritten <N> 件のうち、全文を読んだ <M> 件、項目だけを読んだ <K> 件（<ファイル § 見出し>、… / なし） — 読み返さなかった節: <ファイル § 見出し（理由）、… / なし>。差分を読んだファイル: other_changed <N> 件のうち <M> 件 — 読まなかったファイル: <ファイル（理由）、… / なし>。今回作った未追跡のファイル: <Read したファイル、… / なし>\`" || ok=1
-  assert_output_contains "$step4" "件数の差（\`rewritten\` は、\`<M>\` と \`<K>\` の両方を引く）は、読まなかったものとして挙げた数と一致する" || ok=1
+    "最後の報告に 1 行で書く: \`読み返した節: rewritten <N> 件のうち、全文を読んだ <M> 件、項目だけを読んだ <K> 件（<ファイル § 見出し>、… / なし）、一律の置きかえ <U> 件（<旧> → <新>、<F> ファイル、全件の文脈を<見た時点> / なし） — 読み返さなかった節: <ファイル § 見出し（理由）、… / なし>。差分を読んだファイル: other_changed <N> 件のうち <M> 件 — 読まなかったファイル: <ファイル（理由）、… / なし>。今回作った未追跡のファイル: <Read したファイル、… / なし>\`" || ok=1
+  assert_output_contains "$step4" "件数の差（\`rewritten\` は、\`<M>\`・\`<K>\`・\`<U>\` をすべて引く）は、読まなかったものとして挙げた数と一致する" || ok=1
   assert_output_contains "$step4" "\`rewritten\` の件数の代わりに \`一覧なし\` と書く" || ok=1
   # Every name the step and the checklist use is printed by the script.
   for k in "rewritten=" "rewritten: " "other_changed=" "other_changed: " "(before the first heading)" ": Read the file" "untracked=" "untracked: "; do
@@ -959,6 +959,54 @@ test_close_watched_item() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 14c: one word replaced everywhere ---
+# Two conditions, and neither stands in for the other: the script sees that
+# nothing else changed, the reader saw that the word means the same everywhere.
+# What the script counts is tested in test_ref_grep.sh.
+test_reread_uniform() {
+  local test_name="Step 4: one word replaced everywhere counts as read back only with both conditions, and the report counts it apart"
+  setup_test_env "$test_name"
+  local ok=0 step4 rule repo d="$KAIZEN_CLI_DIR/docs"
+  step4="$(section 'Step 4: 承認後に更新実行')"
+  rule="$(printf '%s\n' "$step4" | awk '/^- \*\*1 語の一律の置きかえは/ { on = 1; print; next } on && !/^  / { exit } on { print }')"
+
+  assert_output_contains "$rule" "次の 2 つを両方満たした節を、読み返したと数える" || ok=1
+  assert_output_contains "$rule" "片方だけでは足りない" || ok=1
+  assert_output_contains "$rule" "置きかえたあとの意味が正しいことは分からない" || ok=1
+  assert_output_contains "$rule" "1. **置きかえる前に、全件の文脈を見た**: \`git grep -n -F -e '<旧>'\`" || ok=1
+  assert_output_contains "$rule" "意味の違う箇所が 1 つでもあれば、一律ではない（その回には使わない）。見ずに置きかえた回にも使わない" || ok=1
+  assert_output_contains "$rule" "2. **置きかえのほかに変更が無いことを、スクリプトが確かめた**" || ok=1
+  assert_output_contains "$rule" "\`--replaced '<旧>' '<新>'\`" || ok=1
+  assert_output_contains "$rule" "照合を \`sed\` と \`diff\` でその場で組まない" || ok=1
+  assert_output_contains "$rule" "ステージしたものを見る確認の代わりにはならない" || ok=1
+  assert_output_contains "$rule" "箇所ごとに言い換えた回、正規表現で置きかえた回には使わない" || ok=1
+  assert_output_contains "$step4" "\`<U>\` は \`uniform=\` から写し、節の名前は並べない" || ok=1
+  assert_file_contains "$REF_GREP" "uniform=%d section(s)" || ok=1
+
+  # The command of the first condition: a fixed string, in tracked files only.
+  repo="$(mktemp -d)"
+  git -C "$repo" init -q
+  printf 'a.b here\naxb there\n' > "$repo/A.md"
+  git -C "$repo" add A.md
+  printf 'a.b too\n' > "$repo/new.md"
+  run_in "$repo" git grep -n -F -e 'a.b'
+  [ "$OUT" = "A.md:1:a.b here" ] || { echo "  FAIL: git grep -F should print the one tracked line, got: $OUT"; ok=1; }
+  rm -rf "$repo"
+
+  # The two other skills point here and do not repeat the conditions.
+  assert_file_contains "$COMMITTING" "同じ項の「1 語の一律の置きかえ」の条件を満たせば、\`--replaced '<旧>' '<新>'\` を足して" || ok=1
+  assert_output_not_contains "$(cat "$COMMITTING")" "git grep -n -F" "the conditions are written once, in Step 4" || ok=1
+  assert_file_contains "$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-editing-knowledge/FILE_OPERATIONS.md" "同じ節の「1 語の一律の置きかえ」にある" || ok=1
+
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "The other exception is one word replaced everywhere." || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "もう 1 つの例外は、1 語の一律の置きかえである。" || ok=1
+  assert_file_contains "$d/QUICKSTART.md" "\`--replaced '<old>' '<new>'\`" || ok=1
+  assert_file_contains "$d/QUICKSTART.ja.md" "\`--replaced '<旧>' '<新>'\`" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Test 14b: a list with one item per line is read back by the item ---
 # The whole list was asked for after every fix of one word in it. With a list of
 # tens of kilobytes the rule was not followed, and the report had to say so each
@@ -986,7 +1034,7 @@ test_reread_by_item() {
   assert_output_contains "$rule" "途中で切れた出力は数えない" || ok=1
   assert_output_contains "$rule" "旧い値を、下の「参照の確認」に \`--term\` で渡す" || ok=1
   # The general rule names its one exception, and the report counts it apart.
-  assert_output_contains "$step4" "例外は、次の「1 行 1 項目の一覧」だけである" || ok=1
+  assert_output_contains "$step4" "例外は、次の 2 つ（「1 行 1 項目の一覧」と「一律の置きかえ」）だけである" || ok=1
   assert_output_contains "$step4" "項目だけで済ませた節は、\`<M>\` に入れない" || ok=1
   # The editing skill points here and does not repeat the conditions.
   assert_output_contains "$ops" "の「1 行 1 項目の一覧は、書き換えた項目の全体を読めば、読み返したと数える」" || ok=1
@@ -996,8 +1044,8 @@ test_reread_by_item() {
   assert_file_contains "$d/DESIGN_PRINCIPLES.md" "a list of steps or rules is never read by the item" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "項目の単位で読んでよい節が 1 種類だけある" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "手順や規則の箇条書きは、項目が互いを前提にしているので、項目の単位では読まない" || ok=1
-  assert_file_contains "$d/QUICKSTART.md" "(in a list with one item per line, the rewritten items)" || ok=1
-  assert_file_contains "$d/QUICKSTART.ja.md" "（1 行 1 項目の一覧では、書き換えた項目を読み返し）" || ok=1
+  assert_file_contains "$d/QUICKSTART.md" "(in a list with one item per line, the rewritten items;" || ok=1
+  assert_file_contains "$d/QUICKSTART.ja.md" "（1 行 1 項目の一覧では、書き換えた項目を読み返し。" || ok=1
 
   # What git prints for each kind of edit.
   repo="$(mktemp -d)"
@@ -1719,6 +1767,7 @@ test_term_before_edit
 test_memory_rule_stays_read
 test_reread_in_step4
 test_reread_by_item
+test_reread_uniform
 test_record_point
 test_skipped_substitute
 test_reread_and_narrowed_scope
