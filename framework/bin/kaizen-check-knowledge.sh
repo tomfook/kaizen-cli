@@ -38,7 +38,8 @@
 #       A commit date moves with any edit, mechanical ones included: read it
 #       as a priority for review, not as the day the content was reviewed.
 #   3.  Files without a date (git: no commit yet / footer: no line).
-#   4.  INDEX.md line-count deviation (±50 lines).
+#   4.  INDEX.md line-count deviation (±50 lines). Judged: rows that carry `~N`
+#       and a link starting with `./` or `../` (the first one of the row).
 #   4b. Changes since the last audit (whole-tree scan, git only): files added,
 #       deleted, renamed, with the commit subject; growth in bytes of the
 #       files over 60KB. The origin is the latest `### YYYY-MM-DD` heading
@@ -366,8 +367,8 @@ while IFS= read -r index; do
     index_relpath="${index#$KNOWLEDGE_DIR/}"
 
     while IFS= read -r line; do
-        # Extract filename from link `(./path.md)`
-        fname=$(echo "$line" | grep -oE '\(\./[^)]+\.md\)' | head -1 | sed 's|^(\./||; s|)$||')
+        # Extract the target from the first link, `(./path.md)` or `(../dir/path.md)`
+        fname=$(echo "$line" | grep -oE '\(\.\.?/[^)]+\.md\)' | head -1 | sed 's|^(||; s|^\./||; s|)$||')
         # Extract estimated count. Accept `~N`, `~N行`, `~N lines`.
         est=$(echo "$line" | grep -oE '~[0-9]+' | head -1 | sed 's/^~//')
 

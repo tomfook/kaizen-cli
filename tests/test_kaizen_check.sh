@@ -7,8 +7,8 @@
 # knowledge directory does not count — for the script and for the file list
 # of the knowledge-auditor definition; size in bytes beside the line count; the
 # ledger label; long lines; freshness from git log, with the footer line as
-# the fallback outside git; changes since the last audit; broken and outward
-# links; --links-only; exit codes and arguments.
+# the fallback outside git; the INDEX deviation; changes since the last audit;
+# broken and outward links; --links-only; exit codes and arguments.
 # Runs in isolated temp directories — does not affect the real environment.
 
 source "$(cd "$(dirname "$0")" && pwd)/helper.sh"
@@ -373,6 +373,38 @@ test_archive_left_out() {
   teardown_test_env
 }
 
+# --- Test: the INDEX deviation reads links to other directories too ---
+
+test_index_deviation_parent_links() {
+  local test_name="check-knowledge: the INDEX deviation reads ./ and ../ links"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" out sec
+  mkdir -p "$kn/meta" "$kn/debugging"
+  seq 1 100 > "$kn/debugging/FAR.md"
+  seq 1 100 > "$kn/debugging/NEAR.md"
+  seq 1 100 > "$kn/meta/HERE.md"
+  {
+    echo "# INDEX"
+    echo ""
+    echo "| [../debugging/FAR.md](../debugging/FAR.md) | off by more than 50 | ~49 |"
+    echo "| [../debugging/NEAR.md](../debugging/NEAR.md) | off by exactly 50 | ~50 |"
+    echo "| [../debugging/GONE.md](../debugging/GONE.md) | no such file | ~10 |"
+    echo "| [HERE.md](./HERE.md) | same directory | ~10 |"
+    echo "| [HERE.md](./HERE.md), [FAR.md](../debugging/FAR.md) | first link counts | ~200 |"
+  } > "$kn/meta/INDEX.md"
+
+  out=$(run_check "$kn") || ok=1
+  sec=$(section_of "$out" "### INDEX.md line-count deviation")
+  assert_output_contains "$sec" '- meta/INDEX.md: `../debugging/FAR.md` listed ~49 vs actual 100 (+51)' "a ../ row is judged" || ok=1
+  assert_output_not_contains "$sec" 'NEAR.md' "a ../ row within 50 lines is not reported" || ok=1
+  assert_output_contains "$sec" '- meta/INDEX.md: `../debugging/GONE.md` missing from link target' "a ../ row without its file is reported" || ok=1
+  assert_output_contains "$sec" '- meta/INDEX.md: `HERE.md` listed ~10 vs actual 100 (+90)' "a ./ row reads as before" || ok=1
+  assert_output_contains "$sec" '- meta/INDEX.md: `HERE.md` listed ~200 vs actual 100 (-100)' "the first link of a row counts" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Test 7: long lines are listed (information only) ---
 
 test_long_lines() {
@@ -641,6 +673,7 @@ test_auditor_recipe_below_projects
 test_size_bytes_and_lines
 test_ledger_label
 test_archive_left_out
+test_index_deviation_parent_links
 test_long_lines
 test_freshness_footer_without_git
 test_git_freshness_and_changes_since_audit
