@@ -612,7 +612,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" status knowledge
 
    | 行 | 意味 |
    |---|---|
-   | `warning:` | 同じ id を持つ details が複数ある／ファイル名と id が食い違う／frontmatter が読めない／details の無い learnings、など。自分のプロジェクトに関するものは、この場で直す案を示す |
+   | `warning:` | 同じ id を持つ details が複数ある／ファイル名と id が食い違う／frontmatter が読めない／details の無い learnings／`docs/LEARNINGS.md` のコードフェンスが閉じていない（その下の教訓は数えられず、同期されない）、など。自分のプロジェクトに関するものは、この場で直す案を示す |
    | `kept:` | details が無い（または frontmatter が読めない）ため、手書きの行をそのまま残したプロジェクト。情報は落としていない |
    | `uncommitted:` | 未コミットのミラー。**自分のプロジェクト以外**のものは、他セッションが作業中の可能性がある。その内容も今回の表に反映されている。触らず、あることを伝える |
 

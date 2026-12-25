@@ -38,6 +38,11 @@
 # CRLF: a trailing CR is ignored when detecting headings and fences. Output
 # lines and byte counts keep the CR.
 #
+# --list and a fence that is never closed: the headings after it are not listed,
+# and a note on stderr names the line that opened it. The exit code stays 0.
+# kaizen-check-knowledge.sh reads that note ("Note: the code fence opened at
+# line <N> is never closed").
+#
 # --bytes: the first row is the preamble (front matter and anything before the
 # first heading; omitted when empty). Values are flat — add the subheadings by
 # line number to weigh a whole `##`. Bytes, not characters (LC_ALL=C).
@@ -185,8 +190,10 @@ SHARED_AWK='
 if [ "$MODE" = list ]; then
     run_awk -v BINMODE=3 "$SHARED_AWK"'
         { sub(/\r$/, "") }
-        { if (fence_update($0)) next }
+        { if (fence_update($0)) { fenceline = NR; next } }
         !inf && hlevel($0) > 0 { print NR ": " $0 }
+        # Only the headings that can be told are listed: say so when some cannot.
+        END { if (inf) printf "Note: the code fence opened at line %d is never closed — no heading after it is listed\n", fenceline > "/dev/stderr" }
     ' "$FILE" || awk_failed $?
     exit 0
 fi

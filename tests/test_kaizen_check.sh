@@ -648,6 +648,62 @@ EOF
   teardown_test_env
 }
 
+# --- Test 10c: a ledger whose code fence is never closed has no origin that can be told ---
+
+test_origin_with_unclosed_fence() {
+  local test_name="check-knowledge: a code fence left open in the ledger gives no origin, and the run is incomplete"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_HOME/kn" out rc sect title d3 d20 d40
+  d3=$(days_ago 3); d20=$(days_ago 20); d40=$(days_ago 40)
+  mkdir -p "$kn/meta"
+  # The entry of $d20 is below the open fence: taking $d40 for the last audit
+  # would be a wrong origin, stated as a fact.
+  cat > "$kn/meta/AUDIT_HISTORY.md" <<EOF
+# AUDIT_HISTORY
+
+## Log
+
+### $d40 — meta/
+
+\`\`\`text
+quoted
+
+### $d20 — meta/
+EOF
+  git -C "$kn" init -q
+  git -C "$kn" add meta
+  commit_at "$kn" "$(days_ago 2)" "ledger"
+
+  rc=0; out=$(run_check "$kn") || rc=$?
+  [ "$rc" -eq 2 ] || { echo "  FAIL: an open fence: exit $rc, expected 2"; ok=1; }
+  for title in "### Changes since the last audit" "### Growth of files over 60KB"; do
+    sect=$(section_of "$out" "$title")
+    assert_output_contains "$sect" 'not run (a code fence opened at line 7 of `meta/AUDIT_HISTORY.md` is never closed' "$title" || ok=1
+    assert_output_not_contains "$sect" "**origin**" "no origin is stated ($title)" || ok=1
+  done
+  sect=$(tail -n 1 <<<"$out")
+  assert_output_contains "$sect" "changes since the last audit: headings of the ledger not read" || ok=1
+  assert_output_contains "$sect" "growth since the last audit: headings of the ledger not read" || ok=1
+
+  # --since gives the origin of the changes; only the growth needs the ledger.
+  rc=0; out=$(run_check "$kn" --since "$d3") || rc=$?
+  [ "$rc" -eq 2 ] || { echo "  FAIL: an open fence with --since: exit $rc, expected 2"; ok=1; }
+  sect=$(section_of "$out" "### Changes since the last audit")
+  assert_output_contains "$sect" "- **origin**: $d3 (given by --since)" || ok=1
+  sect=$(section_of "$out" "### Growth of files over 60KB")
+  assert_output_contains "$sect" "is never closed" || ok=1
+
+  # Closed, the same ledger has its origin back.
+  printf '%s\n' '```' >> "$kn/meta/AUDIT_HISTORY.md"
+  printf '\n### %s — meta/\n' "$d20" >> "$kn/meta/AUDIT_HISTORY.md"
+  rc=0; out=$(run_check "$kn") || rc=$?
+  [ "$rc" -eq 0 ] || { echo "  FAIL: a closed fence: exit $rc, expected 0"; ok=1; }
+  assert_output_contains "$out" "- **origin**: $d20 (" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Test 11: links — a missing target, a target outside knowledge/, --links-only ---
 
 test_links_and_links_only() {
@@ -806,6 +862,7 @@ test_freshness_footer_without_git
 test_git_freshness_and_changes_since_audit
 test_origin_unknown_on_template_ledger
 test_origin_with_nested_fences
+test_origin_with_unclosed_fence
 test_links_and_links_only
 test_exit_codes_and_arguments
 test_incomplete_exits_2

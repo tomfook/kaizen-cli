@@ -47,7 +47,9 @@
 #   LEARNINGS.md is copied once it has an entry (a `### ` heading outside code
 #   fences, as kaizen-learnings-inventory.sh counts it), and from then on every
 #   time, so the mirror never keeps entries the source dropped.
-#   The `learnings=` line always says what happened and why.
+#   The `learnings=` line always says what happened and why. When there is no
+#   entry before a code fence that is never closed, a `warning:` names its line
+#   (register and status): the lessons after it are not seen.
 #   Stops before writing (status=needs-confirmation, exit code 4) when a copy
 #   would erase text that is only in the mirror: the mirror differs from the
 #   project file, is not committed, and is not a version that the project's own
@@ -507,17 +509,24 @@ print_list() {
 
 is_safe_id() { grep -qE '^[A-Za-z0-9][A-Za-z0-9._-]*$' <<<"$1"; }
 
-# entry_count <LEARNINGS.md> <registry_dir> — the number of entries, or `unknown`.
+# count_entries <LEARNINGS.md> <registry_dir> — sets ENTRIES (the number of
+# entries, or `unknown`) and FENCE_WARNING.
 # The count is the `entries=` line of kaizen-learnings-inventory.sh (a `### `
 # heading outside code fences): the example in the entry format is not an entry,
 # and a second way of counting would drift from the first. `unknown` (the script
 # is missing, or it could not read the file) is not zero — the callers go on as
 # if there were an entry, and say that nothing was counted.
-entry_count() {
-  local out n
+# FENCE_WARNING is that script's warning about a code fence that is never closed
+# (empty without one): a zero then says nothing about the lessons after it. Its
+# other warnings are about the markers, not about what is mirrored.
+ENTRIES=""
+FENCE_WARNING=""
+count_entries() {
+  local out
   out="$(bash "$SCRIPT_DIR/kaizen-learnings-inventory.sh" --file "$1" --knowledge "$2" 2>/dev/null)" || true
-  n="$(printf '%s\n' "$out" | sed -n 's/^entries=\([0-9][0-9]*\) .*/\1/p' | head -n 1)"
-  echo "${n:-unknown}"
+  ENTRIES="$(sed -n 's/^entries=\([0-9][0-9]*\) .*/\1/p' <<<"$out")"
+  ENTRIES="${ENTRIES:-unknown}"
+  FENCE_WARNING="$(sed -n 's|^warning: \(L[0-9][0-9]*: a code fence opened here is never closed\)|warning: docs/LEARNINGS.md \1|p' <<<"$out")"
 }
 NOT_COUNTED="warning: the entries of docs/LEARNINGS.md were not counted (kaizen-learnings-inventory.sh gave no entries= line) — handled as a file that has an entry"
 
@@ -683,7 +692,6 @@ do_register() {
 
   local details_dst="$REG/projects/details/$id.md"
   local learnings_dst="$REG/projects/learnings/$id.md"
-  local entries=""
 
   if [ "$FM_REGISTRY" = "false" ]; then
     echo "reason=registry: false in the frontmatter"
@@ -725,11 +733,12 @@ do_register() {
       echo "learnings=not-synced"
       echo "learnings_reason=no docs/LEARNINGS.md"
     fi
-  elif [ ! -f "$learnings_dst" ] && entries="$(entry_count "$learnings" "$REG")" && [ "$entries" = "0" ]; then
+  elif [ ! -f "$learnings_dst" ] && count_entries "$learnings" "$REG" && [ "$ENTRIES" = "0" ]; then
     echo "learnings=not-synced"
     echo "learnings_reason=docs/LEARNINGS.md has no entry yet (no \`### \` heading outside code fences)"
+    [ -z "$FENCE_WARNING" ] || echo "$FENCE_WARNING"
   else
-    [ "${entries:-}" = "unknown" ] && echo "$NOT_COUNTED"
+    [ "$ENTRIES" = "unknown" ] && echo "$NOT_COUNTED"
     result="$(copy_mirror "$learnings" "$learnings_dst")" || fail "cannot write projects/learnings/$id.md"
     echo "learnings=$result"
   fi
@@ -938,7 +947,6 @@ do_status() {
   echo "project_id=$id"
   local details_dst="$REG/projects/details/$id.md"
   local learnings_dst="$REG/projects/learnings/$id.md"
-  local entries=""
 
   if [ "$FM_REGISTRY" = "false" ]; then
     echo "registered=no (registry: false in the frontmatter)"
@@ -965,11 +973,12 @@ do_status() {
       echo "learnings=not-synced (no docs/LEARNINGS.md)"
     fi
   elif [ ! -f "$learnings_dst" ]; then
-    entries="$(entry_count "$learnings" "$REG")"
-    if [ "$entries" = "0" ]; then
+    count_entries "$learnings" "$REG"
+    if [ "$ENTRIES" = "0" ]; then
       echo "learnings=not-synced (no entry yet)"
+      [ -z "$FENCE_WARNING" ] || echo "$FENCE_WARNING"
     else
-      [ "$entries" = "unknown" ] && echo "$NOT_COUNTED"
+      [ "$ENTRIES" = "unknown" ] && echo "$NOT_COUNTED"
       echo "learnings=missing"; drift=1
     fi
   elif cmp -s "$learnings" "$learnings_dst"; then

@@ -733,6 +733,20 @@ test_entry_count_not_counted() {
   assert_rc 0 || ok=1
   has "learnings=not-synced" || ok=1
   has "no entry yet" || ok=1
+  # ... and why: the zero may be hiding lessons.
+  local fence="warning: docs/LEARNINGS.md L3: a code fence opened here is never closed"
+  has "$fence" || ok=1
+  run_reg status "$R" "$P"
+  has "learnings=not-synced (no entry yet)" || ok=1
+  has "$fence" || ok=1
+  # Another warning of the same reader is not about what is mirrored.
+  printf '# Learnings\n\n- **Inventory**: no date\n' > "$P/docs/LEARNINGS.md"
+  assert_output_contains "$(bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-learnings-inventory.sh" --file "$P/docs/LEARNINGS.md" --knowledge "$R")" \
+    "warning: L3: an inventory line without a date" "the reader does warn" || ok=1
+  run_reg status "$R" "$P"
+  has "learnings=not-synced (no entry yet)" || ok=1
+  hasnt "warning:" || ok=1
+  printf '# Learnings\n\n```markdown\n### Example\n' > "$P/docs/LEARNINGS.md"
 
   # The counter is missing (a partial copy of framework/bin): the file is
   # mirrored and a warning says the entries were not counted.

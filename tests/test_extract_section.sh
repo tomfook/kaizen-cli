@@ -418,6 +418,17 @@ test_list() {
     echo "  FAIL: fixture has 17 headings, --list printed $count"
     ok=1
   fi
+  assert_output_not_contains "$(cat "$ES_ERR")" "never closed" "every fence of the fixture is closed" || ok=1
+
+  # A fence left open hides the headings after it. The list is what it was and
+  # the exit code stays 0; the note names the line of the fence that is open,
+  # not of one that was closed before it.
+  printf '# A\n```\nx\n```\n## B\n- ~~~text\n```\n## Hidden\n' > "$TEST_HOME/open.md"
+  run_es --list "$TEST_HOME/open.md"
+  [ "$ES_RC" -eq 0 ] || { echo "  FAIL: an open fence: --list should exit 0, got $ES_RC"; ok=1; }
+  [ "$ES_OUT" = "1: # A
+5: ## B" ] || { echo "  FAIL: an open fence: listed: $ES_OUT"; ok=1; }
+  assert_output_contains "$(cat "$ES_ERR")" "Note: the code fence opened at line 6 is never closed" || ok=1
 
   record_result "$test_name" "$ok"
   teardown_test_env
