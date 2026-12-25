@@ -14,7 +14,7 @@ a dated record to leave alone is the reader's call.
 Usage:
   kaizen-ref-grep.py --project <root> [--base <git-ref>] [--term <word>]...
                      [--memory <dir>] [--knowledge <dir>] [--exclude <name>]...
-                     [--pending] [--max <N>]
+                     [--replaced <old> <new>]... [--pending] [--max <N>]
 
   --project    project root (a git work tree, or a directory inside one).
   --base       what the work tree is compared with. Default: HEAD, i.e. what
@@ -31,6 +31,12 @@ Usage:
                $KAIZEN_KNOWLEDGE_DIR (the parent of every registry).
   --exclude    file or directory name to leave out (past logs, archives).
                Repeatable; passed on to kaizen-check-refs.py.
+  --replaced   this change replaced one fixed string by another everywhere it
+               occurred. The replacement is applied to the old text again, and
+               a section that comes out as it stands now is counted under
+               uniform= instead of being listed under rewritten:. Repeatable;
+               applied in the order given. It says that nothing else changed
+               in the section — not that the new word is right there.
   --pending    direction 6: this change settled a point that was open. Lists
                the lines of docs/ and CLAUDE.md with a waiting-state word.
   --max        lines listed per direction (default 25); the rest is counted.
@@ -89,6 +95,11 @@ a section was read is not something it can tell.
                    one that consists of new lines only, or is gone as a whole,
                    has nothing to compare with: the diff shows all of it.
                    Blank lines do not count.
+  uniform:         only with --replaced: how many of the rewritten sections of a
+                   file lost or changed no line but by the replacement (a line
+                   that was added is in the diff). One occurrence left as it was,
+                   or one more word changed, and the section stays under
+                   rewritten:.
   other_changed:   the other changed files that still exist: not Markdown, or
                    new. They have no section to compare; the diff is what there
                    is to read.
@@ -102,6 +113,10 @@ Output: a [kaizen-ref-grep] block.
   changed= / changed:      what the run started from
   rewritten= / rewritten:  sections to read back whole: first line, lines lost
                            and gained, size of the text in bytes
+  replaced:                the replacement, and how often <old> was in the old
+                           text of the changed *.md files and is in the new one
+  uniform= / uniform:      sections taken off the rewritten: rows (the count of
+                           rewritten= still holds them)
   other_changed= / other_changed:  files to read in the diff
   untracked= / untracked:  files to Read, if this session wrote them
   gone= / gone:            what d1 searched for
@@ -128,6 +143,7 @@ Exit codes:
 python3 standard library only. Headings, fences, and pointer lines are read
 with the functions of kaizen-check-refs.py, which sits next to this script.
 """
+import difflib
 import importlib.util
 import os
 import re
@@ -299,6 +315,12 @@ def rewritten_blocks(old, new, hunks):
     return rows, grew
 
 
+def line_hunks(old, new):
+    """The hunks between two Docs, in the form rewritten_blocks takes."""
+    ops = difflib.SequenceMatcher(None, old.lines, new.lines, autojunk=False).get_opcodes()
+    return [(i1 + (i2 > i1), i2 - i1, j1 + (j2 > j1), j2 - j1) for tag, i1, i2, j1, j2 in ops if tag != 'equal']
+
+
 def clean_title(title):
     return title.replace('~~', '').strip()
 
@@ -318,7 +340,7 @@ def clip(s):
 
 def parse_args(argv):
     opt = {'project': None, 'base': None, 'terms': [], 'memory': None, 'knowledge': None,
-           'excludes': [], 'pending': False, 'max': 25}
+           'excludes': [], 'replaced': [], 'pending': False, 'max': 25}
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -328,6 +350,15 @@ def parse_args(argv):
         if a == '--pending':
             opt['pending'] = True
             i += 1
+            continue
+        if a == '--replaced':
+            pair = argv[i + 1:i + 3]
+            if len(pair) < 2:
+                raise Stop(3, ["--replaced needs two values: <old> <new>"], stderr=True)
+            if not pair[0].strip() or pair[0] == pair[1]:
+                raise Stop(3, ["--replaced needs a non-empty <old> that differs from <new>"], stderr=True)
+            opt['replaced'].append(tuple(pair))
+            i += 3
             continue
         if a in ('--project', '--base', '--term', '--memory', '--knowledge', '--exclude', '--max'):
             if i + 1 >= len(argv):
@@ -524,6 +555,7 @@ class Run:
 
     def say_rewritten(self, pairs):
         rows, grew, total = [], 0, 0
+        uniform, uniform_size = Counter(), 0
         for rel, st, old, new, old_rel in pairs:
             if old is None or new is None:
                 continue
@@ -536,17 +568,43 @@ class Run:
             grew += more
             titles = Counter(t for _, _, t in new.heads)
             raw = new.text.split('\n')
+            # The first lines of the sections that still lost a line once the replacement is made again.
+            differs = None
+            if self.opt['replaced'] and found:
+                text = old.text
+                for was, now in self.opt['replaced']:
+                    text = text.replace(was, now)
+                again = Doc(self.cr, old.shown, text)
+                differs = {a for _, a, _, _, _ in rewritten_blocks(again, new, line_hunks(again, new))[0]}
+                if not differs <= {a for _, a, _, _, _ in found}:
+                    differs = None      # the two comparisons disagree on where a line went: list them all
             for title, a, b, minus, plus in found:
                 body = '\n'.join(raw[a - 1 if title is None else a:b]) + ('\n' if b < len(raw) else '')
                 size = len(body.encode('utf-8'))
                 total += size
+                if differs is not None and a not in differs:
+                    uniform[rel] += 1
+                    uniform_size += size
+                    continue
                 what = '(before the first heading)' if title is None else '§ ' + title
                 note = ('; %d headings with this text: Read the file' % titles[title]
                         if title is not None and titles[title] > 1 else '')
                 rows.append('rewritten: %s %s (line %d, -%d +%d, %d B%s)' % (rel, what, a, minus, plus, size, note))
-        self.say("rewritten=%d section(s), %d B (%d more section(s) only gained lines)" % (len(rows), total, grew))
+        self.say("rewritten=%d section(s), %d B (%d more section(s) only gained lines)" % (len(rows) + sum(uniform.values()), total, grew))
         for r in rows:
             self.say(r)
+        if not self.opt['replaced']:
+            return
+        texts = [(old.text, new.text) for _, _, old, new, _ in pairs if old is not None and new is not None]
+        for was, now in self.opt['replaced']:
+            before, after = (sum(t[k].count(was) for t in texts) for k in (0, 1))
+            self.say('replaced: "%s" -> "%s" (%d in the old text, %d in the new)' % (was, now, before, after))
+            if not before:
+                self.say('warning: "%s" is not in the old text of a changed *.md file' % was)
+        self.say("uniform=%d section(s), %d B (no line lost or changed but by the replacement; a line that was added is in the diff)"
+                 % (sum(uniform.values()), uniform_size))
+        for rel in sorted(uniform):
+            self.say("uniform: %s (%d section(s))" % (rel, uniform[rel]))
 
     def say_other_changed(self):
         counts = {}
@@ -1078,7 +1136,8 @@ def main(argv):
                 print(line)
         if s.stderr:
             print("Usage: kaizen-ref-grep.py --project <root> [--base <git-ref>] [--term <word>]... "
-                  "[--memory <dir>] [--knowledge <dir>] [--exclude <name>]... [--pending] [--max <N>]  "
+                  "[--memory <dir>] [--knowledge <dir>] [--exclude <name>]... "
+                  "[--replaced <old> <new>]... [--pending] [--max <N>]  "
                   "(--help for the details)", file=sys.stderr)
         return s.code
 

@@ -851,6 +851,32 @@ default/projects/learnings/demo.md" "the commit holds the three files only" || o
   teardown_test_env
 }
 
+# A merge brings in docs/ that this registry has not seen: only a look after the
+# merge finds it, also when the merge was a fast-forward and made no commit.
+test_status_after_merge() {
+  local test_name="status: after a merge that brought in docs/ the copies are stale, fast-forward included, and sync brings them up"
+  setup_sync "$test_name"
+  local ok=0 how
+  for how in --ff-only --no-ff; do
+    git -C "$P" checkout -q -b "side$how"
+    printf '\n### Lesson %s\n' "$how" >> "$P/docs/LEARNINGS.md"
+    git -C "$P" commit -q -m side -- docs/LEARNINGS.md
+    git -C "$P" checkout -q -
+    run_reg status "$R" "$P"
+    assert_rc 0 || ok=1
+    git -C "$P" merge -q --no-edit "$how" "side$how"
+    run_reg status "$R" "$P"
+    assert_rc 1 || ok=1
+    has "learnings=stale" "$how: the merge made the copy stale" || ok=1
+    run_reg sync "$R" "$P"
+    assert_rc 0 || ok=1
+    run_reg status "$R" "$P"
+    has "status=clean" || ok=1
+  done
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 test_sync_asks_for_a_new_id() {
   local test_name="sync: an id the registry does not have stops it before anything is written; --new-mirror adds it"
   setup_sync "$test_name"
@@ -1200,6 +1226,7 @@ test_status
 test_templates_round_trip
 test_entry_count_not_counted
 test_sync_done
+test_status_after_merge
 test_sync_asks_for_a_new_id
 test_sync_keeps_text_of_the_mirror
 test_sync_failures

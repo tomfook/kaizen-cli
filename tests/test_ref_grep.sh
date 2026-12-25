@@ -1096,6 +1096,8 @@ test_command_step() {
   # A commit asked for directly does not go through Step 4: the checklist carries the re-read itself.
   item="$(bash "$EXTRACT" "$COMMITTING" 'コミット前チェックリスト')" || ok=1
   assert_output_contains "$item" "**\`rewritten:\` と \`other_changed:\` の行を読む**（ヒットではないので、\`fired=none\` の回にも出る）" || ok=1
+  # The line is written by a commit that rewrote no section, too: the reader of the checklist does not open Step 4 (#143).
+  assert_output_contains "$item" "**書き換えた節が 0 件の回も書く**" || ok=1
   assert_output_contains "$item" "\`.claude/skills/kaizen-update-docs/SKILL.md § Step 4: 承認後に更新実行\` の「節を書き換えたら、節全体を読み返す（必須）」" || ok=1
   assert_output_contains "$item" "コミットの報告に、そこにある \`読み返した節:\` の 1 行を書く" || ok=1
   assert_file_contains "$COMMITTING" "走査するのは Markdown だけである" \
@@ -1306,6 +1308,75 @@ test_rewritten() {
 }
 
 # --- Test 21: the changed files that have no section to read back, and the untracked ones ---
+# One word replaced everywhere: the script makes the replacement again in the old
+# text. What it takes off the list has no other change; everything else stays on it.
+test_replaced() {
+  local test_name="ref-grep --replaced: sections changed by the replacement alone are counted, the others stay listed"
+  setup_test_env "$test_name"
+  local ok=0
+  make_sections_repo
+  printf '%s\n' '# T' '' '## A' '' 'old one' '' '## B' '' 'old two' 'old three' '' '## C' '' 'old four, and more' '' \
+    '## D' '' 'old five' '' '## E' '' 'e1' 'e2' '' '## old F' '' 'f1' > "$P/docs/T.md"
+  printf '%s\n' '# V' '' 'old six' > "$P/docs/V.md"
+  git -C "$P" add -A && git -C "$P" commit -q -m words
+  sed 's/old/new/g' "$P/docs/T.md" > "$P/x" && mv "$P/x" "$P/docs/T.md"
+  sed 's/old/new/g' "$P/docs/V.md" > "$P/x" && mv "$P/x" "$P/docs/V.md"
+
+  # Without the option every section is listed.
+  run_rg --project "$P"
+  has "rewritten=6 section(s)" || ok=1
+  hasnt "uniform=" || ok=1
+
+  # The replacement and nothing else: the count stays, no row is left.
+  run_rg --project "$P" --replaced old new
+  has "rewritten=6 section(s)" "the count still holds them" || ok=1
+  rewritten_is "nothing but the replacement" "" || ok=1
+  has 'replaced: "old" -> "new" (7 in the old text, 0 in the new)' || ok=1
+  has "uniform=6 section(s)" || ok=1
+  has "uniform: docs/T.md (5 section(s))" || ok=1
+  has "uniform: docs/V.md (1 section(s))" || ok=1
+
+  # One occurrence put back (B), one more word changed on a replaced line (C), a
+  # line deleted (E): listed. A line that was only added (D) is in the diff.
+  swap_line "$P/docs/T.md" "new three" "old three" || ok=1
+  swap_line "$P/docs/T.md" "new four, and more" "new four, and less" || ok=1
+  drop_line "$P/docs/T.md" "e2" || ok=1
+  awk '{ print } $0 == "new five" { print "added" }' "$P/docs/T.md" > "$P/x" && mv "$P/x" "$P/docs/T.md"
+  run_rg --project "$P" --replaced old new
+  rewritten_is "what the replacement does not explain" "docs/T.md § B"$'\n'"docs/T.md § C"$'\n'"docs/T.md § E" || ok=1
+  has "rewritten=7 section(s)" || ok=1
+  has "uniform=4 section(s)" || ok=1
+  has "1 in the new)" "the occurrence that was left is counted" || ok=1
+
+  # A fixed string, not a pattern; a word that was never there takes nothing off the list.
+  run_rg --project "$P" --replaced 'o.d' new
+  has "uniform=0 section(s)" || ok=1
+  has 'warning: "o.d" is not in the old text of a changed *.md file' || ok=1
+  has "rewritten: docs/V.md" || ok=1
+
+  # Two replacements, in the order given.
+  make_sections_repo
+  swap_line "$P/docs/S.md" "a1" "z1" || ok=1
+  swap_line "$P/docs/S.md" "b1" "y1" || ok=1
+  run_rg --project "$P" --replaced a1 z1
+  rewritten_is "the second word was not named" "docs/S.md § Two" || ok=1
+  run_rg --project "$P" --replaced a1 z1 --replaced b1 y1
+  has "uniform=2 section(s)" || ok=1
+
+  # Arguments.
+  run_rg --project "$P" --replaced a1
+  rc_is 3 || ok=1
+  assert_output_contains "$RG_ERR" "--replaced needs two values: <old> <new>" || ok=1
+  run_rg --project "$P" --replaced a1 a1
+  rc_is 3 || ok=1
+  run_rg --project "$P" --replaced ' ' x
+  rc_is 3 || ok=1
+  assert_output_contains "$RG_ERR" "--replaced needs a non-empty <old> that differs from <new>" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 test_other_changed() {
   local test_name="ref-grep other_changed / untracked: code and new files are listed for reading; what git does not track is counted apart"
   setup_test_env "$test_name"
@@ -1405,6 +1476,7 @@ test_borrows_not_copies
 test_command_names_real_lines
 test_command_step
 test_rewritten
+test_replaced
 test_other_changed
 
 print_results

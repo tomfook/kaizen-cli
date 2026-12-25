@@ -328,6 +328,9 @@ test_cases_wording() {
 
   part="$(section "$CASES" 'コミットを分ける')" || ok=1
   assert_output_contains "$part" "- **境界は、編集を始める前に決める**。" || ok=1
+  # Read at the commit, when the edits are done: it has to say what is still possible (#143).
+  assert_output_contains "$part" "どのファイルも 1 つの意図だけに属するなら、分けてよい" || ok=1
+  assert_output_contains "$part" "同じファイルに混ざってから気づいたら、無理に分けず 1 コミットにし" || ok=1
   assert_output_contains "$part" "\`.claude/skills/kaizen-update-docs/SKILL.md § Step 3: 更新提案を一括表示\`" || ok=1
   assert_output_contains "$(bash "$EXTRACT" "$UPDATE_DOCS" 'Step 3: 更新提案を一括表示' 2>&1)" "**コミットを分けるなら、ここで決める**" \
     "the words the supporting file quotes should be in Step 3 of the command" || ok=1
@@ -356,11 +359,11 @@ test_merge_wording() {
   # Decided before the checklist: the scope table, with a pointer that can be checked.
   scope="$(section "$SKILL" '適用範囲の判定')" || ok=1
   assert_output_contains "$scope" "| マージコミット（\`git merge\` が作るコミット。衝突を解消したあとの確定を含む） | **下のチェックリストと、メッセージの書式（type・body）は当てない**。" || ok=1
-  assert_output_contains "$scope" "手順は \`$ref\` |" || ok=1
+  assert_output_contains "$scope" "レジストリのずれだけは、マージのあとに見る。手順は \`$ref\` |" || ok=1
   in_order "$(cat "$SKILL")" "| マージコミット（\`git merge\` が作るコミット。" "## コミット前チェックリスト" || ok=1
 
   # And from the table of conditions, like every other section of the supporting file.
-  assert_file_contains "$SKILL" "  | マージコミットを作る（\`git merge\`。衝突を解消したあとの確定を含む） | \`$ref\` |" || ok=1
+  assert_file_contains "$SKILL" "  | マージする（\`git merge\`・\`git pull\`。衝突を解消したあとの確定を含む） | \`$ref\` |" || ok=1
 
   # The two prohibitions a merge runs into say so themselves.
   assert_file_contains "$SKILL" "| **body なしのコミット** | 変更の背景が不明になる。マージコミットには当てない（→ \`$ref\`） |" || ok=1
@@ -384,12 +387,19 @@ test_merge_wording() {
   assert_output_contains "$part" "   git diff --name-status HEAD...MERGE_HEAD" || ok=1
   assert_output_contains "$part" "**確定も中止もせず、ユーザーに伝える**" || ok=1
   assert_output_contains "$part" "中止（\`git merge --abort\`）は、それをステージからも作業ツリーからも消す" || ok=1
-  assert_output_contains "$part" "4. 確定する: \`git commit --no-edit\`（パスを付けない）" || ok=1
+  assert_output_contains "$part" "5. 確定する: \`git commit --no-edit\`（パスを付けない）" || ok=1
+  assert_output_contains "$part" "4. プロジェクトにテストや lint があれば、確定の前に流す。衝突を解消した結果は、どちらのブランチのテストも通っていない。失敗したら、確定せずに直し、手順 1 からやり直す。" || ok=1
   assert_output_contains "$part" "マージの途中では、パスを付けたコミットは拒否される（\`fatal: cannot do a partial commit during a merge.\`）。" || ok=1
   assert_output_contains "$part" "付けない \`git commit\` と \`git merge --continue\` は、エディタを起動する" || ok=1
   assert_output_contains "$part" "（\`# Conflicts:\` で始まる行のまま、本文に残る）" || ok=1
   in_order "$part" "   git diff --cached --check -- <files>" "   git diff --name-status HEAD...MERGE_HEAD" || ok=1
-  in_order "$part" "   git diff --name-status HEAD...MERGE_HEAD" "4. 確定する:" || ok=1
+  in_order "$part" "   git diff --name-status HEAD...MERGE_HEAD" "4. プロジェクトにテスト" || ok=1
+  in_order "$part" "4. プロジェクトにテスト" "5. 確定する:" || ok=1
+  # What only the merge itself can show: the registry copies went stale (#143).
+  assert_output_contains "$part" "**マージのあとに、レジストリのずれを見る**（fast-forward で済んだ回と、\`git pull\` で取り込んだ回も）" || ok=1
+  assert_output_contains "$part" '/framework/bin/kaizen-registry.sh" status knowledge' || ok=1
+  assert_output_contains "$part" "衝突で止まっている間は同期しない。確定したあとに行う" || ok=1
+  in_order "$part" "5. 確定する:" "**マージのあとに、レジストリのずれを見る**" || ok=1
 
   teardown_test_env
   record_result "$test_name" "$ok"
@@ -409,6 +419,8 @@ test_request_range() {
     "| \`knowledge/\` の、それ以外のファイルの編集とコミット | 含まない |" \
     "（\`/kaizen-update-docs\`） | 含まない。コミットの依頼から、同コマンドを始めない |" \
     "| push（プロジェクトと \`knowledge/\` の、どちらのリポジトリも） | 含まない |" \
+    "- **頼まれたマージ（\`git pull\` を含む）も、同じ範囲で同期を含む**" \
+    "コミットの依頼は、マージを含まない" \
     "ユーザーが \`knowledge/\` に触らないよう求めた回は、同期しない。"; do
     assert_output_contains "$range" "$text" || ok=1
   done
@@ -469,6 +481,10 @@ test_docs_both_languages() {
   assert_file_contains "$d/DESIGN_PRINCIPLES.md" "git refuses a commit with paths while a merge is in progress" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "マージコミットだけは、チェックリストを当てない。" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "マージの途中では、git がパスを付けたコミットを拒否する" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "Two things can be checked only on the merge itself." || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "マージのあとでしか確かめられないものが 2 つある。" || ok=1
+  assert_file_contains "$d/QUICKSTART.md" "A merge you ask for is followed by the same update" || ok=1
+  assert_file_contains "$d/QUICKSTART.ja.md" "マージのあとに同じ更新をします" || ok=1
   assert_file_contains "$d/CUSTOMIZATION.ja.md" "ステージしたものの確認・パスを付けたコミット。" || ok=1
   assert_file_contains "$d/CUSTOMIZATION.ja.md" "は、分冊 \`COMMIT_CASES.md\` にある |" || ok=1
 
