@@ -3,7 +3,7 @@ project:
   id: "kaizen-cli"
   name: "Kaizen-CLI"
   status: released          # planning | developing | released | completed | on-hold
-  keywords: [claude-code, knowledge, workflow, framework, kaizen, registry, i18n, templates, symlink, idempotent, git-init, project-registry, testing, subagent, verification, unregister, audit, auto-memory, cross-project-learning, promotion-marker, next-steps, link-sync, static-lint, section-extract, reference-check, pathspec-commit, commit-cases, reference-gate, derived-index, criteria-split, fact-payload, payload-file, knowledge-search, purpose-criteria, deliberate-lane, promotion-candidate, inventory-log, off-script-steps, docs-inventory, evidence, ref-grep, stale-reference, approval-range, completion-checklist, reading-scope, held-back-section, reading-range, issue-source, byte-size, audit-flow, skill-skeleton, verbatim-split, ledger-rotation, merge-commit, correction-request, reread-list, rule-review, decision-sorting, registry-sync, commit-range, secret-search, mirror-restore, observation-fold, pull-request-merge]
+  keywords: [claude-code, knowledge, workflow, framework, kaizen, registry, i18n, templates, symlink, idempotent, git-init, project-registry, testing, subagent, verification, unregister, audit, auto-memory, cross-project-learning, promotion-marker, next-steps, link-sync, static-lint, section-extract, reference-check, pathspec-commit, commit-cases, reference-gate, derived-index, criteria-split, fact-payload, payload-file, knowledge-search, purpose-criteria, deliberate-lane, promotion-candidate, inventory-log, off-script-steps, docs-inventory, evidence, ref-grep, stale-reference, approval-range, completion-checklist, reading-scope, held-back-section, reading-range, issue-source, byte-size, audit-flow, skill-skeleton, verbatim-split, ledger-rotation, merge-commit, correction-request, reread-list, rule-review, decision-sorting, registry-sync, commit-range, secret-search, mirror-restore, observation-fold, pull-request-merge, mutation-check]
   created: "2026-02-18"
   updated: "2026-12-25"
 ---
@@ -27,7 +27,7 @@ This section names the parts, and changes when a part is added, removed, or rena
 - **Project registry**: `knowledge/projects/` holds a copy of each project's summary and lessons and a table generated from them; `/kaizen-unregister-project` removes a project
 - **Guardrail skills**: `kaizen-editing-knowledge` for edits of `knowledge/` and skills, `kaizen-committing-project` for commits
 - **Scripts** (`framework/bin/`): what can be counted, searched, compared, or moved mechanically is done by a script, and the skills read its output. A check that did not run is never reported as "nothing found"
-- **Tests** (`tests/`): shell tests and a static lint of the distributed files
+- **Tests** (`tests/`): shell tests and a static lint of the distributed files, and a mutation check that shows which broken rules the tests do not notice (`mutation_check.py`, run by hand, not in CI)
 
 ## Tech Stack
 
