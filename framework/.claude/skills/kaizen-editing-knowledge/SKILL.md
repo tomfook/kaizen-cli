@@ -2,7 +2,8 @@
 name: kaizen-editing-knowledge
 description: >-
   Applied when editing files under knowledge/ or .claude/skills/.
-  Must auto-activate whenever these directory paths are part of the operation.
+  Must auto-activate whenever these directory paths are part of the operation,
+  every time, even when it is already loaded in this session.
   Provides guardrails for safe operations in symlinked environments: checks before and after an edit,
   SSOT verification, and supporting files for delete/move/merge/split, file operations, and skill development.
 ---

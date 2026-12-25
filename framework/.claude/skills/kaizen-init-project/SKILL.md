@@ -5,7 +5,8 @@ description: >-
   Creates knowledge/, skills/, commands/, and agents/ symlinks, generates CLAUDE.md and PROJECT_SUMMARY.md,
   and registers the project in the registry (details/ mirror + regenerated INDEX.md).
   In a project that is already initialized, it asks nothing and only syncs the links to the
-  distributed skills, commands, and agents (run it after updating Kaizen-CLI).
+  distributed skills, commands, and agents (run it after updating Kaizen-CLI), and reports
+  links that .gitignore does not cover.
   Usage: "/kaizen-init-project"
 disable-model-invocation: true
 ---
@@ -69,11 +70,20 @@ Step 1 の `initialized` の値で分岐する（判定はスクリプトが行�
 
    出力の読み方は、Step 5 の表と同じ。`error` なら、その内容を表示して終了する（同期できたと報告しない）。
 
-3. ユーザーに報告して終了する:
+3. リンクが `.gitignore` で除外されているかを確認する（読み取りだけ。この節では書き込まない）:
+
+   ```bash
+   bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" check-ignore
+   ```
+
+   出力の読み方は、Step 5.5 の表と同じ。ただし、追記はせず、手順 4 で報告する。
+
+4. ユーザーに報告して終了する:
    - 初期化済みのプロジェクトなので、リンクの同期だけを行ったこと
    - `linked:` / `removed:` の項目（`clean` だった回は「リンクは最新で、変更なし」）
    - リンクを変更した回は、**新しいセッションから**一覧に反映されること
    - `foreign:` の行があれば、その項目（スクリプトは触れない。意図した複製なら、そのままでよい。配布版に戻すなら、ユーザーが削除したあとで、もう一度このスキルを実行する）
+   - 手順 3 が `drift` の回は、`missing:`・`keep:`・`tracked:` の行と、足りない行を追記するコマンド（`bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" add-ignore`）。`error` の回は、確認できなかったこと（`clean` の回は、何も書かなくてよい）
 
 **初期化からやり直したいと言われたとき**（レジストリを替えるなど）: `knowledge` がシンボリックリンクなら、ユーザーがそのリンクだけを外して（`rm knowledge`。リンク先の中身は消えない）このスキルを再実行すると、`initialized=no` になり、質問から始まる。既存の `docs/` は上書きされない。元のレジストリの登録も消すなら、リンクを外す前に `/kaizen-unregister-project` を実行する。リンクを外す操作は、このスキルからは行わない。
 
@@ -109,7 +119,7 @@ Step 1 の `initialized` の値で分岐する（判定はスクリプトが行�
    fi
    ```
 
-4. Step 2 → 5 → 6 → 8 → 9 → 10 → 11 の順に進む。**Step 3（質問）・Step 4（リンクは既にある）・Step 7（復元した）は行わない**。Step 3 で決めるはずの値は、次から取る:
+4. Step 2 → 5 → 5.5 → 6 → 8 → 9 → 10 → 11 の順に進む。**Step 3（質問）・Step 4（リンクは既にある）・Step 7（復元した）は行わない**。Step 3 で決めるはずの値は、次から取る:
 
    | 値 | 取り方 |
    |---|---|
@@ -271,6 +281,31 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" sync-links
 
 `foreign:` の行がある場合（配布名と同じ場所に、配布物へのリンクでない実体や別の場所へのリンクがある）: スクリプトは触れない。該当項目をユーザーに示し、意図した複製かどうかを確認する。意図しないものなら、ユーザーが削除したあとで `sync-links` を再実行すると配布版に戻る。
 
+### 5.5 リンクを `.gitignore` で除外する
+
+`knowledge` と `.claude/` の `kaizen-*` のリンクは、手元の絶対パスと、私有のナレッジを指す。プロジェクトのリポジトリにはコミットしない。除外されているかは、スクリプトが git に問い合わせて判定する（`.gitignore` の文字列を見て判定しない。`/knowledge/` のように末尾が `/` の行は、リンクに当たらない）:
+
+```bash
+bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" check-ignore
+```
+
+| 終了コード | `status` | 対応 |
+|---|---|---|
+| `0` | `clean` | 質問せずに Step 6 へ |
+| `1` | `drift` | 下の行ごとの対応 |
+| `3` | `error` | 確認できなかったこと（`error` の内容）を伝えて、Step 6 へ進む |
+
+- `missing:`（足りない行）と `keep:`（配布物の名前で置いた手直しのコピーを、これまでどおりコミットできるようにする行）があれば、行をユーザーに示し、`.gitignore` の末尾に追記してよいかを聞く。承認されたら、次を実行する（手で書かない）:
+
+  ```bash
+  bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" add-ignore
+  ```
+
+  `added:` の行を Step 10 で報告する。`status=error` なら、`error` の内容を伝えて続行する。断られたら書かず、`git add -A` などでリンクがコミットに入りうることを伝える
+- `tracked:`（既にコミットかステージされているリンク）は、`.gitignore` に書いても外れない。項目と、追跡だけを外すコマンド（`git rm --cached -- <パス>`。手元のリンクは消えない）を示す。このスキルからは実行しない
+- `hidden:`（既に無視されている手直しのコピー）は、そのままではコミットされないことを伝える。コミットしたいなら、除外の行より後に `!/.claude/<種類>/<名前>` を足す
+- `repo=no` は、まだ git のリポジトリでないことを表す。最初の `git add` より前に要る行なので、対応は変えない
+
 ### 6. CLAUDE.md の生成
 
 Step 2 でスキップになった回は、この Step を行わない。
@@ -369,6 +404,7 @@ ls docs/LEARNINGS.md
 - `knowledge/` が `$KAIZEN_KNOWLEDGE_DIR/$REGISTRY_NAME` へのsymlinkであること
 - `.claude/skills/`・`.claude/commands/`・`.claude/agents/` に Kaizen-CLI の配布物への symlink が同期されたこと（Step 5 の `linked:` / `removed:` の項目。`unchanged` なら「変更なし」）
 - 追加されたコマンド・スキル・エージェントは、**新しいセッションから**一覧に反映されること
+- `.gitignore` に追記した行（Step 5.5 の `added:`。断られた回・確認できなかった回は、その旨。`tracked:` があれば、その項目も）
 - `CLAUDE.md` が生成されたこと（追記・スキップした回は、その旨。追記する節が揃っていたので質問せずにスキップした回は、その理由も）
 - `docs/PROJECT_SUMMARY.md` が生成されたこと
 - `docs/LEARNINGS.md` が生成されたこと
@@ -389,7 +425,7 @@ ls docs/LEARNINGS.md
 
 | 禁止 | 理由 |
 |------|------|
-| 既存ファイルの上書き | ユーザーの作業内容を破壊する |
+| 既存ファイルの上書き | ユーザーの作業内容を破壊する（`.gitignore` への追記は、承認のあとに `add-ignore` だけが行う） |
 | テンプレートファイルの直接編集 | 全ユーザーに影響 |
 | `$KAIZEN_CLI_DIR` 配下のファイル変更 | 配布元リポジトリを汚染 |
 | `$KAIZEN_KNOWLEDGE_DIR` の構造変更 | 他プロジェクトに影響（レジストリ登録・新規レジストリ作成を除く） |

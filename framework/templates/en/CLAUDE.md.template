@@ -24,6 +24,9 @@
 - **[docs/LEARNINGS.md](./docs/LEARNINGS.md)** — Project-specific lessons (failures, constraints, pitfalls)
 
 ### Knowledge Base
+
+`knowledge/` is the developer's own private knowledge (a symlink created by [Kaizen-CLI](https://github.com/tomfook/kaizen-cli)) and is not part of this repository. Where it is missing, skip the references to `knowledge/` and the `/kaizen-*` commands. A committed file (documents, code comments) that refers to `knowledge/` states the point itself; the reference is only a supplement.
+
 - **[knowledge/meta/INDEX.md](./knowledge/meta/INDEX.md)** — Find documents by what you want to do
 
 ### Kaizen-CLI Workflow

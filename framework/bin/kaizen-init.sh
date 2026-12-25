@@ -14,6 +14,10 @@
 #                                   distributed skills/commands/agents (read-only)
 #   sync-links [project_dir]      — Create missing links and remove dangling ones
 #                                   (idempotent; never touches non-kaizen entries)
+#   check-ignore [project_dir]    — Would git leave the links that initialization creates
+#                                   (knowledge, .claude/*/kaizen-*) out of a commit? (read-only)
+#   add-ignore [project_dir]      — Append the lines check-ignore reports to .gitignore
+#                                   (idempotent; existing lines are not changed)
 #
 # Exit codes: 0=success, 1=validation/environment error, 2=usage error,
 #             3=valid but generic project ID
@@ -22,6 +26,10 @@
 #             3=cannot determine (project dir missing / nothing distributed)
 # Exit codes (sync-links):  0=in sync after the run, 1=a link operation failed,
 #             2=usage error, 3=cannot determine
+# Exit codes (check-ignore): 0=clean, 1=drift (a line is missing, or a link is already
+#             tracked), 2=usage error, 3=cannot determine (no git, project dir missing)
+# Exit codes (add-ignore):  0=no line is missing after the run, 1=could not be written or
+#             a link is still not ignored, 2=usage error, 3=cannot determine
 
 set -euo pipefail
 
@@ -434,6 +442,212 @@ do_sync_links() {
   return 0
 }
 
+# --- check-ignore / add-ignore subcommands ---
+#
+# The links hold machine-specific absolute paths and point at private knowledge,
+# so they do not belong in a project's repository. git is asked about each path
+# instead of comparing the text of .gitignore: "/knowledge/" looks right and does
+# not match a symlink, while a line such as "/.claude/" covers three of ours.
+#
+#   missing — a line to add: at least one of the links it stands for is not ignored
+#   keep    — a line to add with it: a customized copy under a distributed name that
+#             the new pattern would hide although it can be committed today
+#   hidden  — a customized copy that is ignored already (information only)
+#   tracked — a link that is in the index; an ignore line has no effect on it
+#
+# A project that is not a git repository yet is judged as well (repo=no), against
+# an empty throwaway repository: the lines are wanted before the first `git add`.
+
+readonly IGNORE_HEADER="# Links created by Kaizen-CLI (machine-specific; knowledge/ is private)"
+
+# ignore_git <args...> — git, run for the project in the current directory
+ignore_git() {
+  if [ -n "$IGNORE_TMP" ]; then
+    git --git-dir="$IGNORE_TMP" --work-tree=. "$@"
+  else
+    git "$@"
+  fi
+}
+
+# is_ignored <path> — 0=ignored, 1=not ignored; a failure of git sets IGNORE_ERROR.
+# --no-index: a tracked path is judged by the patterns too.
+is_ignored() {
+  local rc=0 out
+  out="$(ignore_git check-ignore -q --no-index -- "$1" 2>&1)" || rc=$?
+  if [ "$rc" -gt 1 ]; then
+    IGNORE_ERROR="git check-ignore failed for $1: $out"
+  fi
+  [ "$rc" -eq 0 ]
+}
+
+# scan_ignore — for the current directory; fills IGNORE_* globals.
+scan_ignore() {
+  local kind name path entry line_missing copies
+
+  IGNORE_MISSING=""
+  IGNORE_KEEP=""
+  IGNORE_HIDDEN=""
+  IGNORE_TRACKED=""
+  IGNORE_ERROR=""
+
+  # A real directory called knowledge is not ours to ignore.
+  if [ -L knowledge ] || [ ! -e knowledge ]; then
+    is_ignored knowledge || IGNORE_MISSING="/knowledge"$'\n'
+  fi
+
+  for kind in $LINK_KINDS; do
+    line_missing="no"
+    while IFS= read -r name; do
+      [ -n "$name" ] || continue
+      path=".claude/$kind/$name"
+      if [ -e "$path" ] && [ ! -L "$path" ]; then continue; fi
+      is_ignored "$path" || line_missing="yes"
+    done < <(list_expected "$kind")
+
+    copies=""
+    for entry in ".claude/$kind"/kaizen-*; do
+      if [ ! -e "$entry" ] || [ -L "$entry" ]; then continue; fi
+      if is_ignored "$entry"; then
+        if [ -z "$(ignore_git ls-files -- "$entry" 2>/dev/null)" ]; then
+          IGNORE_HIDDEN="${IGNORE_HIDDEN}${kind}/$(basename "$entry")"$'\n'
+        fi
+      else
+        copies="${copies}!/${entry}"$'\n'
+      fi
+    done
+
+    if [ "$line_missing" = "yes" ]; then
+      IGNORE_MISSING="${IGNORE_MISSING}/.claude/${kind}/kaizen-*"$'\n'
+      IGNORE_KEEP="${IGNORE_KEEP}${copies}"
+    fi
+  done
+
+  # Mode 120000 = symlink: a customized copy in the index is meant to be there.
+  IGNORE_TRACKED="$(ignore_git ls-files -s -- knowledge '.claude/skills/kaizen-*' \
+    '.claude/commands/kaizen-*' '.claude/agents/kaizen-*' 2>/dev/null \
+    | grep '^120000 ' | cut -f 2-)" || IGNORE_TRACKED=""
+
+  [ -z "$IGNORE_ERROR" ]
+}
+
+# ignore_error <message> — the block for "cannot determine"
+ignore_error() {
+  echo "[kaizen-ignore]"
+  echo "status=error"
+  echo "error=$1"
+  echo "[/kaizen-ignore]"
+}
+
+print_ignore_lines() {
+  local label="$1" list="$2" item
+  while IFS= read -r item; do
+    [ -z "$item" ] || echo "$label: $item"
+  done <<<"$list"
+}
+
+# run_ignore <check-ignore|add-ignore> [project_dir]
+run_ignore() {
+  local sub="$1"; shift
+  if [ "$#" -gt 1 ]; then
+    echo "Usage: kaizen-init.sh $sub [project_dir]" >&2
+    return 2
+  fi
+  local project_dir="${1:-$PWD}" repo="yes" rc=0
+  if [ ! -d "$project_dir" ]; then
+    ignore_error "project directory does not exist: $project_dir"
+    return 3
+  fi
+  if ! command -v git >/dev/null 2>&1; then
+    ignore_error "git not found"
+    return 3
+  fi
+  cd "$project_dir"
+  project_dir="$(pwd)"
+
+  if [ -z "$(list_expected skills)$(list_expected commands)$(list_expected agents)" ]; then
+    ignore_error "no distributed kaizen-* items found under $KAIZEN_CLI_DIR/framework/.claude"
+    return 3
+  fi
+
+  IGNORE_TMP=""
+  if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" != "true" ]; then
+    repo="no"
+    IGNORE_TMP="$(mktemp -d)"
+    trap 'rm -rf "$IGNORE_TMP"' EXIT
+    git init -q --bare "$IGNORE_TMP" >/dev/null 2>&1 || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      ignore_error "could not create a temporary git repository"
+      return 3
+    fi
+  fi
+
+  if ! scan_ignore; then
+    ignore_error "$IGNORE_ERROR"
+    return 3
+  fi
+
+  if [ "$sub" = "check-ignore" ]; then
+    report_ignore "$project_dir" "$repo"
+  else
+    add_ignore "$project_dir" "$repo"
+  fi
+}
+
+report_ignore() {
+  local status="clean"
+  if [ -n "$IGNORE_MISSING$IGNORE_TRACKED" ]; then status="drift"; fi
+
+  echo "[kaizen-ignore]"
+  echo "status=$status"
+  echo "project_dir=$1"
+  echo "repo=$2"
+  print_ignore_lines missing "$IGNORE_MISSING"
+  print_ignore_lines keep "$IGNORE_KEEP"
+  print_ignore_lines hidden "$IGNORE_HIDDEN"
+  print_ignore_lines tracked "$IGNORE_TRACKED"
+  echo "[/kaizen-ignore]"
+  [ "$status" = "clean" ]
+}
+
+add_ignore() {
+  local added="$IGNORE_MISSING$IGNORE_KEEP" status="unchanged" error="" gap=""
+
+  if [ -n "$added" ]; then
+    status="added"
+    if [ -s .gitignore ]; then
+      gap=$'\n'
+      # Without a second one, the first line would be glued to an unterminated last line.
+      if [ -n "$(tail -c 1 .gitignore)" ]; then gap=$'\n\n'; fi
+    fi
+    # One simple command: a failed redirection of a { group; } passes `if !` unseen.
+    if ! printf '%s%s\n%s' "$gap" "$IGNORE_HEADER" "$added" >> .gitignore; then
+      status="error"
+      error="could not write .gitignore"
+      added=""
+    elif ! scan_ignore; then
+      status="error"
+      error="$IGNORE_ERROR"
+    elif [ -n "$IGNORE_MISSING" ]; then
+      status="error"
+      error="the lines were added, but a link is still not ignored (another ignore file may re-include it)"
+    fi
+  fi
+
+  echo "[kaizen-ignore]"
+  echo "status=$status"
+  echo "project_dir=$1"
+  echo "repo=$2"
+  print_ignore_lines added "$added"
+  if [ "$status" = "error" ]; then
+    print_ignore_lines missing "$IGNORE_MISSING"
+    echo "error=$error"
+  fi
+  print_ignore_lines hidden "$IGNORE_HIDDEN"
+  print_ignore_lines tracked "$IGNORE_TRACKED"
+  echo "[/kaizen-ignore]"
+  [ "$status" != "error" ]
+}
+
 # --- Main dispatch ---
 
 case "${1:-}" in
@@ -443,8 +657,9 @@ case "${1:-}" in
   validate-project-id) shift; do_validate_project_id "$@" ;;
   check-links) shift; do_check_links "$@" ;;
   sync-links) shift; do_sync_links "$@" ;;
+  check-ignore|add-ignore) run_ignore "$@" ;;
   *)
-    echo "Usage: kaizen-init.sh <verify|list-registries|validate-registry-name|validate-project-id|check-links|sync-links>" >&2
+    echo "Usage: kaizen-init.sh <verify|list-registries|validate-registry-name|validate-project-id|check-links|sync-links|check-ignore|add-ignore>" >&2
     exit 2
     ;;
 esac

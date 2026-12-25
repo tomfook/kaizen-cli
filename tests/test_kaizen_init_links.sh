@@ -494,11 +494,12 @@ $SYNC_ONLY_HEADING
   assert_output_contains "$section" '**Step 1.6 以降には進まない**' "the yes branch ends here" || ok=1
   assert_output_contains "$section" 'ユーザーに質問しない' "the yes branch asks nothing" || ok=1
 
-  # Every command of the section, in order: nothing but the two link subcommands.
+  # Every command of the section, in order: the two link subcommands, and a check that only reads.
   commands=$(printf '%s\n' "$section" | awk '/^ *```/ { inside = !inside; next } inside' | sed 's/^ *//')
   if [ "$commands" != 'bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" check-links
-bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" sync-links' ]; then
-    echo "  FAIL: the branch should run check-links, then sync-links, and nothing else"
+bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" sync-links
+bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" check-ignore' ]; then
+    echo "  FAIL: the branch should run check-links, sync-links, check-ignore (read-only), and nothing else"
     echo "$commands" | sed 's/^/    | /'
     ok=1
   fi

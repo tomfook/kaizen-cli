@@ -75,6 +75,22 @@ test_skeleton_stays_small() {
   record_result "$test_name" "$ok"
 }
 
+# --- Every edit starts the skill ---
+
+test_invoked_every_time() {
+  local test_name="editing skill: the description asks for a new invocation, also when it is already loaded"
+  echo "--- [$test_name] ---"
+  local ok=0 fm
+
+  # The description is what decides whether the skill is invoked, so the words
+  # have to be in the frontmatter, not only somewhere in the file.
+  fm="$(awk 'NR > 1 && $0 == "---" { exit } NR > 1' "$SKILL")"
+  assert_output_contains "$fm" "Must auto-activate whenever these directory paths are part of the operation," || ok=1
+  assert_output_contains "$fm" "every time, even when it is already loaded in this session." || ok=1
+
+  record_result "$test_name" "$ok"
+}
+
 # --- Test 3: every pointer to a reason lands on a section ---
 
 test_rationale_pointers_resolve() {
@@ -303,6 +319,7 @@ echo ""
 
 test_table_and_files_agree
 test_skeleton_stays_small
+test_invoked_every_time
 test_rationale_pointers_resolve
 test_moved_sections_are_reachable
 test_no_recursive_grep_recipe
