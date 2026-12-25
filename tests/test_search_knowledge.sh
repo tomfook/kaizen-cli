@@ -139,7 +139,7 @@ test_basic() {
   assert_output_contains "$SK_OUT" "  knowledge/meta/NOTE.md" || ok=1
   assert_output_contains "$SK_OUT" "  knowledge/tools/c.sh" \
     "files that are not Markdown are searched too" || ok=1
-  assert_output_contains "$SK_OUT" "  framework/skills/kaizen-demo/SKILL.md" \
+  assert_output_contains "$SK_OUT" "  .claude/skills/kaizen-demo/SKILL.md" \
     "a rule written in a skill must be found" || ok=1
   assert_output_not_contains "$SK_OUT" "blob.bin" "binary files are left out" || ok=1
 
@@ -152,7 +152,7 @@ test_basic() {
   knowledge/meta/CRLF.md
   knowledge/meta/NOTE.md
   knowledge/tools/c.sh
-  framework/skills/kaizen-demo/SKILL.md'
+  .claude/skills/kaizen-demo/SKILL.md'
   if [ "$k_block" != "$want" ]; then
     echo "  FAIL: the [K] list differs from the expected one:"
     printf '%s\n' "$k_block" | sed 's/^/    | /'
@@ -332,7 +332,7 @@ knowledge/aws/projects/KEEP.md § Nested (L1-2)
 knowledge/meta/CRLF.md § Win (L1-2)
 knowledge/meta/NOTE.md § Two (L3-8)
 knowledge/tools/c.sh (not split into sections: the whole file) (L1-2)
-framework/skills/kaizen-demo/SKILL.md § Rule (L1-2)
+.claude/skills/kaizen-demo/SKILL.md § Rule (L1-2)
 EOF
 )"
   got="$(r_block)"
@@ -526,9 +526,63 @@ test_also() {
   assert_output_contains "$SK_OUT" "  L2 (§ Decided): foo decided" || ok=1
   assert_output_contains "$SK_OUT" "  .claude/skills/own/SKILL.md" \
     "the project's own skill is found" || ok=1
-  # The linked framework skill is reported once, at its source.
-  assert_output_not_contains "$SK_OUT" ".claude/skills/kaizen-demo/SKILL.md" || ok=1
-  assert_output_contains "$SK_OUT" "  framework/skills/kaizen-demo/SKILL.md" || ok=1
+  # The linked framework skill is one file: listed once, by the path of the link.
+  if [ "$(printf '%s\n' "$SK_OUT" | grep -cE '^  .*skills/kaizen-demo/SKILL.md$')" != 1 ]; then
+    echo "  FAIL: the linked skill should be listed once under [K]"
+    ok=1
+  fi
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# --- Test 8b: every printed path opens ---
+
+# check_paths_open <where> — each section of [R] is handed, as printed, to
+# kaizen-extract-section.sh in the directory of the search, and must contain foo.
+check_paths_open() {
+  local line file heading n=0 bad=0 text
+  while IFS= read -r line; do
+    case "$line" in *" § "*) ;; *) continue ;; esac
+    n=$((n + 1))
+    file="${line%% § *}"
+    heading="${line#* § }"
+    heading="${heading% (L*}"
+    text="$(cd "${SK_CWD:-$PROJ}" && bash "$CLI/framework/bin/kaizen-extract-section.sh" "$file" "$heading" 2>&1)" || bad=1
+    case "$text" in *foo*) ;; *) bad=1; echo "  FAIL: $1: does not open as printed: $line" ;; esac
+  done <<<"$(r_block)"
+  [ "$n" -gt 0 ] || { echo "  FAIL: $1: no section to open"; bad=1; }
+  return "$bad"
+}
+
+test_paths_open() {
+  local test_name="search: a printed path opens as it is, also where the project has no link"
+  setup_test_env "$test_name"
+  local ok=0 real
+  make_fixture
+  printf '## Not linked\nfoo command\n' > "$CLI/framework/.claude/commands/kaizen-x.md"
+  real="$(cd "$CLI" && pwd -P)"
+
+  run_sk --also docs foo
+  check_paths_open "a project" || ok=1
+  assert_output_contains "$SK_OUT" "[H] .claude/skills/kaizen-demo/SKILL.md (1 line(s))" || ok=1
+  assert_output_contains "$SK_OUT" "  $real/framework/.claude/commands/kaizen-x.md" \
+    "no link in the project: the path in the checkout" || ok=1
+
+  # The project's own file under the same name is not the file with the hit.
+  rm "$PROJ/.claude/skills/kaizen-demo"
+  mkdir "$PROJ/.claude/skills/kaizen-demo"
+  printf '## Own copy\nfoo changed\n' > "$PROJ/.claude/skills/kaizen-demo/SKILL.md"
+  run_sk --also .claude/skills foo
+  check_paths_open "a project with its own copy" || ok=1
+  assert_output_contains "$SK_OUT" "  $real/framework/.claude/skills/kaizen-demo/SKILL.md § Rule (L1-2)" || ok=1
+  assert_output_contains "$SK_OUT" "  .claude/skills/kaizen-demo/SKILL.md § Own copy (L1-2)" || ok=1
+
+  # In the checkout itself the path is short.
+  SK_CWD="$CLI"
+  run_sk foo
+  check_paths_open "the checkout" || ok=1
+  assert_output_contains "$SK_OUT" "  framework/.claude/commands/kaizen-x.md § Not linked (L1-2)" || ok=1
 
   record_result "$test_name" "$ok"
   teardown_test_env
@@ -549,7 +603,7 @@ test_partial() {
   expect_rc 1 "no knowledge/ in the current directory" || ok=1
   assert_output_contains "$SK_OUT" "not-scanned: knowledge/ (no knowledge/ in the current directory" || ok=1
   assert_output_contains "$SK_OUT" '[K] "foo": 1 file(s)' || ok=1
-  assert_output_contains "$SK_OUT" "  framework/skills/kaizen-demo/SKILL.md" || ok=1
+  assert_output_contains "$SK_OUT" "/cli/framework/.claude/skills/kaizen-demo/SKILL.md" || ok=1
   assert_output_contains "$SK_OUT" "[S] not checked: the knowledge directory was not scanned" || ok=1
   assert_output_contains "$SK_OUT" "status=partial" || ok=1
 
@@ -707,6 +761,8 @@ test_call_sites() {
   # The criteria explain the command and what a 0 can mean besides absence.
   local criteria="$FW/skills/kaizen-reflect-learning/CRITERIA.md"
   assert_file_contains "$criteria" 'bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh"' || ok=1
+  assert_file_contains "$criteria" 'パスは `[H]`・`[R]` も同じ形で、プロジェクトルートからそのまま Read や `kaizen-extract-section.sh` に渡せる。配布物は `.claude/...` と出る' \
+    "the criteria say that a printed path opens as it is" || ok=1
   local mode
   while IFS= read -r mode; do
     assert_file_contains "$criteria" "$mode" "CRITERIA.md should list the failure mode: $mode" || ok=1
@@ -775,6 +831,7 @@ test_sections
 test_clip
 test_uncommitted
 test_also
+test_paths_open
 test_partial
 test_unreadable_file
 test_broken_grep
