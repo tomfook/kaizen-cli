@@ -99,7 +99,9 @@ test_table_and_sections_agree() {
   [ "$n" -ge 8 ] || { echo "  FAIL: $n rows read from the table (want at least 8)"; ok=1; }
 
   # The table is above the steps: a condition that is met in Step 1 is known by then.
-  if ! awk '$0 == "## 分冊と読む条件" { a = NR } $0 == "## 実行手順" { b = NR } END { exit !(a && b && a < b) }' "$SKILL"; then
+  # In bytes: without it this failed on macOS only (CI, 2026-12-25). Inferred, not
+  # reproduced: `==` in that awk follows the collation, where Japanese headings tie.
+  if ! LC_ALL=C awk '$0 == "## 分冊と読む条件" { a = NR } $0 == "## 実行手順" { b = NR } END { exit !(a && b && a < b) }' "$SKILL"; then
     echo "  FAIL: the table of reading conditions should come before the steps"
     ok=1
   fi

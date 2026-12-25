@@ -3,9 +3,9 @@ project:
   id: "kaizen-cli"
   name: "Kaizen-CLI"
   status: released          # planning | developing | released | completed | on-hold
-  keywords: [claude-code, knowledge, workflow, framework, kaizen, registry, i18n, templates, symlink, idempotent, git-init, project-registry, testing, subagent, verification, unregister, audit, auto-memory, cross-project-learning, promotion-marker, next-steps, link-sync, static-lint, section-extract, reference-check, pathspec-commit, commit-cases, reference-gate, derived-index, criteria-split, fact-payload, payload-file, knowledge-search, purpose-criteria, deliberate-lane, promotion-candidate, inventory-log, off-script-steps, docs-inventory, evidence, ref-grep, stale-reference, approval-range, completion-checklist, reading-scope, held-back-section, reading-range, issue-source, byte-size, audit-flow, skill-skeleton, verbatim-split, ledger-rotation, merge-commit, correction-request, reread-list, rule-review, decision-sorting, registry-sync, commit-range, secret-search, mirror-restore, observation-fold]
+  keywords: [claude-code, knowledge, workflow, framework, kaizen, registry, i18n, templates, symlink, idempotent, git-init, project-registry, testing, subagent, verification, unregister, audit, auto-memory, cross-project-learning, promotion-marker, next-steps, link-sync, static-lint, section-extract, reference-check, pathspec-commit, commit-cases, reference-gate, derived-index, criteria-split, fact-payload, payload-file, knowledge-search, purpose-criteria, deliberate-lane, promotion-candidate, inventory-log, off-script-steps, docs-inventory, evidence, ref-grep, stale-reference, approval-range, completion-checklist, reading-scope, held-back-section, reading-range, issue-source, byte-size, audit-flow, skill-skeleton, verbatim-split, ledger-rotation, merge-commit, correction-request, reread-list, rule-review, decision-sorting, registry-sync, commit-range, secret-search, mirror-restore, observation-fold, pull-request-merge]
   created: "2026-02-18"
-  updated: "2026-12-24"
+  updated: "2026-12-25"
 ---
 
 # Kaizen-CLI
@@ -34,7 +34,7 @@ This section names the parts, and changes when a part is added, removed, or rena
 - Pure Claude Code skills/commands/knowledge files (no runtime dependencies)
 - Bash (setup.sh, framework/bin/, tests/) with POSIX awk (restricted frontmatter reader and INDEX generator in `kaizen-registry.sh`)
 - Python 3 (optional, standard library only; reference checking, the reference check after edits, the verbatim split and the ledger rotation — when absent, skipped with a note, replaced by a named search (the reference check after edits) or by manual steps)
-- GitHub CLI `gh` (optional; `suggest-next` reads issues with it — skipped with a note when absent)
+- GitHub CLI `gh` (optional; `suggest-next` reads issues with it — skipped with a note when absent; the commit skill merges a pull request the user asked for with it — left to the user when absent)
 - GitHub Actions (link-check CI; shell tests on Ubuntu and macOS)
 
 ## Design Decisions
