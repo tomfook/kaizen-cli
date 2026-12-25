@@ -4,6 +4,7 @@ description: >-
   Applied when committing project code with git.
   Must auto-activate on commit-related requests ("commit", "git commit", "/commit", "コミットして"),
   every time, even when it is already loaded in this session.
+  Also on requests to merge a branch or a pull request ("merge this PR", "マージして").
   Ensures Conventional Commits messages, secret scanning, symlink-safe staging,
   registry sync before commit, and a commit that names its paths.
   Scope is the project's own repository; in knowledge/ it only syncs this
@@ -14,7 +15,7 @@ description: >-
 
 プロジェクト内コードを git commit するときに毎回チェックすべき項目。
 
-**コミットの依頼のたびに、発動し直す**（Skill ツール）。同じセッションで読み込み済みでも、覚えている内容で済ませない — 確認の飛ばしは、発動し直さなかった回に集まっていた。読み込み済みのときに発動し直しても、本文は、ふつう二重には載らない。
+**コミットの依頼のたびに、発動し直す**（Skill ツール。マージの依頼でも同じ）。同じセッションで読み込み済みでも、覚えている内容で済ませない — 確認の飛ばしは、発動し直さなかった回に集まっていた。読み込み済みのときに発動し直しても、本文は、ふつう二重には載らない。
 
 ## このSkillの範囲
 
@@ -137,7 +138,7 @@ description: >-
   | `git rm --cached` で追跡を外した。同じファイルに、自分のものでない未コミットの変更がある | `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § ステージした版と作業ツリーの版が違うファイル` |
   | 1 回の作業を、複数のコミットに分けたい | `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § コミットを分ける` |
   | どのブランチにコミットするかが決まっていない（既定のブランチに直接コミットしてよいか） | `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § ブランチ` |
-  | マージする（`git merge`・`git pull`。衝突を解消したあとの確定を含む） | `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § マージコミット` |
+  | マージする（`git merge`・`git pull`、プルリクエストの `gh pr merge`。衝突を解消したあとの確定を含む） | `.claude/skills/kaizen-committing-project/COMMIT_CASES.md § マージコミット` |
 
 ---
 

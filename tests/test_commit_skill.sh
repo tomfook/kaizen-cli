@@ -363,7 +363,7 @@ test_merge_wording() {
   in_order "$(cat "$SKILL")" "| マージコミット（\`git merge\` が作るコミット。" "## コミット前チェックリスト" || ok=1
 
   # And from the table of conditions, like every other section of the supporting file.
-  assert_file_contains "$SKILL" "  | マージする（\`git merge\`・\`git pull\`。衝突を解消したあとの確定を含む） | \`$ref\` |" || ok=1
+  assert_file_contains "$SKILL" "  | マージする（\`git merge\`・\`git pull\`、プルリクエストの \`gh pr merge\`。衝突を解消したあとの確定を含む） | \`$ref\` |" || ok=1
 
   # The two prohibitions a merge runs into say so themselves.
   assert_file_contains "$SKILL" "| **body なしのコミット** | 変更の背景が不明になる。マージコミットには当てない（→ \`$ref\`） |" || ok=1
@@ -400,6 +400,33 @@ test_merge_wording() {
   assert_output_contains "$part" '/framework/bin/kaizen-registry.sh" status knowledge' || ok=1
   assert_output_contains "$part" "衝突で止まっている間は同期しない。確定したあとに行う" || ok=1
   in_order "$part" "5. 確定する:" "**マージのあとに、レジストリのずれを見る**" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 12b: a pull request is merged only in the version that was tested ---
+test_pull_request_wording() {
+  local test_name="pull request: the skill is loaded for a merge, only the tested commit is merged, and the result is compared with it"
+  setup_test_env "$test_name"
+  local ok=0 fm part
+
+  fm="$(awk 'NR > 1 && /^---$/ { exit } { print }' "$SKILL")"
+  assert_output_contains "$fm" 'Also on requests to merge a branch or a pull request ("merge this PR", "マージして").' || ok=1
+
+  part="$(section "$CASES" 'マージコミット')" || ok=1
+  assert_output_contains "$part" "**プルリクエストをマージする**（\`gh pr merge\`。" || ok=1
+  assert_output_contains "$part" "頼まれたときだけ行う。push やプルリクエストの作成の依頼は、マージを含まない。" || ok=1
+  assert_output_contains "$part" "   gh pr view <番号> --json state,mergeable,baseRefName,headRefOid" || ok=1
+  assert_output_contains "$part" "が、テストを流したコミットと違えば、いまの先頭で流し直す" || ok=1
+  assert_output_contains "$part" "失敗か実行中のものがあれば、マージせずに、ユーザーに伝える。\`no checks reported\` は合格ではない" || ok=1
+  assert_output_contains "$part" "   gh pr merge <番号> --merge --match-head-commit <headRefOid の値>" || ok=1
+  assert_output_contains "$part" "は、ユーザーが求めたときだけ付ける" || ok=1
+  assert_output_contains "$part" "   git fetch origin <baseRefName の値> pull/<番号>/head" || ok=1
+  assert_output_contains "$part" "その結果でテストを流し、失敗したらユーザーに伝える" || ok=1
+  in_order "$part" "   gh pr checks <番号>" "   gh pr merge <番号> --merge" || ok=1
+  in_order "$part" "   gh pr merge <番号> --merge" "   git rev-parse '<headRefOid の値>^{tree}'" || ok=1
+  in_order "$part" "   git rev-parse '<headRefOid の値>^{tree}'" "**マージのあとに、レジストリのずれを見る**" || ok=1
 
   teardown_test_env
   record_result "$test_name" "$ok"
@@ -475,8 +502,8 @@ test_docs_both_languages() {
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "どの節をいつ読むかは \`SKILL.md\` の表が決める" || ok=1
   assert_file_contains "$d/CUSTOMIZATION.md" "a look at what was staged, and a commit that names its paths." || ok=1
   assert_file_contains "$d/CUSTOMIZATION.md" "are in its supporting file \`COMMIT_CASES.md\` |" || ok=1
-  assert_file_contains "$d/CUSTOMIZATION.md" "(renames, untracking, split commits, branch choice, merge commits)" || ok=1
-  assert_file_contains "$d/CUSTOMIZATION.ja.md" "（リネーム、追跡の解除、コミットの分割、ブランチの選び方、マージコミット）" || ok=1
+  assert_file_contains "$d/CUSTOMIZATION.md" "(renames, untracking, split commits, branch choice, merge commits, merging a pull request)" || ok=1
+  assert_file_contains "$d/CUSTOMIZATION.ja.md" "（リネーム、追跡の解除、コミットの分割、ブランチの選び方、マージコミット、プルリクエストのマージ）" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.md" "A merge commit is the one commit the checklist is not applied to" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.md" "git refuses a commit with paths while a merge is in progress" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "マージコミットだけは、チェックリストを当てない。" || ok=1
@@ -485,6 +512,10 @@ test_docs_both_languages() {
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "マージのあとでしか確かめられないものが 2 つある。" || ok=1
   assert_file_contains "$d/QUICKSTART.md" "A merge you ask for is followed by the same update" || ok=1
   assert_file_contains "$d/QUICKSTART.ja.md" "マージのあとに同じ更新をします" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "is given the tested commit and refuses any other head" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "マージを、テストした版に結び付ける" || ok=1
+  assert_file_contains "$d/QUICKSTART.md" "only the commit that was tested is merged" || ok=1
+  assert_file_contains "$d/QUICKSTART.ja.md" "テストした版に限ってマージし" || ok=1
   assert_file_contains "$d/CUSTOMIZATION.ja.md" "ステージしたものの確認・パスを付けたコミット。" || ok=1
   assert_file_contains "$d/CUSTOMIZATION.ja.md" "は、分冊 \`COMMIT_CASES.md\` にある |" || ok=1
 
@@ -815,6 +846,35 @@ test_git_merge() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 13b: the tree of the merge tells whether it is what was tested ---
+test_git_merge_tree() {
+  local test_name="git: a merge has the tree of the branch it brought in, squashed or not, unless the base had moved on"
+  setup_test_env "$test_name"
+  local ok=0 how moved same
+
+  for how in --no-ff --squash; do
+    for moved in no yes; do
+      new_merge_repo "tree$how-$moved"
+      if [ "$moved" = yes ]; then
+        printf 'on base\n' > "$R/base.txt"
+        (cd "$R" && git add base.txt && git commit -q -m 'feat: base' -- base.txt)
+      fi
+      run_in "$R" git merge -q "$how" --no-edit side
+      rc_is 0 || ok=1
+      [ "$how" = --no-ff ] || (cd "$R" && git commit -q -m 'feat: squashed' -- side.txt)
+      same=no
+      [ "$(cd "$R" && git rev-parse 'side^{tree}')" != "$(cd "$R" && git rev-parse 'HEAD^{tree}')" ] || same=yes
+      if [ "$same" = "$moved" ]; then
+        echo "  FAIL: $how, base moved on: $moved — the two trees are the same: $same"
+        ok=1
+      fi
+    done
+  done
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Test 14: a merge that stopped on a conflict ---
 test_git_merge_conflict() {
   local test_name="git: after a conflict the commit takes no paths and --no-edit concludes it; what another session staged goes in, and --abort erases it"
@@ -1046,7 +1106,9 @@ test_git_worktree_version
 test_git_append_only
 test_git_secret_search
 test_merge_wording
+test_pull_request_wording
 test_git_merge
+test_git_merge_tree
 test_git_merge_conflict
 test_git_long_lines
 print_results
