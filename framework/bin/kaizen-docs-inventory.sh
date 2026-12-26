@@ -1,9 +1,9 @@
 #!/bin/bash
 # kaizen-docs-inventory.sh — Measure what /kaizen-update-docs would otherwise
 # count by eye: how much there is to read, how large CLAUDE.md is, which items of
-# docs/NEXT_STEPS.md have observations to fold, and whether the auto memory
-# directory and its index agree. Then print the inventory of
-# docs/LEARNINGS.md (kaizen-learnings-inventory.sh), so one call is enough.
+# docs/NEXT_STEPS.md have observations to fold, which number its next item gets,
+# and whether the auto memory directory and its index agree. Then print the
+# inventory of docs/LEARNINGS.md (kaizen-learnings-inventory.sh), so one call is enough.
 #
 # Usage:
 #   kaizen-docs-inventory.sh [--project <dir>] [--memory <dir>] [--knowledge <dir>]
@@ -35,6 +35,12 @@
 #                             (<date>, Latest (<date>). An aggregate (観測の集計,
 #                             Observations folded) is not one. Listed from
 #                             FOLD_FROM observations in one item.
+#                             And the numbers of the items (N12): the items
+#                             without one, the numbers used twice, and the next
+#                             free one. An item is deleted when it is done, so
+#                             the highest number in the file is not the highest
+#                             one used: the git history of the file (all
+#                             branches) is read as well.
 #   - docs/LEARNINGS.md       left to kaizen-learnings-inventory.sh, whose block
 #                             follows this one unchanged
 #   Not here: the search of knowledge/ (kaizen-search-knowledge.sh) and the
@@ -54,6 +60,9 @@
 #   read_all=<n> file(s), <m> line(s) (CLAUDE.md and the .md files directly under docs/)
 #   next_steps=<n> unfolded observation(s), <k> item(s) with 5 or more | no-file | not-counted (<why>)
 #   next_steps_fold: L<line> <n> observation(s) [**<title>**]
+#   next_steps_ids=<n> numbered, <m> without a number, <d> used twice; next N<x> (<what was looked at>)
+#   next_steps_no_id: L<line> [**<title>**]
+#   next_steps_twice: N<x> L<line> L<line>
 #   memory=<n> file(s) | not-given | no-dir (<path>) | not-counted (<why>)
 #                                 none of the last three is zero; no-dir is a path
 #                                 to check (attention)
@@ -92,6 +101,7 @@ export LC_ALL=C
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LEARNINGS_INV="$SCRIPT_DIR/kaizen-learnings-inventory.sh"
 CHECK_REFS="$SCRIPT_DIR/kaizen-check-refs.py"
+GIT_STATE="$SCRIPT_DIR/kaizen-git-state.sh"
 
 # The marks for CLAUDE.md. It is loaded in full at the start of every session, so
 # the marks are about what each session pays, not about what fits in one read
@@ -298,18 +308,21 @@ echo "read_all=$READ_FILES file(s), $READ_LINES line(s) (CLAUDE.md and the .md f
 # (YYYY-MM-DD) is not an observation. A file that cannot be read is already in
 # an unread: line above.
 NEXT_STEPS="docs/NEXT_STEPS.md"
+NEXT_STEPS_READ=1
+OBSERVATION='
+    BEGIN {
+        label = "(観測|直近|Observed|Latest)([*][*])?(（| ?[(])[0-9][0-9][0-9][0-9]-"
+        starts = "^[-*+] +([*][*])?" label
+    }'
 if [ -d "docs" ] && [ ! -x "docs" ]; then
     echo "next_steps=not-counted (docs/ could not be listed)"
+    NEXT_STEPS_READ=0
 elif [ ! -e "$NEXT_STEPS" ] && [ ! -L "$NEXT_STEPS" ]; then
     echo "next_steps=no-file"
-elif [ ! -f "$NEXT_STEPS" ] || ! rows="$(awk -v from="$FOLD_FROM" '
+elif [ ! -f "$NEXT_STEPS" ] || ! rows="$(awk -v from="$FOLD_FROM" "$OBSERVATION"'
         function flush() {
             if (n >= from) { k++; list = list "next_steps_fold: L" line " " n " observation(s)" title "\n" }
             total += n; n = 0
-        }
-        BEGIN {
-            label = "(観測|直近|Observed|Latest)([*][*])?(（| ?[(])[0-9][0-9][0-9][0-9]-"
-            starts = "^[-*+] +([*][*])?" label
         }
         /^#+ / || (/^[-*+] / && $0 !~ starts) {
             flush(); line = NR; title = ""
@@ -324,9 +337,92 @@ elif [ ! -f "$NEXT_STEPS" ] || ! rows="$(awk -v from="$FOLD_FROM" '
             printf "next_steps=%d unfolded observation(s), %d item(s) with %d or more\n%s", total, k, from, list
         }' "$NEXT_STEPS" 2>/dev/null)"; then
     echo "next_steps=not-counted (the file could not be read)"
+    NEXT_STEPS_READ=0
     INCOMPLETE=1
 else
     printf '%s\n' "$rows"
+fi
+
+# --- docs/NEXT_STEPS.md: the numbers of the items ------------------------------
+
+# An item carries its number at its start: `- **N12. title**`, with or without a
+# checkbox, or the same in a heading. Only a bullet in the first column below a
+# `## ` heading can be an item without a number: not an observation, not a bullet
+# inside a numbered heading item, not the format in a comment or a code fence.
+# item_id(s) returns the number, or "" — for the file and for its history alike.
+ITEM_ID='
+    function item_id(s) {
+        if (s !~ /^(#+|[-*+]) +(\[[ xX]\] +)?([*][*])?(~~)?([*][*])?N[0-9]+[.]([^0-9]|$)/) return ""
+        sub(/^[^N]*N/, "", s); sub(/[.].*$/, "", s)
+        return s + 0
+    }'
+
+# used_before — the highest number an item ever had in a commit (0 = none).
+used_before() {
+    git log --all --full-history -m -p --no-color --no-ext-diff --no-textconv --format= -- "./$NEXT_STEPS" 2>/dev/null \
+        | awk "$ITEM_ID"'
+            /^[-+ ]/ { id = item_id(substr($0, 2)); if (id != "" && id > max) max = id }
+            END { print max + 0 }'
+}
+
+if [ "$NEXT_STEPS_READ" -eq 0 ]; then
+    echo "next_steps_ids=not-counted (the file could not be read)"
+else
+    ids="$(
+        { [ ! -f "$NEXT_STEPS" ] || cat "$NEXT_STEPS"; } | awk "$ITEM_ID$OBSERVATION"'
+            comment { if (/-->/) comment = 0; next }
+            /^(```|~~~)/ { fence = !fence; next }
+            fence { next }
+            /^<!--/ { if (!/-->/) comment = 1; next }
+            /^## / { body = 1 }
+            /^#+ / { inside = 0 }
+            {
+                id = item_id($0)
+                if (id != "") {
+                    n++
+                    if (id > max) max = id
+                    if (!(id in lines)) order[++k] = id
+                    lines[id] = lines[id] " L" NR
+                    seen[id]++
+                    if (/^#/) inside = 1
+                } else if (body && !inside && /^[-*+] / && $0 !~ starts) {
+                    m++
+                    title = ""
+                    if (match($0, /[*][*][^*]+[*][*]/)) title = " " substr($0, RSTART, RLENGTH)
+                    none = none "next_steps_no_id: L" NR title "\n"
+                }
+            }
+            END {
+                for (i = 1; i <= k; i++) if (seen[order[i]] > 1) { d++; twice = twice "next_steps_twice: N" order[i] lines[order[i]] "\n" }
+                printf "%d %d %d %d\n%s%s", n, m, d, max, none, twice
+            }' 2>/dev/null)"
+    read -r IDS_N IDS_M IDS_D IDS_MAX <<<"$ids"
+    git_rc=0
+    git_why="$(bash "$GIT_STATE" . 2>&1)" || git_rc=$?
+    case "$git_rc" in
+        0)
+            if used="$(used_before)" && [ -n "$used" ]; then
+                [ "$used" -gt "$IDS_MAX" ] && IDS_MAX="$used"
+                basis="the file and its git history"
+                if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
+                    basis="the file and a shallow git history: the number of an item deleted before it is not known"
+                fi
+            else
+                basis="the file only: git could not read its history, so the number of a deleted item is not known"
+                ATTENTION=1
+            fi ;;
+        1) basis="the file only: not in a git repository, so the number of a deleted item is not known" ;;
+        *)
+            basis="the file only: git cannot read the repository, so the number of a deleted item is not known"
+            add_note "the git history of $NEXT_STEPS was not read: ${git_why:-kaizen-git-state.sh exited $git_rc}"
+            ATTENTION=1 ;;
+    esac
+    echo "next_steps_ids=$IDS_N numbered, $IDS_M without a number, $IDS_D used twice; next N$((IDS_MAX + 1)) ($basis)"
+    printf '%s\n' "$ids" | sed 1d
+    if [ "$IDS_D" -gt 0 ]; then
+        ATTENTION=1
+        add_note "a number in $NEXT_STEPS names two items, so a reference to it does not say which one is meant — the later item takes the next free number"
+    fi
 fi
 
 # --- The auto memory directory --------------------------------------------------

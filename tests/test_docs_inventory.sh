@@ -640,7 +640,7 @@ test_next_steps_observations() {
   if ! printf '%s\n' "$DOC_OUT" | grep -x 'next_steps_fold: L20 5 observation(s)' >/dev/null; then
     echo "  FAIL: the item without a title should be listed by its line only"; ok=1
   fi
-  hasnt "**four**" "four are not listed" || ok=1
+  hasnt "4 observation(s)" "four are not listed" || ok=1
   if [ "$(printf '%s\n' "$DOC_OUT" | grep -c '^next_steps_fold: ')" != 4 ]; then
     echo "  FAIL: exactly four items should be listed"; ok=1
   fi
@@ -651,6 +651,125 @@ test_next_steps_observations() {
   rc_is 3 || ok=1
   has "next_steps=not-counted" || ok=1
   hasnt "next_steps=0" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 9b: the numbers of the items ---
+test_next_steps_ids() {
+  local test_name="docs inventory: the items of docs/NEXT_STEPS.md have numbers, and a number that was deleted is not offered again"
+  setup_test_env "$test_name"
+  local ok=0 p="$TEST_HOME/proj" f lang bin
+  make_project "$p"
+  f="$p/docs/NEXT_STEPS.md"
+
+  run_doc --project "$p"
+  has "next_steps_ids=0 numbered, 0 without a number, 0 used twice; next N1 (the file only: not in a git repository" || ok=1
+
+  # The format in a template is not an item.
+  for lang in ja en; do
+    cp "$KAIZEN_CLI_DIR/framework/templates/$lang/docs/NEXT_STEPS.md.template" "$f"
+    run_doc --project "$p"
+    has "next_steps_ids=0 numbered, 0 without a number, 0 used twice; next N1 " "the $lang template has no item" || ok=1
+  done
+
+  cat > "$f" <<'EOF'
+# Next Steps
+
+- a note above the sections
+
+## Open items
+
+- **N2. plain**: text, see N40.
+- [ ] **N3. checkbox**: text
+- [x] N4. no bold
+- ~~**N5. struck**~~
+- **観測を足さなかった**: a title that starts like an observation
+- 観測（2026-12-01, #1, M）: an observation of the item above
+  - nested
+- **N1.5 is a version**: no number
+
+### N7. a heading item
+
+- a bullet inside it
+
+### Untitled
+
+- no number, no title
+
+```
+- **N90. in a fence**
+```
+
+<!-- - **N91. in a comment of one line** -->
+<!-- comment
+- **N92. in a comment**
+-->
+
+## Deferred
+
+- **N6. later**: text
+EOF
+  run_doc --project "$p"
+  rc_is 0 "an item without a number is work to propose, not a defect" || ok=1
+  has "next_steps_ids=6 numbered, 3 without a number, 0 used twice; next N8 (the file only: not in a git repository" || ok=1
+  has "next_steps_no_id: L11 **観測を足さなかった**" || ok=1
+  has "next_steps_no_id: L14 **N1.5 is a version**" || ok=1
+  if ! printf '%s\n' "$DOC_OUT" | grep -x 'next_steps_no_id: L22' >/dev/null; then
+    echo "  FAIL: an item without a title should be listed by its line only"; ok=1
+  fi
+
+  # The highest item is committed, deleted, and the deletion is committed too.
+  git -C "$p" init -q
+  git -C "$p" config user.email t@example.com
+  git -C "$p" config user.name t
+  git -C "$p" config color.ui always
+  printf '%s\n' '## Open items' '' '- **N1. a**: x' '- **N9. z**: x' > "$f"
+  git -C "$p" add docs && git -C "$p" commit -qm one
+  printf '%s\n' '## Open items' '' '- **N1. a**: x' > "$f"
+  git -C "$p" commit -qam two
+  run_doc --project "$p"
+  has "next_steps_ids=1 numbered, 0 without a number, 0 used twice; next N10 (the file and its git history)" || ok=1
+
+  # A number taken on another branch, which is not merged yet.
+  git -C "$p" checkout -qb other
+  printf '%s\n' '## Open items' '' '- **N1. a**: x' '- **N12. b**: x' > "$f"
+  git -C "$p" commit -qam three
+  git -C "$p" checkout -q -
+  run_doc --project "$p"
+  has "; next N13 (the file and its git history)" "all branches are read" || ok=1
+
+  # The file was deleted when it became empty: the numbers go on.
+  rm "$f"
+  run_doc --project "$p"
+  has "next_steps=no-file" || ok=1
+  has "next_steps_ids=0 numbered, 0 without a number, 0 used twice; next N13 (the file and its git history)" || ok=1
+
+  # One number, two items.
+  printf '%s\n' '## Open items' '' '- **N20. a**: x' '- **N21. b**: x' '' '## Deferred' '' '- **N20. c**: x' > "$f"
+  run_doc --project "$p"
+  rc_is 1 "a number used twice needs a decision" || ok=1
+  has "next_steps_ids=3 numbered, 0 without a number, 1 used twice; next N22 " || ok=1
+  has "next_steps_twice: N20 L3 L8" || ok=1
+
+  # A history that is cut off is not a history without the number.
+  git clone -q --depth 1 "file://$p" "$TEST_HOME/shallow"
+  run_doc --project "$TEST_HOME/shallow"
+  has "; next N2 (the file and a shallow git history" || ok=1
+
+  # A .git that git does not open is not "not a repository".
+  mkdir -p "$TEST_HOME/broken/docs" "$TEST_HOME/broken/.git"
+  printf '%s\n' '## Open items' '' '- **N3. a**: x' > "$TEST_HOME/broken/docs/NEXT_STEPS.md"
+  run_doc --project "$TEST_HOME/broken"
+  has "; next N4 (the file only: git cannot read the repository" || ok=1
+  has "note=the git history of docs/NEXT_STEPS.md was not read" || ok=1
+
+  # Unreadable is not zero.
+  rm "$f" && ln -s "$TEST_HOME/gone.md" "$f"
+  run_doc --project "$p"
+  has "next_steps_ids=not-counted" || ok=1
+  hasnt "next_steps_ids=0" || ok=1
 
   teardown_test_env
   record_result "$test_name" "$ok"
@@ -696,6 +815,7 @@ EOF
 
   echo "- **x**: 観測（2026-12-01, a）: 観測（2026-12-02, a）: 観測（2026-12-03, a）: 観測（2026-12-04, a）: 観測（2026-12-05, a）: b" \
     > "$p/docs/NEXT_STEPS.md"
+  printf '%s\n' '## Open items' '- **N1. a**' '- **N1. b**' '- **c**' >> "$p/docs/NEXT_STEPS.md"
 
   run_doc --project "$p" --memory "$m"
   all="$DOC_OUT"
@@ -707,6 +827,7 @@ EOF
   for key in "claude_md=" "doc:" "docs=" "docs_subdir:" "read_all=" \
              "memory=" "memory:" "memory_unindexed:" "memory_missing:" "memory_unresolved:" "memory_refs=" \
              "memory=not-given" "memory=no-dir" "next_steps=" "next_steps_fold:" \
+             "next_steps_ids=" "next_steps_no_id:" "next_steps_twice:" \
              "entries=" "bloat=" "new_entries=" "new_entry:" "scope=" "record=" "status="; do
     assert_output_contains "$all" "$key" "the scripts should print a line with '$key'" || ok=1
     assert_file_contains "$UPDATE_DOCS" "\`$key" "update-docs should name the line '$key' in backticks" || ok=1
@@ -845,6 +966,7 @@ test_unlisted
 test_usage_and_errors
 test_exit_code_of_both_blocks
 test_next_steps_observations
+test_next_steps_ids
 test_no_second_count
 test_command_names_real_lines
 test_command_evidence

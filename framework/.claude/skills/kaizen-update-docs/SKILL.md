@@ -36,6 +36,7 @@ description: >-
 | ユーザーに確認できないセッションである（`claude -p`、スケジュール実行、ほかのエージェントからの起動） | `.claude/skills/kaizen-update-docs/CASES.md § ユーザーに確認できないセッション` |
 | `claude_md=` が `consider` か `over` | `.claude/skills/kaizen-update-docs/CASES.md § CLAUDE.md の見直し` |
 | `next_steps_fold:` の行がある | `.claude/skills/kaizen-update-docs/CASES.md § 観測を畳む` |
+| `next_steps_no_id:` の行がある | `.claude/skills/kaizen-update-docs/CASES.md § 番号の無い項目に番号を振る` |
 | `docs/NEXT_STEPS.md` の項目に、手当て（規則・手順・スクリプトの変更）を入れた。手当てを入れた項目に、観測を足す | `.claude/skills/kaizen-update-docs/CASES.md § 手当てを入れた項目を閉じる` |
 | `CLAUDE.md` の記述を `docs/` に切り出す | `.claude/skills/kaizen-update-docs/CASES.md § 切り出し時の記載形式` |
 | `docs/PROJECT_SUMMARY.md` の `status` を `completed` に変える | `.claude/skills/kaizen-update-docs/CASES.md § プロジェクト完了時チェックリスト` |
@@ -51,7 +52,7 @@ description: >-
 
 ### Step 1: 現状把握
 
-最初に、計測を 1 回実行する（読む量、`CLAUDE.md` のサイズ、`docs/NEXT_STEPS.md` の畳んでいない観測、auto memory と索引の突合、`docs/LEARNINGS.md` の件数とマーカー）:
+最初に、計測を 1 回実行する（読む量、`CLAUDE.md` のサイズ、`docs/NEXT_STEPS.md` の畳んでいない観測と項目の番号、auto memory と索引の突合、`docs/LEARNINGS.md` の件数とマーカー）:
 
 ```bash
 bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-docs-inventory.sh" --memory "<このセッションの memory ディレクトリ>"
@@ -69,6 +70,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-docs-inventory.sh" --memory "<この�
 | `doc:` / `docs=` / `read_all=` | 下の 1〜2 で全文を読む範囲と、その量。Step 3 の「読んだ範囲」の分母 |
 | `docs_subdir:` | 下の 3 で、読むかどうかを決めるディレクトリ（`read_all=` には入っていない） |
 | `next_steps=` / `next_steps_fold:` | Step 2 の「NEXT_STEPS の棚卸し」。`next_steps_fold:` は、畳んでいない観測が 5 件以上ある項目（行番号、件数、件名）。`no-file` はファイルが無い。`not-counted` は 0 件ではない（読めていない） |
+| `next_steps_ids=` / `next_steps_no_id:` / `next_steps_twice:` | Step 2 の「項目の番号」。新しい項目の番号は、`next` から採る。`next_steps_no_id:` は番号の無い項目、`next_steps_twice:` は 2 つ以上の項目に付いている番号 |
 | `memory=` / `memory:` / `memory_unindexed:` / `memory_missing:` / `memory_refs=` | Step 2 の「auto memoryの棚卸し」 |
 | `[kaizen-learnings-inventory]` のブロック | Step 2 の「教訓の棚卸し」 |
 
@@ -287,7 +289,17 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 | **観測を足す** | 既にある項目について、今回の作業で、同じことがまた起きた・再開のきっかけが成立した・見ると書いてあったことの結果が出た | 項目の末尾に `観測（<日付>, <#番号か作業>, <モデル>）: <起きたこと>` を足す提案（英語のファイルでは `Observed (<date>, <#number or work>, <model>): …`）。同じ事象で新しい項目を作らない |
 | **畳む** | Step 1 の出力の `next_steps_fold:` の行の項目 | `.claude/skills/kaizen-update-docs/CASES.md § 観測を畳む` を読み、観測を、集計と直近の 1 件に置き換える提案 |
 | **閉じる** | 手当てを入れ、効いたかを見ている項目のうち、閉じる条件に達したもの | `.claude/skills/kaizen-update-docs/CASES.md § 手当てを入れた項目を閉じる` を読み、数えた回を添えて、削除提案 |
-| **新規作成** | ファイルが無く、かつ追加対象がある場合のみ | 2節（`## Open items` / `## Deferred`）スケルトンで作成提案。追加対象が無ければ作らない |
+| **新規作成** | ファイルが無く、かつ追加対象がある場合のみ | 2節（`## Open items` / `## Deferred`）スケルトンで作成提案。追加対象が無ければ作らない。番号は `next` から採る（前にあったファイルを消していれば、`N1` にならない） |
+
+**項目の番号**: 項目は `- **N<番号>. <件名>**（<日付>, <#番号か作業>）: …` の形で始める（チェックボックス付きの `- [ ] **N<番号>. …` でもよい）。会話や報告で、項目を `N12` の 1 語で指せるようにするためである。`## Open items` と `## Deferred` は、1 つの番号の並びを共有する。
+
+- **新しい項目の番号は、`next_steps_ids=` の行の `next` から順に採る**: ファイルの中の最大を目で探さない（消した項目の番号は、ファイルに残っていない。スクリプトは git の履歴も見る）。括弧の中が `the file and its git history` でない回は、消した項目の番号を使い回すおそれがあることを、提案に書く
+- **置く場所は、その節の最後の項目の後ろ**: 番号の無い起票文（`/kaizen-reflect-learning`・`/kaizen-audit-knowledge` が示したもの）には、ここで番号を付ける。番号は件名に数えない（「件名を変えない」に反しない）
+- **一度付けた番号は変えない**: 詰め直さず、使い回さない。`## Deferred` に移しても、観測を畳んでも、同じ番号のままにする。消した項目の番号は欠番にする。詰め直すと、前に書いた `N12` が、黙って別の項目を指す
+- **`N12` と書いてよいのは、会話、報告、コミットメッセージ、`docs/NEXT_STEPS.md` の中**: ほかのプロジェクトの項目は `<project-id> N12` と書く。`CLAUDE.md`、`docs/` のほかのファイル、`knowledge/`、コードのコメントには書かない（項目は完了すると消え、参照の行き先が無くなる）
+- **項目を消す回は、ほかの項目に残る `N12` も直す**: 行き先（コミット、issue、`docs/PROJECT_SUMMARY.md § Design Decisions`）に書き換えるか、消す
+- **`next_steps_no_id:` が出たら**: `.claude/skills/kaizen-update-docs/CASES.md § 番号の無い項目に番号を振る` を読み、番号を付ける提案にする
+- **`next_steps_twice:` が出たら**: 後から足した項目に、`next` の番号を付け直す提案にする。その番号への参照は、どちらの項目を指すかを 1 件ずつ読んで直す
 
 **観測のモデル**: 「手順に書いてあるのに守られなかった」のような Claude の振る舞いは、モデルが替わると変わることがある。
 
@@ -439,6 +451,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 - **肥大化**: [`bloat=` の行を転記]
 - **セッション中に書いた教訓（遡及）**: 対象 N 件（`new_entries=` の値と、会話履歴から足した件数） / 重複チェックを通した M 件
 - **NEXT_STEPS の観測**: `next_steps=` の行を転記。足す観測: [項目（モデル） / なし]。畳む項目: [`next_steps_fold:` の N 件のうち M 件 — 畳まない項目（理由） / なし]。閉じる項目: [項目（続けて n 回 / 条件 N 回） / なし]（`docs/NEXT_STEPS.md` が無ければ「なし」と書く）
+- **NEXT_STEPS の番号**: `next_steps_ids=` の行を転記。新しく付ける番号: [N◯ 件名 / なし]。番号の無い項目: [N 件（別枠の項目 / 今回付ける） / なし]
 - **auto memory**: 全 N 件（`memory=` から転記）のうち、本文を読んだのは M 件。索引との不一致: 未索引 N 件 / 実体なし N 件（`memory=not-given` なら「memory なし」と書く）
 - **`CLAUDE.md` の見直し**: [規則 N 件: 縮める N / 外す N / 残す N。縮める規則ごとに、違反の検出を確かめた方法と、細目の移し先 / 対象外（`claude_md=` が `ok`）]
 - **判断の仕分け**: [前例 N 件（書き先、理由、範囲） / 暫定・保留 N 件（置き場、見直すきっかけ） / なし]
@@ -489,7 +502,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 
 ユーザーの承認を得てから更新を実行。実行するのは、Step 3 の「この承認に含まれる実行範囲」に書いて承認された範囲だけである。別枠の項目は、記号を挙げて選ばれたものだけを実行する。選ばれなかった項目は、書いた行き先に従う（起票が行き先なら、`docs/NEXT_STEPS.md` の `## Open items` に足す）。
 
-**残件を、報告だけに書かない**: 最後の報告に「残件」「今回の範囲外」「別件」「次回」として挙げる項目は、報告を書く前に `docs/NEXT_STEPS.md` に起票する（ファイルが無ければ、Step 2 の「NEXT_STEPS の棚卸し」のスケルトンで作る）。報告には、起票した項目を挙げる。報告にだけ書いた残件は、会話が終わると消える。Step 5 以降で出た残件も、起票してから Step 7 に進む。
+**残件を、報告だけに書かない**: 最後の報告に「残件」「今回の範囲外」「別件」「次回」として挙げる項目は、報告を書く前に `docs/NEXT_STEPS.md` に起票する（ファイルが無ければ、Step 2 の「NEXT_STEPS の棚卸し」のスケルトンで作る）。報告には、起票した項目を番号（`N12`）と件名で挙げる。報告にだけ書いた残件は、会話が終わると消える。Step 5 以降で出た残件も、起票してから Step 7 に進む。
 
 **教訓の棚卸しをした回の追加処理**: `docs/LEARNINGS.md` への編集（エントリの削除、候補のマーカー）をすべて終えてから、棚卸しの記録を書き、スクリプトをもう一度実行して確かめる（Step 2 の「棚卸しの記録を書く」。下の「最後に」の 1 回が、この確認を兼ねる）。「処理」と決めた候補が残る回は、最後の報告に候補の見出しを並べ、続けて `/kaizen-reflect-learning` を実行するよう案内する。
 
@@ -562,6 +575,7 @@ python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py" --project . --memory 
 - 棚卸しの記録: 書いた行と、`[kaizen-learnings-inventory]` の `status=`・`warning:` の件数。この出力の `record=` で、行を書き換えない（写す値は、Step 2 の「棚卸しの記録を書く」で決まっている）。`knowledge@<commit>` を書いた回は、この出力の `baseline=`（書いた行の値）と `knowledge_head=` を比べ、結果を添える: 同じなら `knowledge の基準: <baseline= の値> — 最後の計測でも同じ`、違えば `knowledge の基準: <baseline= の値> — 最後の計測では <knowledge_head= の値>`（コマンドの途中で、knowledge のリポジトリが進んだ。次回の棚卸しは、書いた値からの差分を見る）
 - `claude_md=` と `bloat=` の行（提案に書いた予想と違っていれば、その旨）
 - 観測を畳んだ回は、`next_steps=` の行（畳んだ項目が、`next_steps_fold:` に残っていないこと）
+- 項目を足した・消した・番号を付けた回は、`next_steps_ids=` の行（足した項目に番号があり、`used twice` が 0 であること）
 - memory を削除・追加した回は、`memory=`・`memory_unindexed=`・`memory_missing=` の値
 
 ### Step 5: プロジェクトレジストリ同期
@@ -649,7 +663,7 @@ Step 3 の範囲に「プロジェクト内のコミット: あり」と書き�
 3. コミットのあとで `git status --short` を実行し、列挙したファイルが残っていないことを確かめる
 4. **push しない**（承認の範囲に無い）。必要なら、最後の報告で案内する
 
-最後の報告に書く: コミットのハッシュと件名（行わなかった回は、理由と、未コミットのファイル）、push していないこと、`docs/NEXT_STEPS.md` に起票した残件。
+最後の報告に書く: コミットのハッシュと件名（行わなかった回は、理由と、未コミットのファイル）、push していないこと、`docs/NEXT_STEPS.md` に起票した残件（番号と件名）。
 
 ---
 

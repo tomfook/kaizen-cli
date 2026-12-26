@@ -271,6 +271,50 @@ test_step4_follows_range() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 5c: the numbers of the items in NEXT_STEPS ---
+test_next_steps_numbers() {
+  local test_name="Step 2: an item gets the next free number, keeps it, and the files that start an item leave the number to this command"
+  setup_test_env "$test_name"
+  local ok=0 step2 step3 step4 number item lang
+  step2="$(section 'Step 2: 作業履歴から更新候補を抽出')" || ok=1
+  step3="$(section 'Step 3: 更新提案を一括表示')" || ok=1
+  step4="$(section 'Step 4: 承認後に更新実行')" || ok=1
+  number="$(bash "$EXTRACT" "$(dirname "$UPDATE_DOCS")/CASES.md" '番号の無い項目に番号を振る')" || ok=1
+
+  for item in '項目は `- **N<番号>. <件名>**（' \
+              '**新しい項目の番号は、`next_steps_ids=` の行の `next` から順に採る**: ファイルの中の最大を目で探さない' \
+              '**一度付けた番号は変えない**: 詰め直さず、使い回さない。' \
+              'ほかのプロジェクトの項目は `<project-id> N12` と書く。`CLAUDE.md`、`docs/` のほかのファイル、`knowledge/`、コードのコメントには書かない' \
+              '**項目を消す回は、ほかの項目に残る `N12` も直す**' \
+              '**`next_steps_twice:` が出たら**: 後から足した項目に、'; do
+    assert_output_contains "$step2" "$item" "the rule of the numbers: $item" || ok=1
+  done
+  assert_output_contains "$step3" '- **NEXT_STEPS の番号**: `next_steps_ids=` の行を転記。' || ok=1
+  assert_output_contains "$step4" '項目を足した・消した・番号を付けた回は、`next_steps_ids=` の行' || ok=1
+  assert_output_contains "$step4" '報告には、起票した項目を番号（`N12`）と件名で挙げる' || ok=1
+
+  # A file from before the numbers: all items at once are a separate choice.
+  assert_output_contains "$(section '分冊と読む条件')" \
+    '| `next_steps_no_id:` の行がある | `.claude/skills/kaizen-update-docs/CASES.md § 番号の無い項目に番号を振る` |' || ok=1
+  assert_output_contains "$number" '全項目に付ける提案を、Step 3 の別枠の項目にする' || ok=1
+  assert_output_contains "$number" '**変えるのは、項目の先頭だけ**' || ok=1
+
+  # The two that draft an item do not number it; the audit log points by title.
+  assert_file_contains "$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-reflect-learning/SKILL.md" \
+    '項目の番号 `N<番号>` も同コマンドが採るので、起票文には付けない' || ok=1
+  assert_file_contains "$KAIZEN_CLI_DIR/framework/.claude/commands/kaizen-audit-knowledge.md" \
+    '項目の番号 `N<番号>` は同コマンドが採るので、起票文にも監査ログにも書かない（件名で指す）' || ok=1
+  assert_file_contains "$KAIZEN_CLI_DIR/framework/.claude/commands/kaizen-suggest-next.md" \
+    '番号と件名で書く（`N12（<件名>）`）' || ok=1
+
+  # The format in the templates is the one of the rule.
+  assert_file_contains "$KAIZEN_CLI_DIR/framework/templates/ja/docs/NEXT_STEPS.md.template" '- [ ] **N<番号>. [' || ok=1
+  assert_file_contains "$KAIZEN_CLI_DIR/framework/templates/en/docs/NEXT_STEPS.md.template" '- [ ] **N<number>. [' || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Test 5b: observations in NEXT_STEPS ---
 # The format carries the model, a decision on a rule needs an observation of the
 # model in use, and a fold loses nothing that is not in a commit.
@@ -300,7 +344,7 @@ test_next_steps_observations() {
   assert_output_contains "$step4" '観測を畳んだ回は、`next_steps=` の行（畳んだ項目が、`next_steps_fold:` に残っていないこと）' || ok=1
 
   # The reader learns of the list in Step 1, and of the section from the table.
-  assert_output_contains "$(section 'Step 1: 現状把握')" '`docs/NEXT_STEPS.md` の畳んでいない観測、' || ok=1
+  assert_output_contains "$(section 'Step 1: 現状把握')" '`docs/NEXT_STEPS.md` の畳んでいない観測と項目の番号、' || ok=1
   assert_output_contains "$(section '分冊と読む条件')" \
     '| `next_steps_fold:` の行がある | `.claude/skills/kaizen-update-docs/CASES.md § 観測を畳む` |' || ok=1
 
@@ -326,7 +370,7 @@ test_next_steps_observations() {
               '| 直近の 1 件 | 最も新しい観測。本文を縮めない。' '| コミット | '; do
     assert_output_contains "$fold" "$item" "what a fold keeps: $item" || ok=1
   done
-  assert_output_contains "$fold" '**項目の件名と、最初の経緯は変えない**' "the audit log points at an item by its title" || ok=1
+  assert_output_contains "$fold" '**項目の番号と件名、最初の経緯は変えない**' "the audit log points at an item by its title" || ok=1
   assert_output_contains "$fold" '前のコミットは消さずに、今回のコミットを並べる' || ok=1
 
   # The mark in the text is the one the script uses.
@@ -438,7 +482,7 @@ test_commit_step() {
   assert_output_contains "$step7" "コミットのあとで \`git status --short\` を実行し、列挙したファイルが残っていないことを確かめる" || ok=1
   assert_output_contains "$step7" "4. **push しない**（承認の範囲に無い）。" || ok=1
   assert_output_contains "$step7" \
-    "最後の報告に書く: コミットのハッシュと件名（行わなかった回は、理由と、未コミットのファイル）、push していないこと、\`docs/NEXT_STEPS.md\` に起票した残件。" || ok=1
+    "最後の報告に書く: コミットのハッシュと件名（行わなかった回は、理由と、未コミットのファイル）、push していないこと、\`docs/NEXT_STEPS.md\` に起票した残件（番号と件名）。" || ok=1
 
   # The sync copies what is on disk at that moment; the step says what an edit after it means.
   assert_output_contains "$step5" "**前提**: Step 4 の編集をすべて終えている。同期は、実行した時点のファイルを写すだけである。" || ok=1
@@ -1755,6 +1799,7 @@ test_commit_request
 test_noninteractive
 test_step4_follows_range
 test_next_steps_observations
+test_next_steps_numbers
 test_close_watched_item
 test_fold_git_claims
 test_commit_step
