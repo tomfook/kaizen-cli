@@ -56,6 +56,9 @@
 #       knowledge directory, a directory); nothing was staged
 
 set -uo pipefail
+# In a hook, this names an index of the project, not the one of knowledge/
+# (kaizen-git-state.sh says more).
+unset GIT_INDEX_FILE
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CHECK_REFS="$SCRIPT_DIR/kaizen-check-refs.py"

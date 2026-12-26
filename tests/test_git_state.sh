@@ -33,6 +33,13 @@ rc_is() {
 }
 has() { assert_output_contains "$OUT" "$1" "${2:-output should contain '$1'}"; }
 hasnt() { assert_output_not_contains "$OUT" "$1" "${2:-output should not contain '$1'}"; }
+# same <want> <got> <label>
+same() {
+  if [ "$1" = "$2" ]; then return 0; fi
+  echo "  FAIL: $3:"
+  printf 'want: %s\ngot:  %s\n' "$1" "$2" | sed 's/^/    | /'
+  return 1
+}
 
 # state <dir> <expected exit code> <label>
 state() {
@@ -274,7 +281,136 @@ EOF
   teardown_test_env
 }
 
-# --- Test 3: no git command ---
+# --- Test 3: GIT_INDEX_FILE, as a hook of any repository has it ---
+
+# readers — what the scripts that read knowledge/ say, asked from the project
+readers() {
+  (
+    cd "$P" || exit 1
+    bash "$BIN/kaizen-search-knowledge.sh" lesson | grep -A 9 '^\[S\]'
+    bash "$BIN/kaizen-registry.sh" status knowledge
+    bash "$BIN/kaizen-learnings-inventory.sh"
+    KAIZEN_KNOWLEDGE_DIR="$K" bash "$BIN/kaizen-check-knowledge.sh"
+  ) 2>&1
+}
+
+# last_commit <repo> — the subject and the files of the last commit
+last_commit() { git -C "$1" log -1 --name-status --format=%s | grep -v '^$'; }
+
+# With `git commit -- <paths>` and `git commit -a`, git gives the hook an index
+# of the project by its absolute path, and no GIT_DIR: git -C knowledge/ then
+# reads and writes that index. Taken from there, the commit in knowledge/ is
+# right and its index is not; the commit of the project fails, or leaves a file
+# of knowledge/ in the index of the project, without an error.
+test_index_of_the_hook() {
+  local test_name="GIT_INDEX_FILE: in a hook of the project, knowledge/ is read and committed with its own index"
+  setup_project "$test_name"
+  local ok=0 hook form label n=0 outside
+  P="$(cd "$P" && pwd -P)"   # git names the index by the physical path
+
+  echo knowledge > "$P/.git/info/exclude"
+  for n in 01 02 03 04 05 06 07 08 09 10 11 12; do echo "# Other $n" > "$K/meta/OTHER$n.md"; done
+  git -C "$K" add meta
+  git -C "$K" commit -q -m others -- meta
+  n=0
+  # A baseline: the inventory then lists what changed in knowledge/ since.
+  printf '# Learnings\n\n## Inventory Log\n\n- **Inventory**: 2026-01-01 (knowledge@%s) — all\n\n### First lesson\n' \
+    "$(git -C "$K" rev-parse --short HEAD)" > "$P/docs/LEARNINGS.md"
+  git -C "$P" commit -q -m lessons -- docs/LEARNINGS.md
+
+  {
+    echo '#!/bin/bash'
+    printf 'BIN=%q K=%q P=%q T=%q\n' "$BIN" "$K" "$P" "$TEST_HOME"
+    declare -f readers
+    echo 'printf "%s\n" "${GIT_INDEX_FILE:-unset}" > "$T/index-file"'
+    echo 'git -C "$K" ls-files > "$T/raw"'
+    echo 'readers > "$T/inside"'
+    echo 'bash "$BIN/kaizen-knowledge-commit.sh" --knowledge "$K" -m private -- "$K/meta/NOTE.md" "$K/meta/NEW$(cat "$T/n").md"'
+    echo 'echo "commit_rc=$?"'
+    echo 'exit 0'
+  } > "$TEST_HOME/hook"
+  chmod +x "$TEST_HOME/hook"
+
+  for hook in pre-commit commit-msg; do
+    rm -f "$P/.git/hooks/pre-commit"
+    cp "$TEST_HOME/hook" "$P/.git/hooks/$hook"
+    for form in plain paths all; do
+      label="$hook, $form"
+      n=$((n + 1))
+      echo "$n" > "$TEST_HOME/n"
+      echo "change $n" >> "$K/meta/NOTE.md"
+      echo "# New $n" > "$K/meta/NEW$n.md"
+      echo "$n" > "$P/a.txt"
+      outside="$(readers)"
+      case "$form" in
+        plain) git -C "$P" add a.txt; run git -C "$P" commit -q -m "work $n" ;;
+        paths) run git -C "$P" commit -q -m "work $n" -- a.txt ;;
+        all) run git -C "$P" commit -q -a -m "work $n" ;;
+      esac
+      rc_is 0 "$label: the commit of the project" || ok=1
+      has "commit_rc=0" "$label: the commit in knowledge/" || ok=1
+      has "status=committed" "$label" || ok=1
+      has "gate=passed" "$label: the reference gate" || ok=1
+      has "gate_detail=total: checked 2 file(s)" "$label: the gate sees the lines being committed" || ok=1
+
+      if [ "$form" != plain ]; then
+        assert_output_contains "$(cat "$TEST_HOME/index-file")" "$P/.git/" "premise ($label): the index of the project is named" || ok=1
+        assert_output_contains "$(cat "$TEST_HOME/raw")" "a.txt" "premise ($label): git alone reads that index" || ok=1
+      fi
+      assert_output_contains "$outside" "  ?? meta/NEW$n.md" "premise ($label): the search lists the change" || ok=1
+      assert_output_contains "$outside" "uncommitted: " "premise ($label): the status lists the mirror" || ok=1
+      assert_output_contains "$outside" "changed: meta/NEW$n.md" "premise ($label): the inventory lists the change" || ok=1
+      if [ "$(cat "$TEST_HOME/inside")" != "$outside" ]; then
+        echo "  FAIL: $label: in the hook, the readers say something else:"
+        printf '%s\n' "$outside" | diff - "$TEST_HOME/inside" | sed -n 's/^/    | /; 1,20p' || true
+        ok=1
+      fi
+
+      same "$(printf 'private\nA\tmeta/NEW%s.md\nM\tmeta/NOTE.md' "$n")" "$(last_commit "$K")" "$label: the commit in knowledge/" || ok=1
+      same " M projects/details/demo.md" "$(git -C "$K" status --porcelain)" "$label: what is left in knowledge/" || ok=1
+      same "$(printf 'work %s\nM\ta.txt' "$n")" "$(last_commit "$P")" "$label: the commit of the project" || ok=1
+      same "" "$(git -C "$P" status --porcelain)" "$label: what is left in the project" || ok=1
+      run git -C "$P" fsck --no-dangling
+      rc_is 0 "$label: git fsck in the project" || ok=1
+    done
+  done
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# Where .git is a file, the relative GIT_INDEX_FILE of a commit without paths
+# leads nowhere. Only the index is dropped: a work tree that is named by
+# GIT_WORK_TREE keeps its repository.
+test_index_other_shapes() {
+  local test_name="GIT_INDEX_FILE: knowledge/ that is a worktree, or that GIT_WORK_TREE names, is committed with its own index"
+  setup_project "$test_name"
+  local ok=0 tree="$TEST_HOME/know-tree" store="$TEST_HOME/store"
+  git -C "$K" worktree add -q "$tree" >/dev/null 2>&1
+  echo "# New" > "$tree/meta/NEW.md"
+  run env GIT_INDEX_FILE=.git/index git -C "$tree" add meta/NEW.md
+  if [ "$RC" -eq 0 ]; then echo "  FAIL: premise: git alone cannot use that index in a worktree"; ok=1; fi
+  run env GIT_INDEX_FILE=.git/index bash "$BIN/kaizen-knowledge-commit.sh" --knowledge "$tree" -m private -- "$tree/meta/NEW.md"
+  rc_is 0 "a worktree" || ok=1
+  has "status=committed" "a worktree" || ok=1
+  same "" "$(git -C "$tree" status --porcelain)" "a worktree: what is left" || ok=1
+
+  echo knowledge > "$P/.git/info/exclude"
+  mv "$K/.git" "$store"
+  echo "# New" > "$K/meta/NEW.md"
+  run env GIT_DIR="$store" GIT_WORK_TREE="$K" GIT_INDEX_FILE="$P/.git/index" \
+    bash "$BIN/kaizen-knowledge-commit.sh" --knowledge "$K" -m named -- "$K/meta/NEW.md"
+  rc_is 0 "a named work tree" || ok=1
+  has "status=committed" "a named work tree" || ok=1
+  same " M projects/details/demo.md" \
+    "$(GIT_DIR="$store" GIT_WORK_TREE="$K" git status --porcelain)" "a named work tree: what is left" || ok=1
+  same "" "$(git -C "$P" status --porcelain)" "a named work tree: the index of the project" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# --- Test 4: no git command ---
 
 # without_git <script> <arg...> — runs it with a PATH that has no git
 without_git() { run env PATH="$TEST_HOME/nogit" "$BASH_BIN" "$@"; }
@@ -392,7 +528,7 @@ test_no_git_command() {
   teardown_test_env
 }
 
-# --- Test 4: the scripts that ask ---
+# --- Test 5: the scripts that ask ---
 
 # setup_project — a project ($P) whose knowledge/ ($K) is registered and
 # committed, with one mirror that is not.
@@ -571,7 +707,7 @@ test_project_side() {
   teardown_test_env
 }
 
-# --- Test 5: one place decides ---
+# --- Test 6: the same in every script ---
 
 test_one_place() {
   local test_name="git-state: no other script reads the exit code of rev-parse as 'not a git repository'"
@@ -593,15 +729,38 @@ test_one_place() {
   teardown_test_env
 }
 
+test_index_dropped() {
+  local test_name="GIT_INDEX_FILE: every script that runs git in knowledge/ drops it before the first git"
+  setup_test_env "$test_name"
+  local ok=0 f n=0 at first
+  for f in "$BIN"/*.sh; do
+    [ "$f" != "$STATE" ] || continue   # asks nothing that is in the index
+    first="$(grep -n 'git -C' "$f" | grep -v '^[0-9]*:[[:space:]]*#' | head -n 1 | cut -d: -f1)" || true
+    [ -n "$first" ] || continue
+    n=$((n + 1))
+    at="$(grep -n '^unset GIT_INDEX_FILE' "$f" | head -n 1 | cut -d: -f1)" || true
+    if [ -z "$at" ] || [ "$at" -gt "$first" ]; then
+      echo "  FAIL: $(basename "$f") runs git -C (line $first) without unset GIT_INDEX_FILE before it"
+      ok=1
+    fi
+  done
+  if [ "$n" -lt 5 ]; then echo "  FAIL: premise: found only $n script(s) that run git -C"; ok=1; fi
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 echo "=== kaizen-git-state.sh tests ==="
 echo ""
 test_states
 test_git_dir
 test_worktree_hook
+test_index_of_the_hook
+test_index_other_shapes
 test_no_git_command
 test_registry_and_commit
 test_status_fails
 test_readers
 test_project_side
 test_one_place
+test_index_dropped
 print_results

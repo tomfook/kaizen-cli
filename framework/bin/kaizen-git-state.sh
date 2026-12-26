@@ -29,6 +29,16 @@
 # does not open, is "cannot be told". Where there is no .git, <dir> is outside
 # git, unless a named work tree holds it.
 #
+# GIT_INDEX_FILE does not change this answer, but what git says after it. In the
+# hooks of `git commit -- <paths>` and `git commit -a`, it is the absolute path of
+# an index of the project, and GIT_DIR is not set. `git -C <knowledge>` then
+# compares knowledge/ with the files of the project, and an add or a commit writes
+# to the index of the project. So a script that runs git in knowledge/ unsets it
+# first; it cannot be done here, for the caller. The other variables stay: GIT_DIR
+# and GIT_WORK_TREE may name knowledge/ on purpose. In a script that asks about the
+# project (kaizen-ref-grep.py, kaizen-init.sh check-ignore), and in the gate as a
+# hook of its own (kaizen-check-refs.py --staged), the index of the hook is right.
+#
 # Without a git command, a .git that is there cannot be told either. Where there
 # is none, <dir> is outside git all the same.
 #

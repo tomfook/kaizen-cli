@@ -99,6 +99,9 @@
 
 set -uo pipefail
 export LC_ALL=C
+# In a hook, this names an index of the project, not the one of knowledge/
+# (kaizen-git-state.sh says more).
+unset GIT_INDEX_FILE
 
 GEN_LIMIT=3
 OLD_LINE_BYTES=240

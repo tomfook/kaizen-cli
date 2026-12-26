@@ -73,6 +73,9 @@
 #       last line)
 
 set -uo pipefail
+# In a hook, this names an index of the project, not the one of knowledge/
+# (kaizen-git-state.sh says more).
+unset GIT_INDEX_FILE
 
 if [ -z "${KAIZEN_KNOWLEDGE_DIR:-}" ]; then
     echo "Error: KAIZEN_KNOWLEDGE_DIR is not set" >&2
