@@ -799,12 +799,14 @@ test_links_below_unclosed_fence() {
   assert_output_contains "$last" "links and references: 1 file(s) not read to the end" || ok=1
 
   # What is above the open fence, and the other files, are still read.
-  printf '# Above\n[x](./ABOVE.md)\n~~~\n[x](./HIDDEN2.md)\n' > "$kn/guides/above.md"
+  # (The missing target is not the file's own name in capitals: on macOS that
+  # is the same file.)
+  printf '# Above\n[x](./GONE.md)\n~~~\n[x](./HIDDEN2.md)\n' > "$kn/guides/above.md"
   printf '# Other\n[x](./OTHER.md)\n' > "$kn/guides/zother.md"
   rc=0; out=$(run_check_raw "$kn" --links-only) || rc=$?
   [ "$rc" -eq 2 ] || { echo "  FAIL: two open fences: exit $rc, expected 2"; ok=1; }
   sect=$(section_of "$out" "### Broken relative links")
-  assert_output_contains "$sect" '- guides/above.md: `./ABOVE.md` not found' || ok=1
+  assert_output_contains "$sect" '- guides/above.md: `./GONE.md` not found' || ok=1
   assert_output_contains "$sect" '- guides/zother.md: `./OTHER.md` not found' || ok=1
   assert_output_contains "$sect" '- not read: `guides/above.md` below line 3' || ok=1
   assert_output_contains "$(tail -n 1 <<<"$out")" "links and references: 2 file(s) not read to the end" || ok=1
