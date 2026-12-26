@@ -461,8 +461,9 @@ fi
 # --- one reader of headings and code fences ---
 
 if [ -d "$ROOT/bin" ]; then
-  # "^" (after a quote, a slash or a bracket, with room for spaces and groups), then the marks.
-  marks='(#[#+*{ []|```|~~~|`\{3|~\{3|`\+|~\+)'
+  # "^" (after a quote, a slash or a bracket, with room for spaces and groups), then the marks
+  # (backticks also as \`\`\`, the way they are written in a bash pattern).
+  marks='(#[#+*{ []|(\\?`)(\\?`)(\\?`)|~~~|`\{3|~\{3|`\+|~\+)'
   anchored='\^(\\?\(|\?:|\[\[?[^]]*\]\]?[*+?]?|\\[st][*+?]?| |\*)*'"$marks"
   starts='startswith\(\(?["'"'"'](#["'"'"']\)|##|# |```|~~~)'
   while IFS= read -r file; do

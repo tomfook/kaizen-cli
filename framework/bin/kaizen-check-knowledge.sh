@@ -51,6 +51,9 @@
 #   5.  Broken relative links (target inside knowledge/ does not exist).
 #   5b. Relative links that resolve outside knowledge/ (they depend on where
 #       the directory sits on one machine).
+#       Both read what kaizen-extract-section.sh --unfenced prints (no python3
+#       needed). A file with a code fence that is never closed is named as "not
+#       read" below that line, and the scan counts as incomplete.
 #   6.  Broken anchors / section references (kaizen-check-refs.py --corpus;
 #       requires python3 — without it the check is skipped with a note and
 #       the scan counts as incomplete).
@@ -208,6 +211,17 @@ normpath() {
 INCOMPLETE=""
 mark_incomplete() {
     INCOMPLETE="${INCOMPLETE:+$INCOMPLETE; }$1"
+}
+
+# The reader of headings and code fences. What it prints starts with a line
+# number ("<line>: <text>"); its note about a code fence that is never closed
+# does not, so both can be read from one stream.
+EXTRACT_SECTION="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/kaizen-extract-section.sh"
+
+# open_fence_line — from that output on stdin, the line of the open fence
+# (nothing when every fence is closed).
+open_fence_line() {
+    sed -n 's/^Note: the code fence opened at line \([0-9][0-9]*\) is never closed.*/\1/p'
 }
 
 # ---- Header -------------------------------------------------------------
@@ -428,7 +442,6 @@ fi
 # read, or a code fence is never closed — an entry below it looks quoted, and
 # an older one would pass for the last audit. kaizen-rotate-ledger.py refuses
 # such a ledger too.
-EXTRACT_SECTION="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/kaizen-extract-section.sh"
 # ledger_origin <ledger> <path to print>
 ledger_origin() {
     local listing open_line
@@ -436,7 +449,7 @@ ledger_origin() {
         echo "the headings of \`$2\` could not be read"
         return 1
     fi
-    open_line="$(sed -n 's/^Note: the code fence opened at line \([0-9][0-9]*\) is never closed.*/\1/p' <<< "$listing")"
+    open_line="$(open_fence_line <<< "$listing")"
     if [ -n "$open_line" ]; then
         echo "a code fence opened at line $open_line of \`$2\` is never closed, and the entries below it cannot be told from quoted text; close it, then run again"
         return 1
@@ -601,19 +614,28 @@ echo ""
 
 broken_links=""
 outward_links=""
+unread_links=""
+unread_n=0
 while IFS= read -r file; do
     [ -z "$file" ] && continue
     file_dir=$(dirname "$file")
     file_relpath="${file#$KNOWLEDGE_DIR/}"
 
-    # Skip fenced code blocks and inline-code spans to avoid flagging examples.
-    in_code_block=0
+    # Fenced lines are left out by the reader, inline-code spans below: both
+    # hold examples.
+    reader_rc=0
+    text="$(bash "$EXTRACT_SECTION" --unfenced "$file" 2>&1)" || reader_rc=$?
+    if [ "$reader_rc" -ne 0 ]; then
+        unread_n=$((unread_n + 1))
+        unread_links="${unread_links}- not read: \`${file_relpath}\` (kaizen-extract-section.sh exited $reader_rc)"$'\n'
+        continue
+    fi
+    open_line="$(open_fence_line <<< "$text")"
+    if [ -n "$open_line" ]; then
+        unread_n=$((unread_n + 1))
+        unread_links="${unread_links}- not read: \`${file_relpath}\` below line $open_line (a code fence opened there is never closed, and a link below it cannot be told from a quoted one; close it, then run again)"$'\n'
+    fi
     while IFS= read -r line; do
-        if [[ "$line" =~ ^[[:space:]]*\`\`\` ]]; then
-            in_code_block=$((1 - in_code_block))
-            continue
-        fi
-        [ "$in_code_block" -eq 1 ] && continue
         # Most lines hold no relative link: decide that without starting a
         # process (the pipes below cost three per line).
         case "$line" in *"](."*) ;; *) continue ;; esac
@@ -638,14 +660,18 @@ while IFS= read -r file; do
                 broken_links="${broken_links}- ${file_relpath}: \`$link_path\` not found"$'\n'
             fi
         done
-    done < "$file"
+    done <<< "$text"
 done <<< "$files"
 
-if [ -z "$broken_links" ]; then
-    echo "none"
-else
-    printf '%s' "$broken_links"
-fi
+# print_links <list> — "none" only when every file was read to its end.
+print_links() {
+    if [ -z "$1$unread_links" ]; then
+        echo "none"
+    else
+        printf '%s' "$1$unread_links"
+    fi
+}
+print_links "$broken_links"
 
 # A link that leaves knowledge/ works only where the directory sits in the
 # same place relative to its target — on another machine it is broken, and
@@ -653,11 +679,9 @@ fi
 echo ""
 echo "### Relative links resolving outside knowledge/"
 echo ""
-if [ -z "$outward_links" ]; then
-    echo "none"
-else
-    printf '%s' "$outward_links"
-fi
+print_links "$outward_links"
+# Section 6 reads fences by the same rules, so it does not see them either.
+[ "$unread_n" -eq 0 ] || mark_incomplete "links and references: $unread_n file(s) not read to the end (listed under \"Broken relative links\")"
 
 # ---- 6. Broken anchors / section references ----------------------------
 # Validates (a) markdown-link anchors `[text](./path.md#anchor)` and

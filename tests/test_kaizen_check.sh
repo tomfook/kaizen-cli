@@ -747,6 +747,80 @@ test_links_and_links_only() {
   teardown_test_env
 }
 
+# --- Test 11b: links in a file with quoted examples ---
+
+test_links_and_fences() {
+  local test_name="check-knowledge: a link is read outside code fences only, whatever the fence looks like"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" out sect n
+  mkdir -p "$kn/guides"
+
+  # One file per kind of fence: a fence read wrongly in one of them would be
+  # evened out by the next one. A QUOTED link is in the example, a REAL one below.
+  printf '%s\n' '# F' '````text' '```' '[x](./QUOTED1.md)' '````' '[x](./REAL1.md)' > "$kn/guides/nested.md"
+  printf '%s\n' '# F' '~~~' '[x](./QUOTED2.md)' '~~~' '[x](./REAL2.md)' > "$kn/guides/tilde.md"
+  printf '%s\n' '# F' '- ```' '  [x](./QUOTED3.md)' '  ```' '[x](./REAL3.md)' > "$kn/guides/list.md"
+  printf '%s\r\n' '# F' '```' '[x](./QUOTED4.md)' '```' '[x](./REAL4.md)' > "$kn/guides/crlf.md"
+  printf '%s\n' '# F' '```x``` [x](../../out/REAL5.md)' '[x](./REAL6.md)' > "$kn/guides/inline.md"
+
+  out=$(run_check "$kn" --links-only) || ok=1
+  sect=$(section_of "$out" "### Broken relative links")
+  assert_output_not_contains "$out" "QUOTED" "an example inside a fence is not a link" || ok=1
+  for n in 1 2 3 4 6; do
+    assert_output_contains "$sect" "\`./REAL$n.md\` not found" "a link below the fence is read" || ok=1
+  done
+  sect=$(section_of "$out" "### Relative links resolving outside knowledge/")
+  assert_output_contains "$sect" 'guides/inline.md: `../../out/REAL5.md`' "a line that opens with inline code is read" || ok=1
+  assert_output_not_contains "$out" "not read" "every file was read to its end" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# --- Test 11c: a fence that is never closed hides the links below it ---
+
+test_links_below_unclosed_fence() {
+  local test_name="check-knowledge: links below a code fence left open are 'not read', and the run is incomplete"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" out rc sect title last
+  mkdir -p "$kn/guides"
+  printf '# Open\n\n```text\nquoted\n\n[x](./HIDDEN.md)\n' > "$kn/guides/open.md"
+
+  # Nothing broken is found: that is not "none".
+  rc=0; out=$(run_check_raw "$kn" --links-only) || rc=$?
+  [ "$rc" -eq 2 ] || { echo "  FAIL: an open fence: exit $rc, expected 2"; ok=1; }
+  for title in "### Broken relative links" "### Relative links resolving outside"; do
+    sect=$(section_of "$out" "$title")
+    assert_output_contains "$sect" '- not read: `guides/open.md` below line 3 (a code fence opened there is never closed' "$title" || ok=1
+    if grep -qx "none" <<<"$sect"; then echo "  FAIL: '$title' says none"; ok=1; fi
+  done
+  last=$(tail -n 1 <<<"$out")
+  assert_output_contains "$last" "==== result: incomplete" || ok=1
+  assert_output_contains "$last" "links and references: 1 file(s) not read to the end" || ok=1
+
+  # What is above the open fence, and the other files, are still read.
+  printf '# Above\n[x](./ABOVE.md)\n~~~\n[x](./HIDDEN2.md)\n' > "$kn/guides/above.md"
+  printf '# Other\n[x](./OTHER.md)\n' > "$kn/guides/zother.md"
+  rc=0; out=$(run_check_raw "$kn" --links-only) || rc=$?
+  [ "$rc" -eq 2 ] || { echo "  FAIL: two open fences: exit $rc, expected 2"; ok=1; }
+  sect=$(section_of "$out" "### Broken relative links")
+  assert_output_contains "$sect" '- guides/above.md: `./ABOVE.md` not found' || ok=1
+  assert_output_contains "$sect" '- guides/zother.md: `./OTHER.md` not found' || ok=1
+  assert_output_contains "$sect" '- not read: `guides/above.md` below line 3' || ok=1
+  assert_output_contains "$(tail -n 1 <<<"$out")" "links and references: 2 file(s) not read to the end" || ok=1
+
+  # Closed, the links below are read again and nothing is held back.
+  printf '~~~\n' >> "$kn/guides/above.md"
+  printf '```\n[x](./HIDDEN.md)\n' >> "$kn/guides/open.md"
+  rc=0; out=$(run_check "$kn" --links-only) || rc=$?
+  [ "$rc" -eq 0 ] || { echo "  FAIL: closed fences: exit $rc, expected 0"; ok=1; }
+  assert_output_contains "$out" '- guides/open.md: `./HIDDEN.md` not found' || ok=1
+  assert_output_not_contains "$out" "not read" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Test 12: exit codes and arguments ---
 
 test_exit_codes_and_arguments() {
@@ -799,7 +873,7 @@ test_incomplete_exits_2() {
 
   create_test_knowledge "$kn"
   mkdir -p "$bin"
-  cp "$KAIZEN_CHECK" "$bin/"
+  cp "$KAIZEN_CHECK" "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" "$bin/"
 
   # A stand-in for the reference check: missing, files it could not read (2), broken (5).
   for stub in missing 2 5; do
@@ -818,6 +892,15 @@ test_incomplete_exits_2() {
       assert_output_contains "$(tail -n 1 <<<"$out")" "$want" "the last line names the section" || ok=1
     done
   done
+
+  # The reader of the lines fails: no link of any file was looked at. The
+  # reference check answers, so nothing else makes this run incomplete.
+  echo "raise SystemExit(0)" > "$bin/kaizen-check-refs.py"
+  echo "exit 3" > "$bin/kaizen-extract-section.sh"
+  rc=0; out=$(KAIZEN_KNOWLEDGE_DIR="$kn" bash "$bin/$(basename "$KAIZEN_CHECK")" --links-only 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || { echo "  FAIL: no reader of the lines: exit $rc, expected 2"; ok=1; }
+  assert_output_contains "$out" '- not read: `meta/SOME.md` (kaizen-extract-section.sh exited 3)' || ok=1
+  assert_output_contains "$(tail -n 1 <<<"$out")" "links and references: 2 file(s) not read to the end" || ok=1
 
   # git answers, except for one command: the section that needs it was not judged.
   printf '# AUDIT_HISTORY\n\n## Log\n\n### %s — meta/\n' "$(days_ago 9)" > "$kn/meta/AUDIT_HISTORY.md"
@@ -864,6 +947,8 @@ test_origin_unknown_on_template_ledger
 test_origin_with_nested_fences
 test_origin_with_unclosed_fence
 test_links_and_links_only
+test_links_and_fences
+test_links_below_unclosed_fence
 test_exit_codes_and_arguments
 test_incomplete_exits_2
 

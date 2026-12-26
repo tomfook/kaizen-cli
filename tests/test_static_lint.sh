@@ -576,6 +576,8 @@ mut_reader_py_startswith() { echo "    if line.startswith('#'):" > "$FX/bin/kaiz
 mut_reader_sh_grep() { echo "n=\$(grep -c '^### ' \"\$f\")" >> "$FX/bin/kaizen-tool.sh"; }
 mut_reader_sh_awk() { echo "awk '/^[ \t]*(\`\`\`|~~~)/ { f = !f } !f && /^#+ / { n++ }' x" >> "$FX/bin/kaizen-tool.sh"; }
 
+mut_reader_sh_escaped() { printf '%s\n' 'if [[ "$line" =~ ^[[:space:]]*\`\`\` ]]; then f=$((1 - f)); fi' >> "$FX/bin/kaizen-tool.sh"; }
+
 mut_reader_allowed() {
   # The listed reader; a comment, a filter for comment lines, a printed heading,
   # the marks taken off a heading that was found, an anchor in a link.
@@ -797,6 +799,8 @@ run_case "heading-reader: grep -c for headings in a shell script" \
   mut_reader_sh_grep expect_only heading-reader "bin/kaizen-tool.sh:2"
 run_case "heading-reader: awk with fences and headings" \
   mut_reader_sh_awk expect_only heading-reader "bin/kaizen-tool.sh:2"
+run_case "heading-reader: a code fence with escaped backticks" \
+  mut_reader_sh_escaped expect_only heading-reader "bin/kaizen-tool.sh:2"
 run_case "heading-reader: a listed reader, comments, printed headings and stripped marks are allowed" \
   mut_reader_allowed expect_clean
 
