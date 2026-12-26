@@ -168,7 +168,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-learnings-inventory.sh"
 | `candidate: L<行> [deferred] …` | 先送り中の候補。書かれた再検出条件が、今回の作業で成立したかを確かめる。成立していれば `[open]` と同じに扱う |
 | `scope=full` | 全エントリを判定する（理由は `scope_reason=`） |
 | `scope=narrowed` | **卒業の判定だけ**、次の 2 つに絞ってよい: `changed:` のファイルが扱う内容に関係しうるエントリ（迷うエントリは判定する。決め方は、下の「関係しうるエントリの決め方」）と、見出しの日付が `last_inventory=` 以降のエントリ。`changed=0` なら前者は無い。見出しに日付の無いエントリは、いつ書かれたか分からないので判定する |
-| `warning:` | マーカーの書式の崩れ。直す案を Step 3 の提案に含める |
+| `warning:` | マーカーの書式の崩れは、直す案を Step 3 の提案に含める。`knowledge/` の変更をすべては列挙できなかった、という行もここに出る（`scope=full` になる）。内容を伝える |
 | `status=error`（終了コード `3`） | 読めていない。0 件と読まず、`error=` を伝えて棚卸しを中断する |
 
 範囲を絞れるのは、卒業の判定が `knowledge/` との突き合わせだからである（`knowledge/` が変わっていなければ、結果も変わらない）。「前回 0 件だったから今回も 0 件」とは読まない — `knowledge/` はほぼ毎セッション変わる。陳腐化と内在化は、プロジェクトのコードや依存の変化で決まるので、この差分では絞れない（全エントリを見る）。
@@ -602,7 +602,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" status knowledge
    | `skipped` | frontmatter に `registry: false` がある。同期しない。Step 6 もスキップする |
    | `needs-confirmation`（終了コード `4`） | 何も書き込まれていない。Step 3 の承認は、この先を含まない。`confirm:` の行をユーザーに示して確認する。`--overwrite-mirror`（ミラーにしか無い文を消す）と `--new-mirror`（レジストリに無い id を足す）は、その行についてユーザーが承認したあとにだけ付けて、やり直す。同期しないと決まった回は、Step 6 をスキップして Step 7 に進む |
    | `not-committed`（終了コード `3`） | ミラーは書き込まれたが、コミットされていない。`error=` を伝え、Step 6 の表に従う |
-   | `error`（終了コード `1`） | 上のブロックの `error=` を表示し、Step 5 と Step 6 を中断する。`source_lost=` の行があれば、`docs/PROJECT_SUMMARY.md` が失われてミラーだけが残っている。ミラーから復元する案をユーザーに示す |
+   | `error`（終了コード `1`） | 上のブロックの `error=` を表示し、Step 5 と Step 6 を中断する。`source_lost=projects/details/<id>.md` の行があれば、`docs/PROJECT_SUMMARY.md` が失われてミラーだけが残っている。ミラーから復元する案をユーザーに示す。`source_lost=unknown` は、読めない場所があって判定できていない（失われたとは読まない。復元しない） |
 
    `docs/LEARNINGS.md` は、エントリ（コードフェンスの外の `### ` 見出し）が 1 件以上できた回から同期される。一度同期したあとは毎回全文を写す（ミラーに古いエントリを残さない）。フィルタはしない — `→ knowledge/` マーカーの判定は auditor 側で行う。
 
@@ -612,8 +612,8 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" status knowledge
 
    | 行 | 意味 |
    |---|---|
-   | `warning:` | 同じ id を持つ details が複数ある／ファイル名と id が食い違う／frontmatter が読めない／details の無い learnings／`docs/LEARNINGS.md` のコードフェンスが閉じていない（その下の教訓は数えられず、同期されない）、など。自分のプロジェクトに関するものは、この場で直す案を示す |
-   | `kept:` | details が無い（または frontmatter が読めない）ため、手書きの行をそのまま残したプロジェクト。情報は落としていない |
+   | `warning:` | 同じ id を持つ details が複数ある／ファイル名と id が食い違う／frontmatter が無い／details を読めない／details の無い learnings／`docs/LEARNINGS.md` のコードフェンスが閉じていない（その下の教訓は数えられず、同期されない）、など。自分のプロジェクトに関するものは、この場で直す案を示す |
+   | `kept:` | details が無い（または、読めない、frontmatter が無い）ため、いまの行をそのまま残したプロジェクト。情報は落としていない。`could not be read` とあれば、登録は残っている（登録の解除を勧めない） |
    | `uncommitted:` | 未コミットのミラー。**自分のプロジェクト以外**のものは、他セッションが作業中の可能性がある。その内容も今回の表に反映されている。触らず、あることを伝える |
 
 ### Step 6: knowledge/ の自動コミット

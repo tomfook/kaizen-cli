@@ -43,7 +43,9 @@
 # exists and fewer than half of the knowledge files changed since; then the
 # changed files are listed. In every other case it is `full`, with the reason.
 # projects/ at the top of the knowledge directory is left out: it holds the
-# mirrors of each project's own docs.
+# mirrors of each project's own docs. A directory of the knowledge repository
+# that cannot be read makes it `full` as well: git leaves out the new files in
+# it, and exits 0.
 #
 # Size of the file. An entry is a `### ` heading outside code fences. The real
 # entries are the entries that still carry a lesson of their own: an entry whose
@@ -84,7 +86,8 @@
 #       (status=no-file)
 #   1 = read; an open candidate or a warning needs a decision (status=attention)
 #   2 = usage error
-#   3 = cannot determine (unreadable file, awk failure) — the block is not a result
+#   3 = cannot determine (unreadable file, a directory on the way that cannot be
+#       entered, awk failure) — the block is not a result
 #
 # Portability: bash 3.2, POSIX awk (no interval expressions), git optional.
 # The script runs in the C locale: labels are matched as bytes.
@@ -124,7 +127,26 @@ done
 echo "[kaizen-learnings-inventory]"
 echo "file=$FILE"
 
-if [ ! -e "$FILE" ]; then
+# hidden_by <path> — the directory on the way to it that cannot be entered:
+# [ -e ] says no to everything below it, there or not. Nothing, and 1, when the
+# path was really looked up.
+hidden_by() {
+    local d="$1"
+    while [ ! -e "$d" ]; do
+        case "$d" in
+            ?*/*) d="${d%/*}" ;;
+            *) return 1 ;;
+        esac
+    done
+    [ -d "$d" ] && [ ! -x "$d" ] && printf '%s\n' "$d"
+}
+
+if [ ! -e "$FILE" ] && [ ! -L "$FILE" ]; then
+    if HIDDEN_BY="$(hidden_by "$FILE")"; then
+        echo "error=cannot tell whether $FILE is there: $HIDDEN_BY cannot be entered (check its permissions)"
+        echo "status=error"
+        exit 3
+    fi
     echo "note=there is no lessons file here: nothing to inventory, and no candidate is waiting"
     echo "status=no-file"
     exit 0
@@ -364,7 +386,13 @@ else
     TRACKED="$(git -C "$KROOT" -c core.quotePath=false diff --relative --name-only "$BASE_HASH" -- . ':(exclude)projects' 2>/dev/null)" || DIFF_OK=0
     UNTRACKED="$(git -C "$KROOT" -c core.quotePath=false ls-files --others --exclude-standard -- . ':(exclude)projects' 2>/dev/null)" || DIFF_OK=0
     ALL="$(git -C "$KROOT" -c core.quotePath=false ls-files --cached --others --exclude-standard -- . ':(exclude)projects' 2>/dev/null)" || DIFF_OK=0
-    if [ "$DIFF_OK" -eq 0 ]; then
+    # A directory that git cannot read costs a warning, not the exit code.
+    UNLISTED="$(find "$KROOT" \( -name .git -o -path "$KROOT/projects" \) -prune -o -type d -print 2>&1 >/dev/null)" \
+        || UNLISTED="${UNLISTED:-find failed}"
+    if [ -n "$UNLISTED" ]; then
+        REASON="a directory of the knowledge repository could not be read, so the changes since knowledge@$BASE_HASH cannot be listed in full"
+        add_warning "the changes in the knowledge repository could not be listed in full ($(head -n 1 <<<"$UNLISTED")) — the scope falls back to full"
+    elif [ "$DIFF_OK" -eq 0 ]; then
         REASON="git could not list the changes since knowledge@$BASE_HASH"
         add_warning "git failed in the knowledge repository — the scope falls back to full"
     else

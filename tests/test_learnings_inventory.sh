@@ -414,6 +414,110 @@ test_usage_and_errors() {
   record_result "$test_name" "$ok"
 }
 
+# --- A place that cannot be read is not an empty one ---
+test_out_of_sight() {
+  local test_name="inventory: a file that cannot be seen is not a file that is not there"
+  setup_test_env "$test_name"
+  local ok=0 p="$TEST_HOME/proj" mode file
+  mkdir -p "$p/docs/deep"
+  printf '# Learnings\n\n### One\n' > "$p/docs/LEARNINGS.md"
+
+  chmod 000 "$p/docs"
+  if [ -r "$p/docs" ]; then
+    echo "  (skipped: cannot create an unreadable directory here, e.g. running as root)"
+    chmod 755 "$p/docs"
+  else
+    cd "$p"
+    for mode in 000 444; do
+      chmod "$mode" docs
+      # As the skills call it (relative), as a script calls it, and with a
+      # directory in between that cannot be seen either.
+      for file in "" "$p/docs/LEARNINGS.md" docs/deep/LEARNINGS.md ./docs/LEARNINGS.md; do
+        if [ -n "$file" ]; then run_inv --file "$file"; else run_inv; fi
+        rc_is 3 || ok=1
+        has "status=error" "mode $mode, ${file:-the default file}" || ok=1
+        has "docs cannot be entered" "mode $mode, ${file:-the default file}: the directory is named" || ok=1
+        hasnt "no-file" "mode $mode, ${file:-the default file}" || ok=1
+        hasnt "there is no lessons file" "mode $mode, ${file:-the default file}" || ok=1
+      done
+    done
+    # Entering is enough to open a file by its name.
+    chmod 311 docs
+    run_inv
+    rc_is 0 "mode 311" || ok=1
+    has "entries=1" "mode 311" || ok=1
+    chmod 755 docs
+    cd "$KAIZEN_CLI_DIR"
+  fi
+
+  # Nothing hides it: it is not there.
+  cd "$p"
+  for file in docs/deep/LEARNINGS.md no/such/dir/LEARNINGS.md LEARNINGS.md docs/LEARNINGS.md/x "$p/no/LEARNINGS.md"; do
+    run_inv --file "$file"
+    rc_is 0 || ok=1
+    has "status=no-file" "$file" || ok=1
+  done
+  # A link whose target is gone is there, and cannot be read.
+  ln -s gone.md docs/deep/LEARNINGS.md
+  run_inv --file docs/deep/LEARNINGS.md
+  rc_is 3 || ok=1
+  has "error=cannot read docs/deep/LEARNINGS.md" || ok=1
+  cd "$KAIZEN_CLI_DIR"
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# git lists the untracked files of the directories it can read, and exits 0.
+test_scope_unlisted() {
+  local test_name="inventory: a knowledge directory that cannot be listed in full does not narrow the scope"
+  setup_test_env "$test_name"
+  local ok=0 k="$TEST_HOME/knowledge" f="$TEST_HOME/LEARNINGS.md" mode d
+  make_knowledge "$k"
+  mkdir -p "$k/web/deep"
+  echo "new" > "$k/web/deep/NEW.md"
+  printf '# Learnings\n\n- **Inventory**: 2026-11-01 (knowledge@%s) — none\n' "$(head_of "$k")" > "$f"
+  run_inv --file "$f" --knowledge "$k"
+  has "scope=narrowed" || ok=1
+  has "changed: web/deep/NEW.md" || ok=1
+
+  chmod 000 "$k/web/deep"
+  if [ -r "$k/web/deep" ]; then
+    echo "  (skipped: cannot create an unreadable directory here, e.g. running as root)"
+  else
+    for mode in 000 311; do
+      chmod "$mode" "$k/web/deep"
+      run_inv --file "$f" --knowledge "$k"
+      rc_is 1 || ok=1
+      has "scope=full" "mode $mode" || ok=1
+      has "scope_reason=a directory of the knowledge repository could not be read" "mode $mode" || ok=1
+      has "warning: " "mode $mode" || ok=1
+      has "web/deep" "mode $mode: the directory is named" || ok=1
+      hasnt "changed=" "mode $mode: the list is not complete" || ok=1
+    done
+    # Listable but not enterable: git may still name the file. Either is right,
+    # a narrowed scope without it is not.
+    chmod 444 "$k/web/deep"
+    run_inv --file "$f" --knowledge "$k"
+    case "$INV_OUT" in
+      *scope=narrowed*) has "changed: web/deep/NEW.md" "mode 444" || ok=1 ;;
+      *) has "scope=full" "mode 444" || ok=1 ;;
+    esac
+  fi
+  chmod 755 "$k/web/deep"
+
+  # The mirrors and git's own files are not part of the comparison.
+  mkdir -p "$k/projects/locked"
+  chmod 000 "$k/projects/locked"
+  run_inv --file "$f" --knowledge "$k"
+  chmod 755 "$k/projects/locked"
+  rc_is 0 || ok=1
+  has "scope=narrowed" "projects/ is left out" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- A fence that is never closed hides the rest of the file ---
 test_unclosed_fence() {
   local test_name="inventory: a code fence that is never closed is a warning, not a silent zero"
@@ -738,6 +842,8 @@ test_scope_full
 test_scope_narrowed
 test_scope_registry_subdir
 test_usage_and_errors
+test_out_of_sight
+test_scope_unlisted
 test_unclosed_fence
 test_documented_markers
 test_real_entries_and_bloat

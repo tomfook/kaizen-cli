@@ -92,6 +92,17 @@
 #   `project:` for sync-index to give the same cells back. An empty cell has no
 #   line.
 #
+# A place that cannot be read (every subcommand)
+#   A directory of the registry, or docs/ of the project, that cannot be listed
+#   or entered is an error that names it, before anything is written — not a
+#   mirror that is missing: whether a file is there cannot be told. The same
+#   holds for INDEX.md, the project's two files, and its two mirrors.
+#   `source_lost=unknown` (register, status, sync) says that the project file
+#   was not found and that either side cannot be read, so whether a mirror is
+#   the last copy is not known. `source_lost=projects/details/<id>.md` names one.
+#   A mirror of another project that cannot be read is a warning of sync-index,
+#   and its row is carried over.
+#
 # Frontmatter: a restricted reader, not a YAML parser. It reads the scalar
 # keys id, name, status, created, updated, registry and the list `keywords`
 # (flow `[a, b]` or block `- a`) directly under a top-level `project:` key.
@@ -138,7 +149,8 @@ EOF
 
 # --- awk: frontmatter reader -------------------------------------------------
 # Prints one line: state, id, name, status, keywords, created, updated,
-# registry — separated by 0x1f. state is ok | no-frontmatter | no-project.
+# registry — separated by 0x1f. state is ok | no-frontmatter | no-project
+# (UNREAD_RECORD stands in, with the state `unreadable`, when awk gave nothing).
 IFS= read -r -d '' PARSE_AWK <<'AWK' || true
 function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
 function clean(s) { gsub(/[\t\r\037]/, " ", s); return trim(s) }
@@ -355,6 +367,11 @@ mode == "recs" {
   split($0, f, "\037")
   base = f[1]
   if (f[2] != "ok") {
+    if (f[2] == "unreadable") {
+      warn("details/" base ".md: could not be read — not used for the table")
+      unread[base] = 1
+      next
+    }
     warn("details/" base ".md: " (f[2] == "no-project" ? "no `project:` mapping in the frontmatter" : "no frontmatter") " — not used for the table")
     unusable[base] = 1
     next
@@ -422,6 +439,11 @@ END {
     kept[++nkept] = oid
     skey[oid] = oid ""
     why[oid] = (oid in unusable) ? "details/" oid ".md has no usable frontmatter" : "no details/" oid ".md"
+    advice[oid] = "register the project, or unregister it to remove the row"
+    if (oid in unread) {
+      why[oid] = "details/" oid ".md could not be read"
+      advice[oid] = "make the file readable, then run sync-index again"
+    }
   }
   sort_ids(kept, nkept)
   if (drop != "" && (drop in wbase)) warn("--drop " drop " ignored: details/" wbase[drop] ".md still declares that id")
@@ -447,7 +469,7 @@ END {
   if (nadd) print "added_ids=" join_ids(added, nadd)
   if (nupd) print "updated_ids=" join_ids(updated, nupd)
   if (nrem) print "removed_ids=" join_ids(removed, nrem)
-  for (i = 1; i <= nkept; i++) print "kept: " kept[i] " (" why[kept[i]] "; row carried over as is — register the project, or unregister it to remove the row)"
+  for (i = 1; i <= nkept; i++) print "kept: " kept[i] " (" why[kept[i]] "; row carried over as is — " advice[kept[i]] ")"
   for (i = 1; i <= nwarn; i++) print "warning: " warns[i]
 }
 AWK
@@ -471,11 +493,50 @@ fail() {
 # resolve_dir <dir> — physical path, or empty.
 resolve_dir() { (cd "$1" 2>/dev/null && pwd -P) || true; }
 
+# shut <path>... — the first of the paths that is there but cannot be read: a
+# file without the permission, a directory that cannot be listed or entered.
+# Nothing, and 1, when there is none. A glob over such a directory and [ -f ] on
+# what is in it both say "no file", without an error. Name a directory before
+# what is in it: a path in a closed directory looks like one that is not there.
+shut() {
+  local p
+  for p in "$@"; do
+    [ -e "$p" ] || continue
+    if [ ! -r "$p" ] || { [ -d "$p" ] && [ ! -x "$p" ]; }; then
+      printf '%s\n' "$p"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# require_sight <exit code> <path>... — goes on when each of the paths can be
+# read or is not there; closes the block with an error that names the first one
+# that is shut. Used before the first write.
+require_sight() {
+  local code="$1" p
+  shift
+  p="$(shut "$@")" || return 0
+  p="${p#"$REG"/}"
+  [ -z "$PROJECT" ] || p="${p#"$PROJECT"/}"
+  echo "error=$p cannot be read (check its permissions): what is there was not judged, and nothing was written"
+  close_block error "$code"
+}
+
+# require_sources <exit code> — the same for the registry and the project's files.
+require_sources() {
+  if [ ! -f "$PROJECT/docs/PROJECT_SUMMARY.md" ] && shut "${PLACES[@]}" "$PROJECT/docs" >/dev/null; then
+    echo "source_lost=unknown"
+  fi
+  require_sight "$1" "${PLACES[@]}" "$PROJECT/docs" "$PROJECT/docs/PROJECT_SUMMARY.md" "$PROJECT/docs/LEARNINGS.md"
+}
+
+UNREAD_RECORD="unreadable${SEP}${SEP}${SEP}${SEP}${SEP}${SEP}${SEP}true"
+
 # parse_fm <file> — sets FM_STATE FM_ID FM_NAME FM_STATUS FM_KEYWORDS FM_CREATED FM_UPDATED FM_REGISTRY
 parse_fm() {
   local line
-  line="$(awk "$PARSE_AWK" "$1" 2>/dev/null)" || line=""
-  [ -n "$line" ] || line="no-frontmatter${SEP}${SEP}${SEP}${SEP}${SEP}${SEP}${SEP}true"
+  line="$(awk "$PARSE_AWK" "$1" 2>/dev/null)" || line="$UNREAD_RECORD"
   IFS="$SEP" read -r FM_STATE FM_ID FM_NAME FM_STATUS FM_KEYWORDS FM_CREATED FM_UPDATED FM_REGISTRY <<EOF
 $line
 EOF
@@ -490,8 +551,7 @@ scan_details() {
     [ -f "$f" ] || continue
     base="${f##*/}"
     base="${base%.md}"
-    line="$(awk "$PARSE_AWK" "$f" 2>/dev/null)" || line=""
-    [ -n "$line" ] || line="no-frontmatter${SEP}${SEP}${SEP}${SEP}${SEP}${SEP}${SEP}true"
+    line="$(awk "$PARSE_AWK" "$f" 2>/dev/null)" || line="$UNREAD_RECORD"
     printf '%s%s%s\n' "$base" "$SEP" "$line" >> "$out"
   done
 }
@@ -632,10 +692,28 @@ only_in_mirror() {
   return 0
 }
 
-# require_registry <arg> — sets REG (physical path) or exits with a usage error.
+# require_registry <arg> — sets REG (physical path; empty when there is none)
+# and PLACES (what every subcommand looks into), or exits with a usage error.
+PROJECT=""
+PLACES=()
 require_registry() {
   if [ -z "${1:-}" ]; then usage; exit 2; fi
   REG="$(resolve_dir "$1")"
+  PLACES=("$REG" "$REG/projects" "$REG/projects/INDEX.md" "$REG/projects/details" "$REG/projects/learnings")
+}
+NO_PROJECT="project directory does not exist, or cannot be entered"
+
+# no_registry <exit code> <arg> [<project>] — closes the block when REG is empty.
+# With a project whose file is not found either, a registry that is there and
+# cannot be entered may hold its last copy.
+no_registry() {
+  if shut "$2" >/dev/null; then
+    [ -z "${3:-}" ] || [ -f "$3/docs/PROJECT_SUMMARY.md" ] || echo "source_lost=unknown"
+    echo "error=registry directory cannot be read (check its permissions): $2"
+  else
+    echo "error=registry directory does not exist, or cannot be reached: $2"
+  fi
+  close_block error "$1"
 }
 
 # --- register ----------------------------------------------------------------
@@ -661,11 +739,13 @@ do_register() {
   done
   require_registry "$reg_arg"
   open_block register
-  [ -n "$REG" ] || fail "registry directory does not exist: $reg_arg"
+  [ -n "$REG" ] || no_registry 1 "$reg_arg" "${project_arg:-.}"
 
   local project summary learnings
   project="$(resolve_dir "${project_arg:-.}")"
-  [ -n "$project" ] || fail "project directory does not exist: ${project_arg:-.}"
+  [ -n "$project" ] || fail "$NO_PROJECT: ${project_arg:-.}"
+  PROJECT="$project"
+  require_sources 1
   summary="$project/docs/PROJECT_SUMMARY.md"
   learnings="$project/docs/LEARNINGS.md"
 
@@ -679,6 +759,7 @@ do_register() {
   fi
 
   parse_fm "$summary"
+  [ "$FM_STATE" != "unreadable" ] || fail "docs/PROJECT_SUMMARY.md could not be read"
   if [ "$FM_STATE" != "ok" ]; then
     fail "docs/PROJECT_SUMMARY.md has no frontmatter with a \`project:\` mapping (see framework/templates/*/docs/PROJECT_SUMMARY.md.template)"
   fi
@@ -692,6 +773,7 @@ do_register() {
 
   local details_dst="$REG/projects/details/$id.md"
   local learnings_dst="$REG/projects/learnings/$id.md"
+  require_sight 1 "$details_dst" "$learnings_dst"
 
   if [ "$FM_REGISTRY" = "false" ]; then
     echo "reason=registry: false in the frontmatter"
@@ -777,7 +859,8 @@ do_sync_index() {
   done
   require_registry "$reg_arg"
   open_block sync-index
-  [ -n "$REG" ] || fail "registry directory does not exist: $reg_arg"
+  [ -n "$REG" ] || no_registry 1 "$reg_arg"
+  require_sight 1 "${PLACES[@]}"
 
   WORK="$(mktemp -d)" || fail "cannot create a temporary directory"
   if ! build_index "$REG" "$drop"; then
@@ -840,7 +923,7 @@ do_sync() {
   local self="$SCRIPT_DIR/kaizen-registry.sh" out rc id
   if [ -z "$REG" ]; then
     open_block sync
-    fail "registry directory does not exist: $reg_arg"
+    no_registry 1 "$reg_arg" "${project_arg:-.}"
   fi
 
   # A table that cannot be rebuilt would leave the mirrors written and the
@@ -915,16 +998,15 @@ do_status() {
   if [ $# -gt 2 ]; then usage; exit 2; fi
   require_registry "$reg_arg"
   open_block status
-  if [ -z "$REG" ]; then
-    echo "error=registry directory does not exist: $reg_arg"
-    close_block error 3
-  fi
+  [ -n "$REG" ] || no_registry 3 "$reg_arg" "${project_arg:-.}"
   local project summary learnings
   project="$(resolve_dir "${project_arg:-.}")"
   if [ -z "$project" ]; then
-    echo "error=project directory does not exist: ${project_arg:-.}"
+    echo "error=$NO_PROJECT: ${project_arg:-.}"
     close_block error 3
   fi
+  PROJECT="$project"
+  require_sources 3
   summary="$project/docs/PROJECT_SUMMARY.md"
   learnings="$project/docs/LEARNINGS.md"
 
@@ -939,6 +1021,10 @@ do_status() {
     close_block error 3
   fi
   parse_fm "$summary"
+  if [ "$FM_STATE" = "unreadable" ]; then
+    echo "error=docs/PROJECT_SUMMARY.md could not be read"
+    close_block error 3
+  fi
   if [ "$FM_STATE" != "ok" ] || [ -z "$FM_ID" ] || ! is_safe_id "$FM_ID"; then
     echo "error=docs/PROJECT_SUMMARY.md has no usable project.id in its frontmatter"
     close_block error 3
@@ -947,6 +1033,7 @@ do_status() {
   echo "project_id=$id"
   local details_dst="$REG/projects/details/$id.md"
   local learnings_dst="$REG/projects/learnings/$id.md"
+  require_sight 3 "$details_dst" "$learnings_dst"
 
   if [ "$FM_REGISTRY" = "false" ]; then
     echo "registered=no (registry: false in the frontmatter)"
@@ -1028,10 +1115,8 @@ do_lookup() {
   require_registry "$1"
   local id="$2" index out
   open_block lookup
-  if [ -z "$REG" ]; then
-    echo "error=registry directory does not exist: $1"
-    close_block error 3
-  fi
+  [ -n "$REG" ] || no_registry 3 "$1"
+  require_sight 3 "${PLACES[@]}"
   if ! is_safe_id "$id"; then
     echo "error=project id '$id' cannot be used as a file name"
     close_block error 3

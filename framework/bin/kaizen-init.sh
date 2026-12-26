@@ -23,11 +23,13 @@
 #             3=valid but generic project ID
 # Exit codes (check-links): 0=clean (foreign entries alone do not count as drift),
 #             1=drift found (missing or dangling), 2=usage error,
-#             3=cannot determine (project dir missing / nothing distributed)
+#             3=cannot determine (project dir missing / nothing distributed /
+#             a directory of links cannot be read)
 # Exit codes (sync-links):  0=in sync after the run, 1=a link operation failed,
 #             2=usage error, 3=cannot determine
 # Exit codes (check-ignore): 0=clean, 1=drift (a line is missing, or a link is already
-#             tracked), 2=usage error, 3=cannot determine (no git, project dir missing)
+#             tracked), 2=usage error, 3=cannot determine (no git, project dir missing,
+#             a directory of links cannot be read)
 # Exit codes (add-ignore):  0=no line is missing after the run, 1=could not be written or
 #             a link is still not ignored, 2=usage error, 3=cannot determine
 
@@ -44,6 +46,23 @@ readonly SLUG_RULE="must match $SLUG_PATTERN (lowercase letters, numbers, hyphen
 # is_valid_slug <value> — returns 0 if valid, 1 otherwise
 is_valid_slug() {
   grep -qE "$SLUG_PATTERN" <<<"$1"
+}
+
+# shut <path>... — the first of the paths that is there but cannot be read: a
+# file without the permission, a directory that cannot be listed or entered.
+# Nothing, and 1, when there is none. A glob over such a directory and [ -f ] on
+# what is in it both say "no file", without an error. Name a directory before
+# what is in it: a path in a closed directory looks like one that is not there.
+shut() {
+  local p
+  for p in "$@"; do
+    [ -e "$p" ] || continue
+    if [ ! -r "$p" ] || { [ -d "$p" ] && [ ! -x "$p" ]; }; then
+      printf '%s\n' "$p"
+      return 0
+    fi
+  done
+  return 1
 }
 
 # --- verify subcommand ---
@@ -69,6 +88,9 @@ do_verify() {
     elif [ ! -d "$KAIZEN_KNOWLEDGE_DIR" ]; then
       status="error"
       error="KAIZEN_KNOWLEDGE_DIR directory does not exist: $KAIZEN_KNOWLEDGE_DIR"
+    elif shut "$KAIZEN_KNOWLEDGE_DIR" >/dev/null; then
+      status="error"
+      error="KAIZEN_KNOWLEDGE_DIR cannot be read: $KAIZEN_KNOWLEDGE_DIR (check its permissions)"
     else
       knowledge_dir="$KAIZEN_KNOWLEDGE_DIR"
     fi
@@ -103,6 +125,9 @@ do_verify() {
   local initialized="no"
   if [ -d knowledge ] && [ -f docs/PROJECT_SUMMARY.md ]; then
     initialized="yes"
+  elif [ "$status" = "ok" ] && shut docs >/dev/null; then
+    status="error"
+    error="docs/ cannot be read (check its permissions): whether this project is already set up was not judged"
   fi
 
   # Output structured result
@@ -137,6 +162,10 @@ do_list_registries() {
   fi
   if [ ! -d "$knowledge_dir" ]; then
     echo "Error: Directory does not exist: $knowledge_dir" >&2
+    return 1
+  fi
+  if shut "$knowledge_dir" >/dev/null; then
+    echo "Error: Directory cannot be read: $knowledge_dir" >&2
     return 1
   fi
 
@@ -208,6 +237,14 @@ do_validate_project_id() {
 readonly LINK_KINDS="skills commands agents"
 # Linked globally by setup.sh, so it is not linked per project.
 readonly GLOBAL_ONLY_SKILL="kaizen-init-project"
+
+# links_shut <project_dir> — a directory of either side that cannot be read: the
+# links in it would be reported as missing, or the items in it not expected.
+links_shut() {
+  local dist="$KAIZEN_CLI_DIR/framework/.claude" own="$1/.claude"
+  shut "$dist" "$dist/skills" "$dist/commands" "$dist/agents" \
+    "$own" "$own/skills" "$own/commands" "$own/agents"
+}
 
 # list_expected <kind> — names that should exist under <project>/.claude/<kind>/
 list_expected() {
@@ -310,9 +347,11 @@ resolve_links_target() {
   fi
 
   local project_dir="${1:-$PWD}"
-  local error=""
+  local error="" closed
   if [ ! -d "$project_dir" ]; then
     error="project directory does not exist: $project_dir"
+  elif closed="$(links_shut "$project_dir")"; then
+    error="$closed cannot be read (check its permissions): the links were not judged"
   else
     project_dir="$(cd "$project_dir" && pwd)"
     scan_links "$project_dir"
@@ -552,9 +591,13 @@ run_ignore() {
     echo "Usage: kaizen-init.sh $sub [project_dir]" >&2
     return 2
   fi
-  local project_dir="${1:-$PWD}" repo="yes" rc=0
+  local project_dir="${1:-$PWD}" repo="yes" rc=0 closed
   if [ ! -d "$project_dir" ]; then
     ignore_error "project directory does not exist: $project_dir"
+    return 3
+  fi
+  if closed="$(links_shut "$project_dir")"; then
+    ignore_error "$closed cannot be read (check its permissions): the links were not judged"
     return 3
   fi
   if ! command -v git >/dev/null 2>&1; then

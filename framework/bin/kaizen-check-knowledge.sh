@@ -127,7 +127,10 @@ while [ $# -gt 0 ]; do
                 printf 'Error: only one subdirectory can be given (second: %s)\n' "$1" >&2
                 exit 1
             fi
-            TARGET_SUBDIR="$1"; shift ;;
+            TARGET_SUBDIR="$1"; shift
+            # BSD find would put "//" into every path below "meta/", which the
+            # patterns that leave meta/archive/ out do not match.
+            while [ "${TARGET_SUBDIR%/}" != "$TARGET_SUBDIR" ]; do TARGET_SUBDIR="${TARGET_SUBDIR%/}"; done ;;
     esac
 done
 

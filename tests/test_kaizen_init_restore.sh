@@ -118,6 +118,31 @@ test_check_is_silent_elsewhere() {
   teardown_test_env
 }
 
+test_check_that_cannot_look() {
+  local test_name="step 1.6: a registry that cannot be read is not a registry without a mirror"
+  setup_lost_project "$test_name"
+  local ok=0 d s
+  chmod 000 "$REG/projects/details"
+  if [ -r "$REG/projects/details" ]; then
+    echo "  (skipped: cannot create an unreadable directory here, e.g. running as root)"
+    chmod 755 "$REG/projects/details"
+  else
+    chmod 755 "$REG/projects/details"
+    for d in "$REG/projects/details" "$REG/projects" "$REG"; do
+      chmod 000 "$d"
+      run_block 1
+      chmod 755 "$d"
+      assert_output_contains "$OUT" "source_lost=unknown" "${d#"$TEST_HOME"/}" || ok=1
+      assert_output_contains "$OUT" "cannot be read" "${d#"$TEST_HOME"/}: the reason" || ok=1
+    done
+  fi
+  # The skill has a branch for it, and that branch writes nothing.
+  s="$(section "$RESTORE_HEADING")"
+  assert_output_contains "$s" '`source_lost=unknown` がある → 写しが残っているかを判定できていない。`error=` の内容をユーザーに表示して終了する' || ok=1
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 test_restore_gives_back_both_files() {
   local test_name="step 1.6: restoring gives back both files, and registering changes nothing"
   setup_lost_project "$test_name"
@@ -204,6 +229,7 @@ echo ""
 
 test_check_reports_and_writes_nothing
 test_check_is_silent_elsewhere
+test_check_that_cannot_look
 test_restore_gives_back_both_files
 test_restore_keeps_what_is_there
 test_templates_would_replace_the_mirrors

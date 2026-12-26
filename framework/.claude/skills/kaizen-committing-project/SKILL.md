@@ -86,7 +86,7 @@ description: >-
   |---|---|---|
   | `0` | `clean` | 同期済み。そのまま進む |
   | `1` | `drift` | `details=` / `learnings=` が `stale`・`missing`、`index=outdated`、または `uncommitted:` の行がある。下のコマンドで同期してからコミットする（同コマンドの Step 7 から来たときは、Step 5〜6 をやり直す）。`knowledge/` が git の管理外だと `note=` が出る: 写しにしか無い文が消えるかを、スクリプトは判定できない。同期の前に docs/ と写しを `diff` する |
-  | `3` | `error` | 判定できない（`docs/PROJECT_SUMMARY.md` が無い・frontmatter に `project.id` が無い等）。`error=` をユーザーに伝える。`knowledge/` の無いプロジェクトでは、この確認自体を省く |
+  | `3` | `error` | 判定できない（`docs/PROJECT_SUMMARY.md` が無い・frontmatter に `project.id` が無い・`docs/` かレジストリに読めない場所がある等）。`error=` をユーザーに伝える。`knowledge/` の無いプロジェクトでは、この確認自体を省く |
 
   `drift` の回の同期（`docs/` の編集を終えてから実行する。次の「参照陳腐化スキャン」で `docs/` を直したら、もう一度）:
 

@@ -12,6 +12,8 @@
 # kaizen-registry.sh regenerate projects/INDEX.md. This script never edits the
 # table itself: INDEX.md has one writer. The regeneration is tried with
 # --dry-run first, so nothing is removed when the table cannot be rebuilt.
+# A registry with a directory that cannot be read is an error in all three: a
+# mirror that cannot be seen would be reported as missing, and left behind.
 #
 # Exit codes: 0=success, 1=validation/not-found error, 2=usage error
 
@@ -27,6 +29,23 @@ registry_error() {
   local msg
   msg="$(printf '%s\n' "$1" | sed -n 's/^error=//p' | head -n 1)"
   echo "${msg:-kaizen-registry.sh sync-index failed}"
+}
+
+# shut <path>... — the first of the paths that is there but cannot be read: a
+# file without the permission, a directory that cannot be listed or entered.
+# Nothing, and 1, when there is none. A glob over such a directory and [ -f ] on
+# what is in it both say "no file", without an error. Name a directory before
+# what is in it: a path in a closed directory looks like one that is not there.
+shut() {
+  local p
+  for p in "$@"; do
+    [ -e "$p" ] || continue
+    if [ ! -r "$p" ] || { [ -d "$p" ] && [ ! -x "$p" ]; }; then
+      printf '%s\n' "$p"
+      return 0
+    fi
+  done
+  return 1
 }
 
 # --- list subcommand ---
@@ -46,6 +65,15 @@ do_list() {
     echo "[kaizen-unregister-list]"
     echo "status=error"
     echo "error=Registry directory does not exist: $registry_dir"
+    echo "[/kaizen-unregister-list]"
+    return 1
+  fi
+
+  local closed
+  if closed="$(shut "$registry_dir" "$registry_dir/projects" "$registry_dir/projects/INDEX.md")"; then
+    echo "[kaizen-unregister-list]"
+    echo "status=error"
+    echo "error=$closed cannot be read (check its permissions): what the registry holds was not judged"
     echo "[/kaizen-unregister-list]"
     return 1
   fi
@@ -90,6 +118,16 @@ do_show() {
     echo "[kaizen-unregister-show]"
     echo "status=error"
     echo "error=Registry directory is required"
+    echo "[/kaizen-unregister-show]"
+    return 1
+  fi
+
+  local closed
+  if closed="$(shut "$registry_dir" "$registry_dir/projects" "$registry_dir/projects/INDEX.md" \
+    "$registry_dir/projects/details" "$registry_dir/projects/learnings")"; then
+    echo "[kaizen-unregister-show]"
+    echo "status=error"
+    echo "error=$closed cannot be read (check its permissions): what the registry holds was not judged"
     echo "[/kaizen-unregister-show]"
     return 1
   fi
@@ -151,6 +189,16 @@ do_execute() {
     echo "[kaizen-unregister-execute]"
     echo "status=error"
     echo "error=Registry directory is required"
+    echo "[/kaizen-unregister-execute]"
+    return 1
+  fi
+
+  local closed
+  if closed="$(shut "$registry_dir" "$registry_dir/projects" "$registry_dir/projects/INDEX.md" \
+    "$registry_dir/projects/details" "$registry_dir/projects/learnings")"; then
+    echo "[kaizen-unregister-execute]"
+    echo "status=error"
+    echo "error=$closed cannot be read (check its permissions): what the registry holds was not judged, and nothing was removed"
     echo "[/kaizen-unregister-execute]"
     return 1
   fi

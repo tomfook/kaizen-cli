@@ -975,6 +975,41 @@ test_unreadable_left_out() {
   teardown_test_env
 }
 
+# BSD find puts "//" into every path when the starting point ends with a slash,
+# and the patterns that leave meta/archive/ out do not match any more. GNU find
+# does not, so the shim refuses such a starting point.
+test_subdir_trailing_slash() {
+  local test_name="check-knowledge: a subdirectory with a trailing slash is the same subdirectory"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" shim="$TEST_HOME/shim" plain arg out rc
+  create_test_knowledge "$kn"
+  mkdir -p "$kn/meta/archive" "$shim"
+  printf '# Frozen\n\n[x](./NOPE.md)\n' > "$kn/meta/archive/OLD.md"
+  cat > "$shim/find" <<EOF
+#!/bin/bash
+for a in "\$@"; do
+  case "\$a" in -*|\\() ;; */) echo "find: the starting point ends with a slash: \$a" >&2; exit 1 ;; esac
+done
+exec "$(type -P find)" "\$@"
+EOF
+  chmod +x "$shim/find"
+  rc=0; plain=$(run_check "$kn" meta) || rc=$?
+  [ "$rc" -eq 0 ] || { echo "  FAIL: meta: exit $rc, expected 0"; ok=1; }
+  assert_output_contains "$plain" "| meta/SOME.md |" || ok=1
+  for arg in meta meta/ meta//; do
+    rc=0; out=$(PATH="$shim:$PATH" run_check "$kn" "$arg") || rc=$?
+    [ "$rc" -eq 0 ] || { echo "  FAIL: $arg: exit $rc, expected 0"; ok=1; }
+    if [ "$out" != "$plain" ]; then
+      echo "  FAIL: '$arg' gives another output than 'meta'"
+      diff <(echo "$plain") <(echo "$out") | sed 's/^/    | /' || true
+      ok=1
+    fi
+  done
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # A find that fails, whatever the reason: with a message or without one, after
 # it printed a part of the list or before it printed anything.
 test_find_fails() {
@@ -1134,6 +1169,7 @@ test_exit_codes_and_arguments
 test_unreadable_directory
 test_unreadable_left_out
 test_find_fails
+test_subdir_trailing_slash
 test_knowledge_dir_is_a_link
 test_incomplete_exits_2
 
