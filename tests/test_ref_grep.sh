@@ -863,6 +863,26 @@ test_incomplete() {
   has "incomplete=the memory directory does not exist" || ok=1
   has "status=incomplete" || ok=1
 
+  # A memory directory, or one below it, that cannot be listed: not "0 files".
+  mkdir -p "$M/sub"
+  chmod 000 "$M/sub"
+  if [ -r "$M/sub" ]; then
+    echo "  (skipped: cannot create an unreadable directory here, e.g. running as root)"
+  else
+    run_rg --project "$P" --memory "$M"
+    rc_is 2 || ok=1
+    has "memory=1 file(s)" || ok=1
+    has "unread: memory/sub (the directory could not be listed: PermissionError)" || ok=1
+    chmod 000 "$M"
+    run_rg --project "$P" --memory "$M"
+    chmod 755 "$M"
+    rc_is 2 || ok=1
+    has "memory=not-counted (the directory could not be listed" || ok=1
+    has "status=incomplete" || ok=1
+  fi
+  chmod 755 "$M/sub"
+  rmdir "$M/sub"
+
   # The reference check could not finish (a referenced file is not text): d4 is "not judged", not "none".
   make_repo
   printf '# Bad\n\n\377\376 not utf-8\n' > "$P/docs/BAD.md"

@@ -135,7 +135,8 @@ Exit codes:
   0 = every direction ran and found nothing
   1 = at least one direction has lines to read
   2 = incomplete: a file could not be read, a git command or
-      kaizen-check-refs.py failed, the memory directory does not exist
+      kaizen-check-refs.py failed, the memory directory does not exist or
+      could not be listed in full
       (hits found so far are printed; "none" is a lower bound)
   3 = nothing was judged: bad arguments (stderr only), not a git work tree
       or no git command (status=skipped), --base cannot be resolved
@@ -539,16 +540,18 @@ class Run:
                 self.incomplete.append('the memory directory does not exist')
             else:
                 n = 0
-                for path in sorted(mdir.rglob('*.md')):
-                    if not path.is_file():
-                        continue
+                gaps = {}
+                for path in self.cr.md_files(mdir, gaps):
                     shown = 'memory/' + path.relative_to(mdir).as_posix()
                     text = self.read(path, shown)
                     if text is None:
                         continue
                     self.corpus.append(Doc(self.cr, shown, text, path))
                     n += 1
-                self.memory_line = 'memory=%d file(s)' % n
+                top = mdir.resolve()
+                self.memory_line = ('memory=not-counted (%s)' % gaps[top] if top in gaps else 'memory=%d file(s)' % n)
+                for p, why in sorted(gaps.items()):
+                    self.unread.append(('memory/' + ('' if p == top else p.relative_to(top).as_posix()), why))
 
     # -- what is left to read -----------------------------------------------------
     DIFF = ('diff', '--no-color', '--no-ext-diff', '--no-textconv', '-M', '--relative')

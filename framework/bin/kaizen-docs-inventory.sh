@@ -48,14 +48,15 @@
 #   claude_md=<n> line(s), <b> byte(s); <consider | over> by <lines | bytes | lines and bytes> (<detail>)
 #   claude_md=absent
 #   doc: <n> line(s), <b> byte(s) docs/<file>.md
-#   docs=<n> file(s), <m> line(s) directly under docs/ | absent
+#   docs=<n> file(s), <m> line(s) directly under docs/ | absent | not-counted (<why>)
 #   docs_subdir: docs/<dir>/ <n> file(s), <m> line(s)
 #   docs_other=<n> file(s) directly under docs/ that are not .md
 #   read_all=<n> file(s), <m> line(s) (CLAUDE.md and the .md files directly under docs/)
 #   next_steps=<n> unfolded observation(s), <k> item(s) with 5 or more | no-file | not-counted (<why>)
 #   next_steps_fold: L<line> <n> observation(s) [**<title>**]
-#   memory=<n> file(s) | not-given | no-dir (<path>)   neither of the last two is zero;
-#                                                      no-dir is a path to check (attention)
+#   memory=<n> file(s) | not-given | no-dir (<path>) | not-counted (<why>)
+#                                 none of the last three is zero; no-dir is a path
+#                                 to check (attention)
 #   memory_dir=<absolute path>
 #   memory: <n> line(s) <file>.md
 #   memory_index=present | absent
@@ -67,7 +68,8 @@
 #   memory_unresolved: [[<name>]] in <file>.md
 #   memory_refs=<the totals line of kaizen-check-refs.py> | skipped (<why>) | not-checked (<why>)
 #   memory_ref: <a MISS or UNREAD line>
-#   unread: <path>                a file that could not be read
+#   unread: <path> [(<why>)]      a file that could not be read; a directory that
+#                                 could not be listed, or not in full
 #   note=<text>
 #   status=ok | attention | incomplete | error
 #
@@ -75,8 +77,9 @@
 #   0 = measured; nothing needs a decision
 #   1 = measured; something needs a decision (status=attention in either block)
 #   2 = usage error
-#   3 = cannot determine. status=incomplete: a file could not be read or a
-#       check did not finish, so the numbers are a lower bound. status=error:
+#   3 = cannot determine. status=incomplete: a file could not be read, a
+#       directory could not be listed, or a check did not finish, so the
+#       numbers are a lower bound. status=error:
 #       nothing was measured. Neither is a result to copy.
 #
 # Portability: bash 3.2, POSIX awk (no interval expressions), find without
@@ -173,6 +176,14 @@ count_lines() {
 }
 count_bytes() { wc -c < "$1" 2>/dev/null | tr -d ' \t'; }
 
+# can_list <dir> — its names can be read (r) and what they name can be opened (x).
+# Without either, a glob over it finds nothing, which looks like an empty directory.
+can_list() { [ -r "$1" ] && [ -x "$1" ]; }
+
+# md_below <dir> — the .md files below it. The exit code is that of find: a find
+# that fails prints less, or nothing, and nothing else says so.
+md_below() { find "$1" -type f -name '*.md'; }
+
 # --- CLAUDE.md ----------------------------------------------------------------
 
 READ_FILES=0
@@ -220,6 +231,10 @@ fi
 
 if [ ! -d "docs" ]; then
     echo "docs=absent"
+elif ! can_list "docs"; then
+    echo "unread: docs/"
+    echo "docs=not-counted (docs/ could not be listed)"
+    INCOMPLETE=1
 else
     DOC_FILES=0
     DOC_LINES=0
@@ -246,7 +261,15 @@ else
         [ -d "$d" ] || continue
         SUB_FILES=0
         SUB_LINES=0
-        SUB_LIST="$(find "$d" -type f -name '*.md' 2>/dev/null | sort)"
+        SUB_RC=0
+        SUB_LIST="$(md_below "$d" 2>/dev/null | sort)" || SUB_RC=$?
+        if [ "$SUB_RC" -ne 0 ]; then
+            # Once more for the messages alone: mixed into the list, they would be paths.
+            why="$(md_below "$d" 2>&1 >/dev/null | tr '\n' ';')"
+            why="${why%;}"
+            echo "unread: $d (not listed in full: ${why:-find exited $SUB_RC})"
+            INCOMPLETE=1
+        fi
         while IFS= read -r f; do
             [ -n "$f" ] || continue
             if n="$(count_lines "$f")" && [ -n "$n" ]; then
@@ -275,7 +298,9 @@ echo "read_all=$READ_FILES file(s), $READ_LINES line(s) (CLAUDE.md and the .md f
 # (YYYY-MM-DD) is not an observation. A file that cannot be read is already in
 # an unread: line above.
 NEXT_STEPS="docs/NEXT_STEPS.md"
-if [ ! -e "$NEXT_STEPS" ] && [ ! -L "$NEXT_STEPS" ]; then
+if [ -d "docs" ] && [ ! -x "docs" ]; then
+    echo "next_steps=not-counted (docs/ could not be listed)"
+elif [ ! -e "$NEXT_STEPS" ] && [ ! -L "$NEXT_STEPS" ]; then
     echo "next_steps=no-file"
 elif [ ! -f "$NEXT_STEPS" ] || ! rows="$(awk -v from="$FOLD_FROM" '
         function flush() {
@@ -316,6 +341,10 @@ elif [ ! -d "$MEMORY" ]; then
     echo "memory=no-dir ($MEMORY)"
     add_note "the memory directory does not exist — check the path given to this session before reading it as zero files"
     ATTENTION=1
+elif ! can_list "$MEMORY"; then
+    echo "unread: $MEMORY"
+    echo "memory=not-counted (the directory could not be listed)"
+    INCOMPLETE=1
 else
     MROOT="$(cd "$MEMORY" 2>/dev/null && pwd -P)" || MROOT="$MEMORY"
     MFILES=""
@@ -467,7 +496,7 @@ fi
 [ -n "$NOTES" ] && printf '%s' "$NOTES"
 OWN_RC=0
 if [ "$INCOMPLETE" -eq 1 ]; then
-    echo "note=a file could not be read or a check did not finish: the numbers above are a lower bound"
+    echo "note=a file could not be read, a directory could not be listed, or a check did not finish: the numbers above are a lower bound"
     echo "status=incomplete"
     OWN_RC=3
 elif [ "$ATTENTION" -eq 1 ]; then

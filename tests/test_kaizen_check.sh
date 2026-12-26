@@ -866,6 +866,185 @@ test_exit_codes_and_arguments() {
   teardown_test_env
 }
 
+# --- Test 12b: a file list that is not complete is not an empty one ---
+
+# says_none <output> <heading prefix> — true when that section answers "none"
+says_none() { grep -qx "none" <<<"$(section_of "$1" "$2")"; }
+
+test_unreadable_directory() {
+  local test_name="check-knowledge: a directory that cannot be listed makes the run incomplete, and what lies in it is not called missing"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" out rc mode sect title last
+  create_test_knowledge "$kn"
+  mkdir -p "$kn/locked/sub" "$kn/guides"
+  printf '# Hidden\n\n- [x](./NOPE.md)\n' > "$kn/locked/hidden.md"
+  printf '# Deep\n' > "$kn/locked/sub/deep.md"
+  printf '# Ref\n\n- [a](../locked/hidden.md)\n- [b](../locked/sub/deep.md)\n- [c](./GONE.md)\n' > "$kn/guides/ref.md"
+  printf '| [hidden](../locked/hidden.md) | x | ~900 |\n' >> "$kn/meta/INDEX.md"
+  chmod 000 "$kn/locked"
+  if [ -r "$kn/locked" ]; then
+    echo "  (skipped: cannot create an unreadable directory here, e.g. running as root)"
+  else
+    for mode in "" --links-only; do
+      rc=0; out=$(run_check_raw "$kn" $mode) || rc=$?
+      [ "$rc" -eq 2 ] || { echo "  FAIL: unreadable directory $mode: exit $rc, expected 2"; ok=1; }
+      last=$(tail -n 1 <<<"$out")
+      assert_output_contains "$last" "==== result: incomplete" || ok=1
+      assert_output_contains "$last" "file list: find exited 1" "the last line names the list" || ok=1
+      assert_output_contains "$out" "- **not listed**: " "the header says that files are missing from the list" || ok=1
+      assert_output_contains "$(grep '^  - ' <<<"$out")" "locked" "and names the directory" || ok=1
+      assert_output_not_contains "$(grep '^  - ' <<<"$out")" "$kn" "below the knowledge directory, not as an absolute path" || ok=1
+      sect=$(section_of "$out" "### Broken relative links")
+      assert_output_contains "$sect" '- guides/ref.md: `./GONE.md` not found' "a link that can be judged is judged" || ok=1
+      assert_output_contains "$sect" '- not judged: guides/ref.md: `../locked/hidden.md`' || ok=1
+      assert_output_contains "$sect" '- not judged: guides/ref.md: `../locked/sub/deep.md`' "the nearest directory that exists decides" || ok=1
+      assert_output_not_contains "$sect" 'hidden.md` not found' "a file that may be there is not reported as missing" || ok=1
+      if says_none "$out" "### Relative links resolving outside"; then echo "  FAIL: $mode: the outward links say none"; ok=1; fi
+    done
+    out=$(run_check_raw "$kn") || true
+    assert_output_contains "$out" "| meta/SOME.md |" "the files that were listed are still measured" || ok=1
+    for title in "### Long lines" "### No last-updated date" "### INDEX.md line-count"; do
+      if says_none "$out" "$title"; then echo "  FAIL: '$title' says none"; ok=1; fi
+    done
+    assert_output_contains "$(section_of "$out" "### INDEX.md line-count")" 'not judged: meta/INDEX.md: `../locked/hidden.md`' || ok=1
+    assert_output_not_contains "$out" "missing from link target" || ok=1
+
+    # The list of this subdirectory is complete; two of its links still lead into the closed one.
+    rc=0; out=$(run_check_raw "$kn" guides) || rc=$?
+    [ "$rc" -eq 2 ] || { echo "  FAIL: links into an unreadable directory: exit $rc, expected 2"; ok=1; }
+    assert_output_not_contains "$out" "not listed" "the scanned directory was listed in full" || ok=1
+    assert_output_contains "$(tail -n 1 <<<"$out")" "links: 2 target(s) could not be looked up" || ok=1
+
+    # A knowledge directory that cannot be listed itself.
+    chmod 755 "$kn/locked"; chmod 311 "$kn"
+    rc=0; out=$(run_check_raw "$kn") || rc=$?
+    chmod 755 "$kn"; chmod 000 "$kn/locked"
+    [ "$rc" -eq 2 ] || { echo "  FAIL: unreadable knowledge directory: exit $rc, expected 2"; ok=1; }
+    assert_output_contains "$(tail -n 1 <<<"$out")" "file list: find exited 1" || ok=1
+    assert_output_not_contains "$out" "Traceback" || ok=1
+  fi
+  chmod 755 "$kn/locked"
+
+  # Readable again: judged in full, and the link into it is fine.
+  rc=0; out=$(run_check "$kn") || rc=$?
+  [ "$rc" -eq 0 ] || { echo "  FAIL: readable again: exit $rc, expected 0"; ok=1; }
+  assert_output_not_contains "$out" "not listed" || ok=1
+  assert_output_not_contains "$out" "not judged" || ok=1
+  assert_output_contains "$out" '- locked/hidden.md: `./NOPE.md` not found' || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# What is never scanned cannot make the scan incomplete.
+test_unreadable_left_out() {
+  local test_name="check-knowledge: an unreadable projects/, .git or meta/archive/ does not make the run incomplete; the archive is 'not counted', not 0"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" out rc d closed
+  create_test_knowledge "$kn"
+  mkdir -p "$kn/meta/archive" "$kn/team/projects/details" "$kn/team/meta/archive" "$kn/team/.git/refs"
+  printf '# Frozen\n' > "$kn/meta/archive/OLD.md"
+  printf '# Live\n' > "$kn/team/meta/LIVE.md"
+  # A branch called fix.md is a file of git, not a knowledge file.
+  printf 'abc\n' > "$kn/team/.git/refs/fix.md"
+  rc=0; out=$(run_check "$kn") || rc=$?
+  [ "$rc" -eq 0 ] || { echo "  FAIL: everything readable: exit $rc, expected 0"; ok=1; }
+  assert_output_not_contains "$out" "fix.md" ".git is not scanned" || ok=1
+
+  closed="$kn/projects $kn/team/projects $kn/team/.git"
+  for d in $closed; do chmod 000 "$d"; done
+  if [ -r "$kn/projects" ]; then
+    echo "  (skipped: cannot create an unreadable directory here, e.g. running as root)"
+  else
+    rc=0; out=$(run_check "$kn") || rc=$?
+    [ "$rc" -eq 0 ] || { echo "  FAIL: unreadable projects/ and .git: exit $rc, expected 0"; ok=1; }
+    assert_output_contains "$out" "| team/meta/LIVE.md |" || ok=1
+    assert_output_contains "$out" "- **archive**: 1 file(s) under" || ok=1
+    assert_output_contains "$out" "==== result: scanned" || ok=1
+
+    chmod 000 "$kn/meta/archive"
+    rc=0; out=$(run_check "$kn") || rc=$?
+    chmod 755 "$kn/meta/archive"
+    [ "$rc" -eq 0 ] || { echo "  FAIL: unreadable meta/archive/: exit $rc, expected 0"; ok=1; }
+    assert_output_contains "$out" "- **archive**: not counted" "the number is not known, and not 0" || ok=1
+    assert_output_not_contains "$out" "not listed" || ok=1
+  fi
+  for d in $closed; do chmod 755 "$d"; done
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# A find that fails, whatever the reason: with a message or without one, after
+# it printed a part of the list or before it printed anything.
+test_find_fails() {
+  local test_name="check-knowledge: a find that fails is not an empty knowledge directory"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" shim="$TEST_HOME/shim" out rc how mode title real
+  create_test_knowledge "$kn"
+  mkdir -p "$shim"
+  real="$(type -P find)"
+  for how in silent message partial; do
+    case "$how" in
+      silent)  printf '#!/bin/sh\nexit 1\n' > "$shim/find" ;;
+      message) printf '#!/bin/sh\necho "find: cannot start" >&2\nexit 127\n' > "$shim/find" ;;
+      partial) printf '#!/bin/sh\n"%s" "$@"\nexit 1\n' "$real" > "$shim/find" ;;
+    esac
+    chmod +x "$shim/find"
+    for mode in "" --links-only; do
+      rc=0; out=$(PATH="$shim:$PATH" run_check_raw "$kn" $mode) || rc=$?
+      [ "$rc" -eq 2 ] || { echo "  FAIL: find ($how) $mode: exit $rc, expected 2"; ok=1; }
+      assert_output_contains "$(tail -n 1 <<<"$out")" "file list: find exited" "$how $mode" || ok=1
+      assert_output_contains "$out" "- **not listed**: " "$how $mode" || ok=1
+      for title in "### Long lines" "### No last-updated date" "### INDEX.md line-count" \
+                   "### Broken relative links" "### Relative links resolving outside"; do
+        if says_none "$out" "$title"; then echo "  FAIL: find ($how) $mode: '$title' says none"; ok=1; fi
+      done
+      [ "$how" != message ] || assert_output_contains "$out" "  - find: cannot start" "the message is passed on" || ok=1
+    done
+  done
+  assert_output_not_contains "$out" "| meta/SOME.md |" "links-only has no inventory" || ok=1
+  out=$(PATH="$shim:$PATH" run_check_raw "$kn") || true
+  assert_output_contains "$out" "| meta/SOME.md |" "a part of the list is still used" || ok=1
+
+  # The growth list is made from the same files (in git, with an origin).
+  printf '# AUDIT_HISTORY\n\n## Log\n\n### %s — meta/\n' "$(days_ago 9)" > "$kn/meta/AUDIT_HISTORY.md"
+  git -C "$kn" init -q
+  git -C "$kn" add meta
+  commit_at "$kn" "$(days_ago 20)" "first import"
+  out=$(run_check "$kn") || ok=1
+  says_none "$out" "### Growth of files" || { echo "  FAIL: a complete list without growth should say none"; ok=1; }
+  out=$(PATH="$shim:$PATH" run_check_raw "$kn") || true
+  assert_output_contains "$(section_of "$out" "### Growth of files")" "not judged in full" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# find does not follow a link it is given as its starting point: the list came
+# out empty, with exit 0.
+test_knowledge_dir_is_a_link() {
+  local test_name="check-knowledge: a knowledge directory, or a subdirectory, given as a symbolic link is scanned"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" out
+  create_test_knowledge "$kn"
+  mkdir -p "$TEST_HOME/elsewhere"
+  printf '# Out\n' > "$TEST_HOME/elsewhere/OUT.md"
+  ln -s "$kn" "$TEST_HOME/link"
+  out=$(run_check "$TEST_HOME/link") || ok=1
+  assert_output_contains "$out" "| meta/SOME.md |" || ok=1
+  assert_output_not_contains "$out" "projects/details/foo.md" "projects/ is still left out" || ok=1
+  out=$(run_check "$TEST_HOME/link" meta) || ok=1
+  assert_output_contains "$out" "| meta/SOME.md |" || ok=1
+  # Only the starting point: a link inside the tree is not followed.
+  ln -s "$TEST_HOME/elsewhere" "$kn/meta/out"
+  out=$(run_check "$TEST_HOME/link") || ok=1
+  assert_output_not_contains "$out" "OUT.md" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Test 13: a section that was not judged is in the exit code ---
 
 test_incomplete_exits_2() {
@@ -952,6 +1131,10 @@ test_links_and_links_only
 test_links_and_fences
 test_links_below_unclosed_fence
 test_exit_codes_and_arguments
+test_unreadable_directory
+test_unreadable_left_out
+test_find_fails
+test_knowledge_dir_is_a_link
 test_incomplete_exits_2
 
 print_results

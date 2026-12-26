@@ -210,6 +210,197 @@ test_corpus_errors() {
   teardown_test_env
 }
 
+# --- Test 4b: a directory that cannot be listed ---
+
+test_corpus_unlisted() {
+  local test_name="check-refs --corpus: a directory that cannot be listed is exit 2, and a reference that may lead there is not a finding"
+  setup_project "$test_name"
+  local ok=0
+  mkdir -p "$K/locked/deep" "$K/guides"
+  printf '# Hidden\n\n## Part\n\n- `S3.md § Gone`\n' > "$K/locked/HIDDEN.md"
+  printf '# Src\n\n- `HIDDEN.md § Part`\n- `aws/S3.md § Gone`\n- `../locked/HIDDEN.md § Part`\n- [x](../locked/HIDDEN.md#part)\n- `locked/HIDDEN.md § Part`\n' > "$K/guides/SRC.md"
+  printf '# Plain\n\n- `aws/S3.md § Prefix listing semantics`\n' > "$K/aws/PLAIN.md"
+  chmod 000 "$K/locked"
+  if [ -r "$K/locked" ]; then
+    echo "  (skipped: cannot create an unreadable directory here, e.g. running as root)"
+  else
+    run_refs --corpus "$K"
+    assert_rc 2 || ok=1
+    has "- locked (the directory could not be listed: PermissionError)" || ok=1
+    has 'guides/SRC.md: `aws/S3.md § Gone` (no matching heading)' "what can be judged is judged" || ok=1
+    has "**References not judged" || ok=1
+    has '- guides/SRC.md: `HIDDEN.md § Part`' || ok=1
+    has '- guides/SRC.md: `../locked/HIDDEN.md § Part`' || ok=1
+    has '- guides/SRC.md: `locked/HIDDEN.md § Part`' || ok=1
+    has '- guides/SRC.md: `../locked/HIDDEN.md#part`' || ok=1
+    hasnt "referenced file not found" "a file that may be there is not reported as missing" || ok=1
+    if grep -qx none <<<"$REFS_OUT"; then echo "  FAIL: says none"; ok=1; fi
+
+    # Every reference of this directory resolves: the closed one next to it changes nothing.
+    run_refs --corpus "$K" "$K/aws"
+    assert_rc 0 "the scanned directory was listed in full" || ok=1
+    has "none" || ok=1
+    # Not this one: its references lead into the closed directory.
+    run_refs --corpus "$K" "$K/guides"
+    assert_rc 2 || ok=1
+    hasnt "- locked (the directory" "the closed directory was not to be scanned" || ok=1
+    # Nothing else to report: still not "none".
+    mkdir "$K/only"
+    printf '# Only\n\n- `HIDDEN.md § Part`\n' > "$K/only/ONLY.md"
+    run_refs --corpus "$K" "$K/only"
+    assert_rc 2 || ok=1
+    if grep -qx none <<<"$REFS_OUT"; then echo "  FAIL: one reference not judged, says none"; ok=1; fi
+    rm -r "$K/only"
+
+    # The closed directory alone, and the whole tree.
+    run_refs --corpus "$K" "$K/locked"
+    assert_rc 2 || ok=1
+    if grep -qx none <<<"$REFS_OUT"; then echo "  FAIL: nothing listed, says none"; ok=1; fi
+    chmod 311 "$K"
+    run_refs --corpus "$K"
+    chmod 755 "$K"
+    assert_rc 2 || ok=1
+    hasnt "Traceback" || ok=1
+
+    # Listed, but its files cannot be opened: named one by one.
+    chmod 444 "$K/locked"
+    run_refs --corpus "$K"
+    assert_rc 2 || ok=1
+    has "locked/HIDDEN.md (" || ok=1
+    has "locked/deep (the directory could not be listed" || ok=1
+    hasnt "Traceback" || ok=1
+  fi
+  chmod 755 "$K/locked"
+  rm "$K/guides/SRC.md" "$K/locked/HIDDEN.md"
+
+  # What is never scanned cannot make the scan incomplete.
+  mkdir -p "$K/meta/archive" "$K/.git"
+  chmod 000 "$K/projects" "$K/meta/archive" "$K/.git"
+  run_refs --corpus "$K"
+  chmod 755 "$K/projects" "$K/meta/archive" "$K/.git"
+  hasnt "could not be listed" || ok=1
+  hasnt "Traceback" || ok=1
+  if [ "$REFS_RC" -ne 0 ]; then echo "  FAIL: unreadable projects/, archive, .git: exit $REFS_RC"; ok=1; fi
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+test_project_unlisted() {
+  local test_name="check-refs --project: a directory that cannot be listed is UNREAD and exit 2 when it matters, and never a MISS"
+  setup_project "$test_name"
+  local ok=0
+  mkdir -p "$P/docs/locked" "$K/closed"
+  printf '# In\n\n## Part\n' > "$P/docs/locked/IN.md"
+  printf '# Hidden\n\n## Part\n' > "$K/closed/HIDDEN.md"
+  printf '# Notes\n\n- `GUIDE.md § 3. Setup steps`\n' > "$P/docs/NOTES.md"
+  chmod 000 "$P/docs/locked" "$K/closed"
+  if [ -r "$K/closed" ]; then
+    echo "  (skipped: cannot create an unreadable directory here, e.g. running as root)"
+  else
+    run_refs --project "$P"
+    assert_rc 2 "docs/ was not scanned in full" || ok=1
+    has "UNREAD docs/locked  (the directory could not be listed: PermissionError" || ok=1
+    has "==== result: incomplete" || ok=1
+    run_refs --project "$P" --list
+    assert_rc 2 || ok=1
+    has "UNREAD docs/locked" || ok=1
+    run_refs --project "$P" --exclude locked
+    assert_rc 0 "a directory that is left out does not have to be listed" || ok=1
+
+    # Only the knowledge directory has a closed place, and every reference resolves.
+    chmod 755 "$P/docs/locked"
+    run_refs --project "$P"
+    assert_rc 0 || ok=1
+    hasnt "UNREAD" || ok=1
+    # References that may lead there.
+    printf '# Notes\n\n- `HIDDEN.md § Part`\n- `knowledge/closed/HIDDEN.md § Part`\n- [x](../knowledge/closed/HIDDEN.md#part)\n- `GUIDE.md § Gone`\n- `docs/NO.md § X`\n' > "$P/docs/NOTES.md"
+    run_refs --project "$P"
+    assert_rc 2 || ok=1
+    has 'UNREAD docs/NOTES.md:3  `HIDDEN.md § Part`' || ok=1
+    has 'UNREAD docs/NOTES.md:4  `knowledge/closed/HIDDEN.md § Part`' || ok=1
+    has 'UNREAD docs/NOTES.md:5  `../knowledge/closed/HIDDEN.md#part`' || ok=1
+    has 'MISS docs/NOTES.md:6' || ok=1
+    has 'MISS docs/NOTES.md:7' "a path that can be looked up is judged" || ok=1
+    has "MISS 2" || ok=1
+
+    # --staged judges the staged lines: a closed directory matters when a
+    # staged file lies in it, and only then.
+    printf '# Notes\n\n- `GUIDE.md § 3. Setup steps`\n' > "$P/docs/NOTES.md"
+    git -C "$P" init -q
+    git -C "$P" add docs/NOTES.md
+    chmod 000 "$P/docs/locked"
+    run_refs --project "$P" --staged
+    assert_rc 0 || ok=1
+    chmod 755 "$P/docs/locked"
+    git -C "$P" add docs/locked
+    chmod 000 "$P/docs/locked"
+    run_refs --project "$P" --staged
+    assert_rc 2 || ok=1
+    has "UNREAD docs/locked/IN.md  (a directory on the way could not be listed" || ok=1
+    has "staged .md 1 / checked 1)" "it is not counted as out of scope" || ok=1
+    chmod 755 "$P/docs/locked"
+
+    # docs/ itself, and nothing else to scan: not "no .md file".
+    rm "$P/CLAUDE.md"
+    chmod 000 "$P/docs"
+    run_refs --project "$P"
+    chmod 755 "$P/docs"
+    assert_rc 3 || ok=1
+    has "docs (the directory could not be listed: PermissionError)" || ok=1
+  fi
+  chmod 755 "$P/docs/locked" "$K/closed"
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+test_gate_unlisted() {
+  local test_name="check-refs --corpus --staged: a line that points into a directory that cannot be listed is UNREAD, not MISS"
+  setup_project "$test_name"
+  local ok=0
+  mkdir -p "$K/locked" "$K/guides"
+  printf '# Hidden\n\n## Part\n' > "$K/locked/HIDDEN.md"
+  git -C "$P" init -q
+  git -C "$P" add -A
+  git -C "$P" commit -q -m base
+  printf '# G\n\n- [a](../locked/HIDDEN.md)\n- `HIDDEN.md § Part`\n' > "$K/guides/G.md"
+  printf '\nmore\n' >> "$K/locked/HIDDEN.md"
+  git -C "$P" add -A
+  chmod 000 "$K/locked"
+  if [ -r "$K/locked" ]; then
+    echo "  (skipped: cannot create an unreadable directory here, e.g. running as root)"
+  else
+    run_refs --corpus "$K" --staged guides/G.md
+    assert_rc 2 || ok=1
+    has 'UNREAD guides/G.md:3  `../locked/HIDDEN.md`' || ok=1
+    has 'UNREAD guides/G.md:4  `HIDDEN.md § Part`' || ok=1
+    hasnt "MISS guides" "a commit is not blocked for a file that may be there" || ok=1
+    hasnt "UNREAD locked/HIDDEN.md" "a file outside the given paths" || ok=1
+    run_refs --corpus "$K" --staged locked/HIDDEN.md
+    assert_rc 2 "a staged file in there was not checked" || ok=1
+    has "UNREAD locked/HIDDEN.md" || ok=1
+    # The closed directory plays no part in this commit.
+    printf '# G\n\n- `aws/S3.md § Prefix listing semantics`\n' > "$K/guides/G.md"
+    git -C "$P" add "$K/guides/G.md"
+    run_refs --corpus "$K" --staged guides/G.md
+    assert_rc 0 || ok=1
+
+    # projects/ is not listed on purpose; a link into it cannot be looked up either.
+    printf '# G\n\n- [p](../projects/details/p.md)\n' > "$K/guides/G.md"
+    git -C "$P" add "$K/guides/G.md"
+    chmod 000 "$K/projects"
+    run_refs --corpus "$K" --staged guides/G.md
+    chmod 755 "$K/projects"
+    assert_rc 2 || ok=1
+    has 'UNREAD guides/G.md:3  `../projects/details/p.md`' || ok=1
+  fi
+  chmod 755 "$K/locked"
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Test 5: --project classifies references ---
 
 test_project_classification() {
@@ -855,6 +1046,9 @@ test_legacy_check6_script
 test_corpus_path_prefixed
 test_corpus_clean_and_fences
 test_corpus_errors
+test_corpus_unlisted
+test_project_unlisted
+test_gate_unlisted
 test_project_classification
 test_project_clean_and_empty
 test_project_pointer_lines

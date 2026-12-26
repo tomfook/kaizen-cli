@@ -61,7 +61,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-docs-inventory.sh" --memory "<この�
 - 出力は `[kaizen-docs-inventory]` と `[kaizen-learnings-inventory]` の 2 つのブロック。途中で切らずに読む
 - **Step 2 の棚卸しと Step 3 の証跡に書く数値は、この出力から転記する**（手で数えない）。出力に含まれないのは判断で（卒業・永続化・重複の有無）、それは読んで決める
 - `status=incomplete` / `status=error`（終了コード `3`）は、数値が下限か、取れていない。`unread:` / `error=` の内容を伝え、解消してから進む（0 件と読まない）
-- `memory=not-given` と `memory=no-dir` は、0 件ではない（数えていない）
+- `memory=not-given`・`memory=no-dir`・`memory=not-counted`・`docs=not-counted` は、0 件ではない（数えていない）。`unread:` に出たサブディレクトリの `docs_subdir:` の件数は、下限である
 
 | 行 | 使う場所 |
 |---|---|
@@ -553,7 +553,7 @@ python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py" --project . --memory 
 - 同じセッションでコミット済みの編集も対象にするなら、`--base <セッションを始めたときのコミット>` を足す（既定は、まだコミットしていない変更だけを見る。`changed=0` は「変更なし」ではなく、範囲の外かもしれない）
 - 出力は `[kaizen-ref-grep]` ブロック。`fired=` に方向（`d1`〜`d7`）が出たら、`.claude/skills/kaizen-update-docs/REF_CHECK.md § 参照チェックの読み方` を読み、それに従って、ヒットを 1 件ずつ分類してから直す。旧い見出し名や語を探す `grep` を、その場で組まない
 - 直したあとで、同じコマンドをもう一度実行する。残ったヒットが、据え置くと判断したものだけであることを確かめる
-- `status=incomplete` は、読めなかったファイルがある（`unread:`）。「none」は下限なので、解消してやり直す
+- `status=incomplete` は、読めなかったファイルか、列挙できなかったディレクトリがある（`unread:`）。「none」は下限なので、解消してやり直す
 - 最後の報告に 1 行で書く: `参照チェック: fired=<方向 / none> — 張り替え N 件 / 据え置き N 件 / 確認待ち N 件（--term: <語 / なし>、--pending: <あり / なし>）`
 - **実行できない回は、語で探す**: git の管理外（`status=skipped`）と、`python3` が無い環境では、上のスクリプトは何も判定しない。`.claude/skills/kaizen-update-docs/REF_CHECK.md § 実行できない回は、語で探す` を読み、そのコマンドで代える（最後の報告の 1 行の形も、そこにある）
 

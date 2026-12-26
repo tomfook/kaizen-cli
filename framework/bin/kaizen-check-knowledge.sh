@@ -23,6 +23,12 @@
 # header says how many files were left out for that reason. Only that place:
 # another directory that happens to be called archive/ is scanned as usual.
 #
+# A directory that cannot be listed (no permission, a find that fails) does not
+# look like an empty one: the header names it ("not listed"), no section says
+# "none", and the scan counts as incomplete. A link into such a directory is
+# "not judged", not "not found". What is never scanned (projects/, .git,
+# meta/archive/) is not entered, so it cannot make a scan incomplete.
+#
 # Checks:
 #   1.  File inventory: lines, size in KB, size warnings. Two axes side by
 #       side: lines (>600 / >800) measure how much was written, bytes
@@ -63,7 +69,8 @@
 # Exit codes: findings are read from the output, never from the exit code.
 #   0 = scanned
 #   1 = environment or arguments (nothing was scanned)
-#   2 = incomplete: a section could not be judged (named in the last line)
+#   2 = incomplete: a section could not be judged, or not in full (named in the
+#       last line)
 
 set -uo pipefail
 
@@ -160,12 +167,34 @@ TODAY_TS=$(date +%s)
 # such a path — ~/projects/knowledge is an ordinary place for one — is still
 # scanned. A pattern that starts with "*/" also matches the part of the path
 # above the knowledge directory, and the list comes out empty without an error.
-files=$(find "$SCAN_PATH" -name "*.md" -type f \
-    -not -path "$KNOWLEDGE_DIR/projects/*" -not -path "$KNOWLEDGE_DIR/*/projects/*" \
-    -not -path "$KNOWLEDGE_DIR/meta/archive/*" -not -path "$KNOWLEDGE_DIR/*/meta/archive/*" | sort)
-archived_n=$(find "$SCAN_PATH" -name "*.md" -type f \
-    -not -path "$KNOWLEDGE_DIR/projects/*" -not -path "$KNOWLEDGE_DIR/*/projects/*" \
-    \( -path "$KNOWLEDGE_DIR/meta/archive/*" -o -path "$KNOWLEDGE_DIR/*/meta/archive/*" \) | wc -l | tr -d ' ')
+#
+# -prune, not -not -path: the latter still enters the directory, and one that
+# cannot be read there would fail the scan of everything else. (Each place has
+# two patterns: the directory itself, and what is below it when the scan starts
+# there.) -H: a starting point that is a symbolic link is followed; without it
+# find lists nothing, and exits 0.
+SKIP=( -name .git
+    -o -path "$KNOWLEDGE_DIR/projects" -o -path "$KNOWLEDGE_DIR/*/projects"
+    -o -path "$KNOWLEDGE_DIR/projects/*" -o -path "$KNOWLEDGE_DIR/*/projects/*" )
+ARCHIVE=( -path "$KNOWLEDGE_DIR/meta/archive" -o -path "$KNOWLEDGE_DIR/*/meta/archive"
+    -o -path "$KNOWLEDGE_DIR/meta/archive/*" -o -path "$KNOWLEDGE_DIR/*/meta/archive/*" )
+list_files() {
+    find -H "$SCAN_PATH" \( "${SKIP[@]}" -o "${ARCHIVE[@]}" \) -prune -o -type f -name "*.md" -print
+}
+
+# A failed find prints less, or nothing: the same as a smaller directory. Its
+# exit code is the only difference (pipefail passes it through the sort).
+LIST_RC=0
+files=$(list_files 2>/dev/null | sort) || LIST_RC=$?
+LIST_ERRORS=""
+if [ "$LIST_RC" -ne 0 ]; then
+    # Once more for the messages alone: mixed into the list, they would be paths.
+    LIST_ERRORS="$(list_files 2>&1 >/dev/null || true)"
+    LIST_ERRORS="${LIST_ERRORS//"$KNOWLEDGE_DIR/"/}"
+fi
+ARCHIVED_RC=0
+archived_n=$(find -H "$SCAN_PATH" \( "${SKIP[@]}" \) -prune -o -type f -name "*.md" \( "${ARCHIVE[@]}" \) -print 2>/dev/null \
+    | wc -l | tr -d ' ') || ARCHIVED_RC=$?
 
 # Where the dates come from. Decided once for the whole run: a mix (git for
 # some files, footer for others) would put two kinds of date into one column.
@@ -213,6 +242,25 @@ mark_incomplete() {
     INCOMPLETE="${INCOMPLETE:+$INCOMPLETE; }$1"
 }
 
+# say_none — "nothing found". Only a complete list of files can support "none".
+say_none() {
+    if [ "$LIST_RC" -eq 0 ]; then
+        echo "none"
+    else
+        echo "not judged in full: nothing found in the files that were listed (see \"not listed\" at the top)"
+    fi
+}
+
+# out_of_sight <path> — true when a directory on the way cannot be entered: the
+# file may be there, and [ -f ] says no all the same.
+out_of_sight() {
+    local d="${1%/*}"
+    while [ -n "$d" ] && [ ! -e "$d" ]; do
+        d="${d%/*}"
+    done
+    [ -n "$d" ] && [ -d "$d" ] && [ ! -x "$d" ]
+}
+
 # The reader of headings and code fences. What it prints starts with a line
 # number ("<line>: <text>"); its note about a code fence that is never closed
 # does not, so both can be read from one stream.
@@ -243,7 +291,14 @@ elif [ "$USE_GIT" -eq 1 ]; then
 else
     echo "- **freshness source**: footer line (not a git repository)"
 fi
-if [ "$archived_n" -gt 0 ]; then
+if [ "$LIST_RC" -ne 0 ]; then
+    echo "- **not listed**: find exited $LIST_RC, so files are missing from the list; every section below covers only the files that were listed"
+    [ -z "$LIST_ERRORS" ] || sed 's/^/  - /' <<< "$LIST_ERRORS"
+    mark_incomplete "file list: find exited $LIST_RC (see \"not listed\" at the top)"
+fi
+if [ "$ARCHIVED_RC" -ne 0 ]; then
+    echo "- **archive**: not counted (a directory could not be listed); what lies under \`meta/archive/\` is left out (frozen: size, freshness, links and references are not judged)"
+elif [ "$archived_n" -gt 0 ]; then
     echo "- **archive**: $archived_n file(s) under \`meta/archive/\` left out (frozen: size, freshness, links and references are not judged)"
 fi
 echo ""
@@ -350,7 +405,7 @@ while IFS= read -r file; do
 done <<< "$files"
 
 if [ -z "$long_lines" ]; then
-    echo "none"
+    say_none
 else
     printf '%s' "$long_lines"
 fi
@@ -361,7 +416,7 @@ echo ""
 echo "### No last-updated date"
 echo ""
 if [ -z "$no_updated" ]; then
-    echo "none"
+    say_none
 else
     printf '%s' "$no_updated"
 fi
@@ -373,6 +428,7 @@ echo "### INDEX.md line-count deviation (±50)"
 echo ""
 
 deviations=""
+index_unseen=0
 index_files=$(grep -E '(^|/)INDEX\.md$' <<< "$files" || true)
 
 while IFS= read -r index; do
@@ -391,7 +447,12 @@ while IFS= read -r index; do
 
         target_file="$index_dir/$fname"
         if [ ! -f "$target_file" ]; then
-            deviations="${deviations}- ${index_relpath}: \`$fname\` missing from link target\n"
+            if out_of_sight "$target_file"; then
+                deviations="${deviations}- not judged: ${index_relpath}: \`$fname\` (a directory on the way cannot be entered)\n"
+                index_unseen=$((index_unseen + 1))
+            else
+                deviations="${deviations}- ${index_relpath}: \`$fname\` missing from link target\n"
+            fi
             continue
         fi
 
@@ -408,10 +469,11 @@ while IFS= read -r index; do
 done <<< "$index_files"
 
 if [ -z "$deviations" ]; then
-    echo "none"
+    say_none
 else
     printf '%b' "$deviations"
 fi
+[ "$index_unseen" -eq 0 ] || mark_incomplete "INDEX.md line counts: $index_unseen target(s) could not be looked up"
 
 # ---- 4b. Changes since the last audit (whole-tree scan only) ----------
 # A file added, deleted, renamed or split outside an audit leaves no entry in
@@ -543,7 +605,7 @@ growth_since() {
         fi
     done <<< "$files"
     if [ -z "$growth" ]; then
-        echo "none"
+        say_none
     else
         printf '%s' "$growth"
     fi
@@ -613,6 +675,8 @@ echo "### Broken relative links (within knowledge/)"
 echo ""
 
 broken_links=""
+unseen_links=""
+unseen_n=0
 outward_links=""
 unread_links=""
 unread_n=0
@@ -656,7 +720,12 @@ while IFS= read -r file; do
                     continue ;;
             esac
 
-            if [ ! -f "$target_path" ]; then
+            if [ -f "$target_path" ]; then
+                :
+            elif out_of_sight "$target_path"; then
+                unseen_n=$((unseen_n + 1))
+                unseen_links="${unseen_links}- not judged: ${file_relpath}: \`$link_path\` (a directory on the way cannot be entered)"$'\n'
+            else
                 broken_links="${broken_links}- ${file_relpath}: \`$link_path\` not found"$'\n'
             fi
         done
@@ -666,12 +735,13 @@ done <<< "$files"
 # print_links <list> — "none" only when every file was read to its end.
 print_links() {
     if [ -z "$1$unread_links" ]; then
-        echo "none"
+        say_none
     else
         printf '%s' "$1$unread_links"
     fi
 }
-print_links "$broken_links"
+print_links "$broken_links$unseen_links"
+[ "$unseen_n" -eq 0 ] || mark_incomplete "links: $unseen_n target(s) could not be looked up (listed under \"Broken relative links\")"
 
 # A link that leaves knowledge/ works only where the directory sits in the
 # same place relative to its target — on another machine it is broken, and
@@ -706,10 +776,11 @@ elif [ ! -f "$CHECK_REFS" ]; then
 else
     refs_rc=0
     python3 "$CHECK_REFS" --corpus "$KNOWLEDGE_DIR" "$SCAN_PATH" || refs_rc=$?
-    # 0 = scanned (findings are in the output above), 2 = some files were
-    # unreadable (listed above). Anything else means the check did not run.
+    # 0 = scanned (findings are in the output above), 2 = some files or
+    # directories were unreadable, or a reference may lead into one (listed
+    # above). Anything else means the check did not run.
     if [ "$refs_rc" -eq 2 ]; then
-        mark_incomplete "anchors and section references: unreadable files (listed above)"
+        mark_incomplete "anchors and section references: unreadable files or directories (listed above)"
     elif [ "$refs_rc" -ne 0 ]; then
         echo "(anchor/section check did not complete: kaizen-check-refs.py exited $refs_rc)"
         mark_incomplete "anchors and section references: kaizen-check-refs.py exited $refs_rc"

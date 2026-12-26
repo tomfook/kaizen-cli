@@ -417,6 +417,77 @@ test_incomplete() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 6b: a directory that cannot be listed ---
+test_unlisted() {
+  local test_name="docs inventory: a directory that cannot be listed is not an empty one"
+  setup_test_env "$test_name"
+  local ok=0 p="$TEST_HOME/proj" m="$TEST_HOME/memory" shim="$TEST_HOME/shim" how mode
+  make_project "$p"
+  mkdir -p "$m" "$shim"
+  printf '# Note\n' > "$m/note.md"
+  echo "- [Note](note.md) — a note" > "$m/MEMORY.md"
+  echo "- **x**: open" > "$p/docs/NEXT_STEPS.md"
+
+  chmod 000 "$p/docs/plans/old"
+  if [ -r "$p/docs/plans/old" ]; then
+    echo "  (skipped: cannot create an unreadable directory here, e.g. running as root)"
+    chmod 755 "$p/docs/plans/old"
+  else
+    run_doc --project "$p"
+    chmod 755 "$p/docs/plans/old"
+    rc_is 3 || ok=1
+    has "docs_subdir: docs/plans/ 1 file(s), 4 line(s)" "what was listed is still counted" || ok=1
+    assert_output_contains "$(grep '^unread: docs/plans/ ' <<<"$DOC_OUT")" "docs/plans/old" "the directory is named" || ok=1
+    has "status=incomplete" || ok=1
+
+    # docs/ itself: not listable, or its files cannot be opened.
+    for mode in 000 444 311; do
+      chmod "$mode" "$p/docs"
+      run_doc --project "$p"
+      chmod 755 "$p/docs"
+      rc_is 3 || ok=1
+      has "docs=not-counted (docs/ could not be listed)" "mode $mode" || ok=1
+      hasnt "docs=0 file(s)" "mode $mode" || ok=1
+      hasnt "next_steps=no-file" "mode $mode: a file that may be there is not absent" || ok=1
+      has "status=incomplete" || ok=1
+    done
+    for mode in 000 444 311; do
+      chmod "$mode" "$m"
+      run_doc --project "$p" --memory "$m"
+      chmod 755 "$m"
+      rc_is 3 || ok=1
+      has "memory=not-counted (the directory could not be listed)" "mode $mode" || ok=1
+      hasnt "memory=0" "mode $mode" || ok=1
+      hasnt "memory_unindexed=" "mode $mode: nothing below it was compared" || ok=1
+      has "status=incomplete" || ok=1
+    done
+  fi
+
+  # A find that fails, with a message, without one, and after a part of the list.
+  for how in silent message partial; do
+    case "$how" in
+      silent)  printf '#!/bin/sh\nexit 1\n' > "$shim/find" ;;
+      message) printf '#!/bin/sh\necho "find: cannot start" >&2\nexit 127\n' > "$shim/find" ;;
+      partial) printf '#!/bin/sh\n"%s" "$@"\nexit 1\n' "$(type -P find)" > "$shim/find" ;;
+    esac
+    chmod +x "$shim/find"
+    DOC_RC=0
+    DOC_OUT=$(PATH="$shim:$PATH" bash "$DOCS_INV" --project "$p" 2>&1) || DOC_RC=$?
+    rc_is 3 || ok=1
+    has "unread: docs/plans/ (" "$how" || ok=1
+    has "status=incomplete" "$how" || ok=1
+    [ "$how" != message ] || has "find: cannot start" || ok=1
+    [ "$how" != partial ] || has "docs_subdir: docs/plans/ 2 file(s), 10 line(s)" || ok=1
+  done
+
+  run_doc --project "$p" --memory "$m"
+  rc_is 0 "everything readable again" || ok=1
+  hasnt "unread:" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Test 7: usage and a project that is not there ---
 test_usage_and_errors() {
   local test_name="docs inventory: usage errors and a missing project are not results"
@@ -770,6 +841,7 @@ test_memory_index
 test_memory_absent
 test_memory_refs
 test_incomplete
+test_unlisted
 test_usage_and_errors
 test_exit_code_of_both_blocks
 test_next_steps_observations

@@ -16,7 +16,10 @@ Usage:
       exit code. A reference that lands on a heading stub (the text was moved
       to another file, the heading stayed for old references) is not broken:
       it is listed in a block of its own, after the findings.
-      Exit: 0 = scanned / 2 = incomplete (unreadable file) / 3 = bad arguments
+      A directory that cannot be listed is named like an unreadable file. A
+      reference whose target may lie in one is "not judged", never "not found".
+      Exit: 0 = scanned / 2 = incomplete (an unreadable file or directory, a
+            reference not judged) / 3 = bad arguments
 
   kaizen-check-refs.py --corpus <knowledge_dir> --staged [<path>...]
       Pre-commit gate for the knowledge repository (kaizen-knowledge-commit.sh).
@@ -51,11 +54,12 @@ Usage:
       Result lines: MISS (target file or heading not found), NUM (number-only
       reference such as `X.md § 3`; counted as MISS), OK~ (matches except for
       spaces or symbols), OK with a note (resolved to a heading stub),
-      UNREAD (file could not be read). Plain OK lines are not printed; the
+      UNREAD (a file could not be read or a directory not listed; also a
+      reference that may lead into such a directory). Plain OK lines are not printed; the
       last line carries the totals, including the number of files scanned, so
       "nothing was scanned" cannot be mistaken for "nothing is broken".
       Exit: 0 = no MISS / 1 = MISS (NUM included)
-            2 = incomplete (unreadable file, staged file not matched, crash)
+            2 = incomplete (UNREAD lines, staged file not matched, crash)
             3 = nothing was judged (bad arguments, no target, git unavailable)
 
 How a written path is resolved (--project):
@@ -76,6 +80,7 @@ counts as a heading for § references. python3 standard library only.
 """
 import os
 import re
+import stat
 import subprocess
 import sys
 from collections import Counter
@@ -280,22 +285,57 @@ def extract(text, arrows):
     return out
 
 
-def md_files(root, skip_projects_under=None):
-    """*.md under root, sorted. Files below `projects/` or `meta/archive/`
-    (relative to skip_projects_under) and below .git are left out."""
+def file_state(path):
+    """True: a regular file is there. False: none. None: cannot tell, a
+    directory on the way cannot be entered. (Path.is_file() raises for the
+    last one, or says False, depending on the version of Python.)"""
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except PermissionError:
+        return None
+    except OSError:
+        return False
+
+
+def md_files(root, unlisted, skip_projects_under=None):
+    """*.md under root, sorted. Directories called `projects/` or
+    `meta/archive/` (relative to skip_projects_under) and .git are not entered.
+
+    What could not be listed is added to `unlisted`, {resolved path: reason}: a
+    list with a gap in it looks like any other list, so every caller has to
+    say what it does about the gap. (Path.rglob() skips such a directory
+    without a word.)"""
+    def left(directory):
+        if skip_projects_under is None:
+            return False
+        try:
+            return left_out(directory.relative_to(skip_projects_under).parts)
+        except ValueError:
+            return False
+
+    def note(error):
+        unlisted[Path(error.filename).resolve()] = 'the directory could not be listed: %s' % type(error).__name__
+
     out = []
-    for p in root.rglob('*.md'):
-        if '.git' in p.parts:
-            continue
-        if skip_projects_under is not None:
-            try:
-                if left_out(p.relative_to(skip_projects_under).parts[:-1]):
-                    continue
-            except ValueError:
-                pass
-        if p.is_file():
-            out.append(p)
+    if left(root):
+        return out
+    for name, dirs, files in os.walk(root, onerror=note):
+        here = Path(name)
+        dirs[:] = [d for d in dirs if d != '.git' and not left(here / d)]
+        for f in files:
+            if not f.endswith('.md'):
+                continue
+            state = file_state(here / f)
+            if state is None:
+                unlisted[here.resolve() / f] = 'cannot be opened: PermissionError'
+            elif state:
+                out.append(here / f)
     return sorted(out)
+
+
+def hidden(path, unlisted):
+    """True when `path` is, or lies below, something that could not be listed."""
+    return path in unlisted or any(d in unlisted for d in path.parents)
 
 
 def fail(msg):
@@ -308,9 +348,11 @@ def fail(msg):
 # ---------------------------------------------------------------------------
 def corpus_scan(kd, sources, lines_of=None):
     """Check the references in `sources` against the knowledge tree `kd`.
-    Returns (findings, unread, ok, stubbed). A finding is (kind, src, lineno,
-    shown, why) with kind 'link' or 'ref'. `stubbed` lists the references
+    Returns (findings, unread, ok, stubbed, unjudged). A finding is (kind, src,
+    lineno, shown, why) with kind 'link' or 'ref'. `stubbed` lists the references
     that resolved, but to a heading stub: (src, lineno, shown, pointer line).
+    `unjudged` lists those whose target may lie where nothing could be listed:
+    (src, lineno, shown, why).
 
     With lines_of ({src: line numbers}) only those lines are judged, and the
     cases the report mode leaves to the link check of its caller are findings
@@ -319,12 +361,13 @@ def corpus_scan(kd, sources, lines_of=None):
     gate = lines_of is not None
     # Targets are indexed over the whole tree even when only a subdirectory is
     # scanned: a reference from the subdirectory to a sibling one is not broken.
-    indexed = [p.resolve() for p in md_files(kd, kd)]
+    unlisted = {}
+    indexed = [p.resolve() for p in md_files(kd, unlisted, kd)]
     by_name = {}
     for p in indexed:
         by_name.setdefault(p.name, []).append(p)
     indexed_set = set(indexed)
-    top_dirs = {p.name for p in kd.iterdir() if p.is_dir()}
+    top_dirs = set() if kd in unlisted else {p.name for p in kd.iterdir() if os.path.isdir(p)}
     cache = {}
     unread = {}
 
@@ -340,15 +383,19 @@ def corpus_scan(kd, sources, lines_of=None):
         return p.relative_to(kd).as_posix()
 
     def resolve(src, prefix, filename):
-        """(candidates, verdict): verdict is None, 'skip' or 'missing'."""
+        """(candidates, verdict): verdict is None, 'skip', 'missing' or 'hidden'."""
         written = prefix + filename
         if prefix.startswith(('./', '../')):
             p = (src.parent / written).resolve()
             if p != kd and kd not in p.parents:
                 return [], 'skip'
-            return ([p], None) if p in indexed_set else ([], 'missing' if not p.exists() else 'skip')
+            if p in indexed_set:
+                return [p], None
+            state = None if hidden(p, unlisted) else file_state(p)
+            return [], {None: 'hidden', False: 'missing', True: 'skip'}[state]
+        absent = 'hidden' if unlisted else 'missing'
         if not prefix:
-            return by_name.get(filename, []), None
+            return by_name.get(filename, []), absent
         if written.startswith('knowledge/'):
             written = written[len('knowledge/'):]
         hits = [p for p in indexed if rel(p) == written or rel(p).endswith('/' + written)]
@@ -356,11 +403,18 @@ def corpus_scan(kd, sources, lines_of=None):
             return hits, None
         # A path that does not start inside the knowledge tree (docs/..., .claude/...)
         # points at a project or the framework and cannot be judged from here.
-        return [], ('missing' if written.split('/')[0] in top_dirs else 'skip')
+        return [], (absent if written.split('/')[0] in top_dirs or kd in unlisted else 'skip')
 
     findings = []
     stubbed = []
+    unjudged = []
     ok = 0
+
+    def not_judged(src, lineno, shown):
+        where = ', '.join(rel(u) for u in sorted(unlisted)[:3]) + (', …' if len(unlisted) > 3 else '')
+        unjudged.append((src, lineno, shown, 'the target may lie in a directory that could not be looked into%s'
+                         % (': ' + where if where else '')))
+
     for src in sources:
         text, why = read_text(src)
         if text is None:
@@ -380,8 +434,14 @@ def corpus_scan(kd, sources, lines_of=None):
             if tgt not in indexed_set:
                 # A missing file is reported by the link check of the report's
                 # caller; other paths (projects/, outside the tree) are not ours.
-                if gate and (tgt == kd or kd in tgt.parents) and not tgt.is_file():
-                    findings.append(('link', src, lineno, shown, 'link target not found'))
+                if hidden(tgt, unlisted):
+                    not_judged(src, lineno, shown)
+                elif gate and (tgt == kd or kd in tgt.parents):
+                    state = file_state(tgt)
+                    if state is None:
+                        not_judged(src, lineno, shown)
+                    elif not state:
+                        findings.append(('link', src, lineno, shown, 'link target not found'))
                 continue
             if anchor is None:
                 ok += 1
@@ -407,6 +467,9 @@ def corpus_scan(kd, sources, lines_of=None):
             cands, verdict = resolve(src, prefix, filename)
             if verdict == 'skip':
                 continue
+            if not cands and verdict == 'hidden':
+                not_judged(src, lineno, shown)
+                continue
             if not cands:
                 findings.append(('ref', src, lineno, shown, 'referenced file not found'))
                 continue
@@ -424,7 +487,7 @@ def corpus_scan(kd, sources, lines_of=None):
                     stubbed.append((src, lineno, shown, t.stubs[key][1]))
             else:
                 findings.append(('ref', src, lineno, shown, 'no matching heading'))
-    return findings, unread, ok, stubbed
+    return findings, unread, ok, stubbed, unjudged
 
 
 def run_corpus(knowledge_dir, scan_dirs):
@@ -441,8 +504,12 @@ def run_corpus(knowledge_dir, scan_dirs):
     def rel(p):
         return p.relative_to(kd).as_posix()
 
-    sources = sorted({p.resolve() for s in scans for p in md_files(s, kd)})
-    findings, unread, _, stubbed = corpus_scan(kd, sources)
+    unlisted = {}
+    sources = sorted({p.resolve() for s in scans for p in md_files(s, unlisted, kd)})
+    findings, unread, _, stubbed, unjudged = corpus_scan(kd, sources)
+    # What was not to be scanned may still be closed: that matters only to the
+    # references that may lead there, which are in `unjudged`.
+    unread.update(unlisted)
     broken_link = ["- %s: %s (%s)" % (rel(src), shown, why)
                    for kind, src, _, shown, why in findings if kind == 'link']
     broken_text = ["- %s: %s (%s)" % (rel(src), shown, why)
@@ -459,7 +526,7 @@ def run_corpus(knowledge_dir, scan_dirs):
     if broken_link or broken_text:
         print("> Note: loose GitHub-style normalization (lowercase + keep alnum/-/_/space + space->hyphen). "
               "Plain-text refs without a path resolve by filename only — verify flagged items manually.")
-    elif not unread:
+    elif not unread and not unjudged:
         print("none")
     if stubbed:
         # Not a finding: the reference resolves. But the heading it lands on
@@ -472,11 +539,16 @@ def run_corpus(knowledge_dir, scan_dirs):
     if unread:
         if broken_link or broken_text or stubbed:
             print()
-        print("**Unreadable files (not checked — the result above is incomplete):**")
+        print("**Unreadable files and directories (not checked — the result above is incomplete):**")
         for p in sorted(unread):
             print("- %s (%s)" % (rel(p), unread[p]))
-        return 2
-    return 0
+    if unjudged:
+        if broken_link or broken_text or stubbed or unread:
+            print()
+        print("**References not judged (not a finding — the result above is incomplete):**")
+        for src, _, shown, why in unjudged:
+            print("- %s: %s (%s)" % (rel(src), shown, why))
+    return 2 if unread or unjudged else 0
 
 
 def run_corpus_gate(knowledge_dir, paths):
@@ -491,9 +563,12 @@ def run_corpus_gate(knowledge_dir, paths):
     wanted = None
     if paths:
         wanted = {(Path(p) if Path(p).is_absolute() else kd / p).resolve() for p in paths}
-    in_tree = {p.resolve() for p in md_files(kd, kd)}
+    unlisted = {}
+    in_tree = {p.resolve() for p in md_files(kd, unlisted, kd)}
     staged = [(top / n).resolve() for n in names]
     in_scope = [p for p in staged if p in in_tree and (wanted is None or p in wanted)]
+    closed = [p for p in staged if p not in in_tree and (wanted is None or p in wanted)
+              and hidden(p, unlisted) and not left_out(p.relative_to(kd).parts[:-1])]
 
     def rel(p):
         return p.relative_to(kd).as_posix()
@@ -507,28 +582,33 @@ def run_corpus_gate(knowledge_dir, paths):
             # The file header could not be parsed, so its added lines are lost.
             staged_missing.append(p)
     note = "staged .md %d / checked %d" % (len(staged), len(lines_of))
-    if len(staged) > len(in_scope):
-        note += " / out of scope %d" % (len(staged) - len(in_scope))
-    if not lines_of and not staged_missing:
+    out_of_scope = len(staged) - len(in_scope) - len(closed)
+    if out_of_scope:
+        note += " / out of scope %d" % out_of_scope
+    if not lines_of and not staged_missing and not closed:
         print("--staged: nothing was checked — no staged .md in scope (%s)" % note)
         return 0
 
-    findings, unread, ok, _ = corpus_scan(kd, sorted(lines_of), lines_of)
+    findings, unread, ok, _, unjudged = corpus_scan(kd, sorted(lines_of), lines_of)
     print("### Reference gate (lines added or changed in `git diff --cached`; %s)" % note)
     print()
     body = ["MISS %s:%d  %s (%s)" % (rel(src), lineno, shown, why) for _, src, lineno, shown, why in findings]
     body += ["UNREAD %s  (staged file was not matched to its diff; its added lines were not checked)" % rel(p)
              for p in staged_missing]
+    body += ["UNREAD %s  (a directory on the way could not be listed; its added lines were not checked)" % rel(p)
+             for p in closed]
     body += ["UNREAD %s  (cannot read the file: %s; references in or into it were not checked)" % (rel(p), unread[p])
              for p in sorted(unread)]
+    body += ["UNREAD %s:%d  %s (%s)" % (rel(src), lineno, shown, why) for src, lineno, shown, why in unjudged]
     for line in body:
         print(line)
     if body:
         print()
-    incomplete = bool(unread or staged_missing)
+    n_unread = len(unread) + len(staged_missing) + len(closed) + len(unjudged)
+    incomplete = n_unread > 0
     print("total: checked %d file(s) / OK %d / MISS %d%s"
           % (len(lines_of), ok, len(findings),
-             " / UNREAD %d" % (len(unread) + len(staged_missing)) if incomplete else ""))
+             " / UNREAD %d" % n_unread if incomplete else ""))
     if incomplete:
         print()
         print("==== result: incomplete (see the UNREAD lines; the MISS count is a lower bound)")
@@ -589,86 +669,21 @@ def run_project(root_arg, knowledge_arg, excludes, list_only, staged, paths):
     framework = Path(__file__).resolve().parent.parent   # .../framework
 
     targets = []
+    unlisted = {}           # below the places to scan
     if paths:
         for p in paths:
             pp = Path(p) if Path(p).is_absolute() else root / p
             if pp.is_dir():
-                targets.extend(md_files(pp))
+                targets.extend(md_files(pp, unlisted))
             elif pp.is_file():
                 targets.append(pp)
             else:
                 return fail("path does not exist: %s (resolved to %s; relative paths start at the project root)" % (p, pp))
     else:
         if (root / 'docs').is_dir():
-            targets.extend(md_files(root / 'docs'))
+            targets.extend(md_files(root / 'docs', unlisted))
         if (root / 'CLAUDE.md').is_file():
             targets.append(root / 'CLAUDE.md')
-    if not targets:
-        return fail("no .md file to scan (neither docs/ nor CLAUDE.md under %s)" % root)
-
-    staged_lines = None
-    staged_note = ''
-    staged_missing = []
-    if staged:
-        top, added, names, unparsed = staged_added_lines(root)
-        if top is None:
-            return fail("--staged needs a git repository and the git command")
-        target_set = {t.resolve() for t in targets}
-        in_scope = [n for n in names if (top / n).resolve() in target_set]
-        # A staged file whose header could not be parsed has lost its added
-        # lines. Say so instead of reporting a clean result for it.
-        if unparsed:
-            staged_missing = [n for n in in_scope if n not in added]
-        kept = [t for t in targets
-                if top in t.resolve().parents and t.resolve().relative_to(top).as_posix() in added]
-        staged_lines = {t.resolve(): added[t.resolve().relative_to(top).as_posix()] for t in kept}
-        staged_note = "staged .md %d / checked %d" % (len(in_scope), len(kept))
-        if len(names) > len(in_scope):
-            staged_note += " / out of scope %d" % (len(names) - len(in_scope))
-        if not kept and not staged_missing:
-            print("--staged: nothing was checked — no staged .md in scope (%s)" % staged_note)
-            return 0
-        targets = kept
-
-    index = {}
-    search = [root / 'docs'] + ([know] if know else [])
-    for base in search:
-        if base.is_dir():
-            for f in md_files(base, know if base == know else None):
-                index.setdefault(f.name, set()).add(f.resolve())
-    if (root / 'CLAUDE.md').is_file():
-        index.setdefault('CLAUDE.md', set()).add((root / 'CLAUDE.md').resolve())
-
-    cache = {}
-    unread_targets = {}
-
-    def target(p):
-        if p not in cache:
-            text, why = read_text(p)
-            cache[p] = Target(text) if text is not None else None
-            if text is None:
-                unread_targets[p] = why
-        return cache[p]
-
-    def resolve(src, prefix, filename):
-        written = prefix + filename
-        if prefix.startswith(('./', '../')):
-            tries = [src.parent / written]
-        elif prefix:
-            tries = [root / written]
-            if know is not None:
-                if written.startswith('knowledge/'):
-                    tries.append(know / written[len('knowledge/'):])
-                tries.append(know / written)
-            if written.startswith('.claude/'):
-                tries.append(framework / written)
-        else:
-            return sorted(index.get(filename, set()))
-        found = []
-        for t in tries:
-            if t.is_file() and t.resolve() not in found:
-                found.append(t.resolve())
-        return found
 
     def shown(p):
         p = Path(p)
@@ -686,6 +701,87 @@ def run_project(root_arg, knowledge_arg, excludes, list_only, staged, paths):
         except ValueError:
             parts = p.parts
         return p.name in excludes or any(part in excludes for part in parts[:-1])
+
+    unlisted = {p: why for p, why in unlisted.items() if not excluded(p)}
+    if not targets:
+        if unlisted:
+            return fail("no .md file could be scanned: "
+                        + ', '.join("%s (%s)" % (shown(p), unlisted[p]) for p in sorted(unlisted)))
+        return fail("no .md file to scan (neither docs/ nor CLAUDE.md under %s)" % root)
+
+    staged_lines = None
+    staged_note = ''
+    staged_missing = []
+    staged_closed = []
+    if staged:
+        top, added, names, unparsed = staged_added_lines(root)
+        if top is None:
+            return fail("--staged needs a git repository and the git command")
+        target_set = {t.resolve() for t in targets}
+        in_scope = [n for n in names if (top / n).resolve() in target_set]
+        # A staged file whose header could not be parsed has lost its added
+        # lines. Say so instead of reporting a clean result for it.
+        if unparsed:
+            staged_missing = [n for n in in_scope if n not in added]
+        # Only the staged lines are judged: a closed directory matters when one
+        # of the staged files lies in it.
+        staged_closed = [n for n in names if n not in in_scope and hidden((top / n).resolve(), unlisted)]
+        unlisted = {}
+        kept = [t for t in targets
+                if top in t.resolve().parents and t.resolve().relative_to(top).as_posix() in added]
+        staged_lines = {t.resolve(): added[t.resolve().relative_to(top).as_posix()] for t in kept}
+        staged_note = "staged .md %d / checked %d" % (len(in_scope), len(kept))
+        out_of_scope = len(names) - len(in_scope) - len(staged_closed)
+        if out_of_scope:
+            staged_note += " / out of scope %d" % out_of_scope
+        if not kept and not staged_missing and not staged_closed:
+            print("--staged: nothing was checked — no staged .md in scope (%s)" % staged_note)
+            return 0
+        targets = kept
+
+    index = {}
+    index_gaps = {}         # where a file named without a path may be, unseen
+    search = [root / 'docs'] + ([know] if know else [])
+    for base in search:
+        if base.is_dir():
+            for f in md_files(base, index_gaps, know if base == know else None):
+                index.setdefault(f.name, set()).add(f.resolve())
+    if (root / 'CLAUDE.md').is_file():
+        index.setdefault('CLAUDE.md', set()).add((root / 'CLAUDE.md').resolve())
+
+    cache = {}
+    unread_targets = {}
+
+    def target(p):
+        if p not in cache:
+            text, why = read_text(p)
+            cache[p] = Target(text) if text is not None else None
+            if text is None:
+                unread_targets[p] = why
+        return cache[p]
+
+    def resolve(src, prefix, filename):
+        """(files, unsure): with no file found, `unsure` says that one may be
+        there all the same, in a directory that could not be looked into."""
+        written = prefix + filename
+        if prefix.startswith(('./', '../')):
+            tries = [src.parent / written]
+        elif prefix:
+            tries = [root / written]
+            if know is not None:
+                if written.startswith('knowledge/'):
+                    tries.append(know / written[len('knowledge/'):])
+                tries.append(know / written)
+            if written.startswith('.claude/'):
+                tries.append(framework / written)
+        else:
+            return sorted(index.get(filename, set())), bool(index_gaps)
+        found = []
+        states = [file_state(t) for t in tries]
+        for t, state in zip(tries, states):
+            if state and t.resolve() not in found:
+                found.append(t.resolve())
+        return found, None in states
 
     per_file = []
     unread_srcs = []
@@ -727,6 +823,10 @@ def run_project(root_arg, knowledge_arg, excludes, list_only, staged, paths):
                     for n in staged_missing]
     unread_lines += ["UNREAD %s  (cannot read the file: %s; its references were not checked)" % (shown(s), why)
                      for s, why in unread_srcs]
+    unread_lines += ["UNREAD %s  (a directory on the way could not be listed; its added lines were not checked)" % n
+                     for n in staged_closed]
+    unread_lines += ["UNREAD %s  (%s; the references in it were not checked)" % (shown(p), unlisted[p])
+                     for p in sorted(unlisted)]
 
     def ref_text(prefix, filename, section, arrow):
         if arrow:
@@ -766,7 +866,12 @@ def run_project(root_arg, knowledge_arg, excludes, list_only, staged, paths):
         for n, link_path, anchor in [(n, '', a) for n, a in f['anchors']] + f['links']:
             dest = (src.parent / link_path).resolve() if link_path else src.resolve()
             text = "`%s#%s`" % (link_path, anchor)
-            if not dest.is_file():
+            state = file_state(dest)
+            if state is None:
+                unread_refs.append("UNREAD %s:%d  %s (a directory on the way to the target cannot be entered; "
+                                   "the anchor was not checked)" % (name, n, text))
+                continue
+            if not state:
                 anchor_miss.append("MISS %s:%d  %s (link target not found)" % (name, n, text))
                 continue
             t = target(dest)
@@ -784,7 +889,13 @@ def run_project(root_arg, knowledge_arg, excludes, list_only, staged, paths):
         for n, prefix, filename, section, arrow in f['refs']:
             text = ref_text(prefix, filename, section, arrow)
             last, _, variants = section_variants(section, arrow)
-            cands = resolve(src, prefix, filename)
+            cands, unsure = resolve(src, prefix, filename)
+            if not cands and unsure:
+                unread_refs.append("UNREAD %s:%d  %s (not found, but not every directory could be looked into%s; "
+                                   "the reference was not checked)"
+                                   % (name, n, text, ': ' + ', '.join(shown(p) for p in sorted(index_gaps)[:3])
+                                      if index_gaps else ''))
+                continue
             if not cands:
                 miss.append("MISS %s:%d  %s (referenced file not found)" % (name, n, text))
                 continue
@@ -860,7 +971,7 @@ def run_project(root_arg, knowledge_arg, excludes, list_only, staged, paths):
     print("total: scanned %d file(s) / references %s (%d of %d extracted accounted for)%s"
           % (len(targets), summary, ok + loose_ok + len(miss) + len(unread_refs) + excluded_n, n_refs,
              " / anchors OK %d / MISS %d" % (anchor_ok, len(anchor_miss)) if n_anchors else ""))
-    if unread_srcs or unread_refs or staged_missing:
+    if unread_lines or unread_refs:
         print()
         print("==== result: incomplete (see the UNREAD lines; the MISS count is a lower bound)")
         return 2
