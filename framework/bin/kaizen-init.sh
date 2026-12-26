@@ -6,7 +6,7 @@
 # Subcommands:
 #   verify                        — Validate environment and list registries
 #                                   Output includes knowledge_git=yes|no|unknown (git status of knowledge dir;
-#                                   unknown: a .git is there that git does not open, see knowledge_git_reason=)
+#                                   unknown: a .git is there that cannot be read, see knowledge_git_reason=)
 #                                   and initialized=yes|no (is $PWD a project that is already set up)
 #   list-registries               — List registry names (one per line)
 #   validate-registry-name <name> — Validate a registry name

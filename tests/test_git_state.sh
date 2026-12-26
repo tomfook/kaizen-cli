@@ -14,6 +14,8 @@ STATE="$BIN/kaizen-git-state.sh"
 
 export GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_NOSYSTEM=1
+# Run from a hook, the tests would otherwise ask about that repository.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
 # --- Helpers ---
 
@@ -148,7 +150,249 @@ test_states() {
   teardown_test_env
 }
 
-# --- Test 2: the scripts that ask ---
+# --- Test 2: GIT_DIR, as a hook of a worktree has it ---
+
+# with_git_dir <GIT_DIR> <dir> <expected exit code> <label> [<VAR=value>...]
+with_git_dir() {
+  local value="$1" dir="$2" want="$3" label="GIT_DIR: $4"
+  shift 4
+  run env GIT_DIR="$value" ${1+"$@"} bash "$STATE" "$dir"
+  rc_is "$want" "$label" || return 1
+  if [ "$want" -eq 2 ]; then
+    if [ -z "$OUT" ] || [ "$(wc -l <<<"$OUT" | tr -d ' ')" -ne 1 ]; then
+      echo "  FAIL: $label: the reason is one line, got: $OUT"
+      return 1
+    fi
+  elif [ -n "$OUT" ]; then
+    echo "  FAIL: $label: nothing is printed, got: $OUT"
+    return 1
+  fi
+}
+
+test_git_dir() {
+  local test_name="git-state: with GIT_DIR, a failure of git and an answer about another repository cannot be told"
+  setup_test_env "$test_name"
+  local ok=0 t way
+  t="$(cd "$TEST_HOME" && pwd -P)"
+  mkdir -p "$t/plain"
+  make_repo "$t/repo"
+  mkdir -p "$t/repo/sub"
+  make_repo "$t/other"
+  git init -q --bare "$t/bare.git"
+  git -C "$t/repo" worktree add -q "$t/tree" >/dev/null 2>&1
+
+  with_git_dir "$t/repo/.git" "$t/repo" 0 "its own repository" || ok=1
+  with_git_dir "$t/repo/.git" "$t/repo/sub" 0 "its own, below the top that is named" "GIT_WORK_TREE=$t/repo" || ok=1
+  with_git_dir .git "$t/repo" 0 "a relative one that fits" || ok=1
+  with_git_dir "$t/repo/.git/worktrees/tree" "$t/tree" 0 "a worktree" || ok=1
+
+  # git fails: whatever the reason, that is not "not in git".
+  for way in $(ways); do
+    close_git "$t/repo" "$way"
+    with_git_dir "$t/repo/.git" "$t/repo" 2 "$way" || ok=1
+    has "$t/repo/.git is there, but git does not open it" "$way: the reason names the .git" || ok=1
+    open_git "$t/repo"
+  done
+  with_git_dir .git "$t/repo/sub" 2 "a relative one that does not fit" || ok=1
+  has "GIT_DIR is set to '.git', and git does not open it" || ok=1
+  has "fatal: " "what git said is passed on" || ok=1
+  with_git_dir "$t/gone" "$t/repo" 2 "one that is not there" || ok=1
+  with_git_dir "$t/gone" "$t/plain" 2 "one that is not there, and no .git" || ok=1
+  with_git_dir "" "$t/repo" 2 "set and empty" || ok=1
+
+  # Another repository: git takes any directory for its work tree and says yes.
+  run env GIT_DIR="$t/other/.git" git -C "$t/repo" rev-parse --is-inside-work-tree
+  has "true" "premise: git says yes for a directory of another repository" || ok=1
+  with_git_dir "$t/other/.git" "$t/repo" 2 "another repository" || ok=1
+  has "GIT_DIR is set to '$t/other/.git', so git answers for $t/other/.git instead of $t/repo/.git" || ok=1
+  with_git_dir "$t/repo/.git" "$t/tree" 2 "the repository of a worktree, not the worktree" || ok=1
+  with_git_dir "$t/bare.git" "$t/repo" 2 "a bare repository" || ok=1
+
+  # Its own repository, asked from below: git takes the wrong top, so the paths
+  # of a commit would be wrong too.
+  run env GIT_DIR="$t/repo/.git" git -C "$t/repo/sub" rev-parse --show-toplevel
+  has "$t/repo/sub" "premise: git takes the directory for the top" || ok=1
+  with_git_dir "$t/repo/.git" "$t/repo/sub" 2 "its own, below the top" || ok=1
+  has "so git takes $t/repo/sub for the top of the work tree instead of $t/repo" || ok=1
+  with_git_dir "$t/repo/.git" "$t/repo/sub" 2 "its own, with another top that is named" "GIT_WORK_TREE=$t/repo/sub" || ok=1
+
+  # No .git: only a work tree that is named makes the directory part of it.
+  run env GIT_DIR="$t/other/.git" git -C "$t/plain" rev-parse --is-inside-work-tree
+  has "true" "premise: git says yes for a directory without a .git" || ok=1
+  with_git_dir "$t/other/.git" "$t/plain" 1 "no .git" || ok=1
+  with_git_dir "$t/bare.git" "$t/plain" 1 "no .git, a bare repository" || ok=1
+  with_git_dir "$t/other/.git" "$t/plain" 0 "no .git, named by GIT_WORK_TREE" "GIT_WORK_TREE=$t/plain" || ok=1
+  with_git_dir "$t/other/.git" "$t/plain" 1 "no .git, GIT_WORK_TREE elsewhere" "GIT_WORK_TREE=$t/other" || ok=1
+  git -C "$t/other" config core.worktree "$t/plain"
+  with_git_dir "$t/other/.git" "$t/plain" 0 "no .git, named by core.worktree" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# A hook of a worktree of the project, as git runs it: GIT_DIR names the project.
+test_worktree_hook() {
+  local test_name="knowledge-commit, registry: in a hook of a project's worktree, knowledge/ is never committed to the project"
+  setup_project "$test_name"
+  local ok=0 head
+  git -C "$P" worktree add -q "$TEST_HOME/tree" >/dev/null 2>&1
+  cat > "$P/.git/hooks/post-commit" <<EOF
+#!/bin/sh
+echo "GIT_DIR=\$GIT_DIR"
+bash "$BIN/kaizen-knowledge-commit.sh" --knowledge "$K" -m private -- "$K/projects/details/demo.md"
+echo "commit_rc=\$?"
+bash "$BIN/kaizen-registry.sh" status "$K" "$P"
+echo "status_rc=\$?"
+EOF
+  chmod +x "$P/.git/hooks/post-commit"
+  head="$(git -C "$K" rev-parse HEAD)"
+
+  echo b > "$TEST_HOME/tree/b.txt"
+  git -C "$TEST_HOME/tree" add b.txt
+  run git -C "$TEST_HOME/tree" commit -q -m work
+  has "/.git/worktrees/tree" "premise: git sets GIT_DIR for the hook" || ok=1
+  has "commit_rc=2" || ok=1
+  has "status_rc=3" || ok=1
+  has "so git answers for " "the reason is given" || ok=1
+  hasnt "status=committed" || ok=1
+  hasnt "uncommitted=" || ok=1
+  assert_output_not_contains "$(git -C "$P" log --all --format=%s)" "private" "nothing of knowledge/ is in the project" || ok=1
+  if [ "$(git -C "$K" rev-parse HEAD)" != "$head" ]; then echo "  FAIL: knowledge/ got a commit"; ok=1; fi
+
+  # The same without a .git in knowledge/: it is outside git, as it is without the hook.
+  mv "$K/.git" "$TEST_HOME/away"
+  echo c > "$TEST_HOME/tree/c.txt"
+  git -C "$TEST_HOME/tree" add c.txt
+  run git -C "$TEST_HOME/tree" commit -q -m more
+  has "reason=not a git repository" || ok=1
+  has "commit_rc=0" || ok=1
+  has "status_rc=1" || ok=1
+  hasnt "status=committed" || ok=1
+  assert_output_not_contains "$(git -C "$P" log --all --format=%s)" "private" "no .git: nothing of knowledge/ is in the project" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# --- Test 3: no git command ---
+
+# without_git <script> <arg...> — runs it with a PATH that has no git
+without_git() { run env PATH="$TEST_HOME/nogit" "$BASH_BIN" "$@"; }
+
+make_nogit() {
+  local c path
+  BASH_BIN="$(type -P bash)"
+  mkdir -p "$TEST_HOME/nogit"
+  for c in awk basename bash cat cksum cmp cp cut date dirname env find grep head ls mkdir mktemp mv \
+           paste printf pwd readlink rm rmdir sed seq sort tail tee touch tr uniq wc xargs; do
+    path="$(type -P "$c")" || continue
+    ln -s "$path" "$TEST_HOME/nogit/$c"
+  done
+  # Not a link: an interpreter may look for its library beside the name it was called by.
+  if path="$(type -P python3)"; then
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$path" > "$TEST_HOME/nogit/python3"
+    chmod +x "$TEST_HOME/nogit/python3"
+  fi
+}
+
+test_no_git_command() {
+  local test_name="no git command: a .git that is there cannot be told, and without one it is 'not a git repository'"
+  setup_project "$test_name"
+  local ok=0 before sub complete=0 why="/.git is there, but the git command was not found"
+  make_nogit
+  before="$(files_of)"
+  if [ -n "$(PATH="$TEST_HOME/nogit" "$BASH_BIN" -c 'type -P git')" ]; then echo "  FAIL: premise: no git in the PATH"; ok=1; fi
+
+  mkdir -p "$TEST_HOME/plain" "$K/sub"
+  without_git "$STATE" "$TEST_HOME/plain"
+  rc_is 1 "no .git" || ok=1
+  for sub in "$K" "$K/sub"; do
+    without_git "$STATE" "$sub"
+    rc_is 2 "a .git, $sub" || ok=1
+    has "$why" || ok=1
+  done
+  rmdir "$K/sub"
+
+  without_git "$BIN/kaizen-registry.sh" status "$K" "$P"
+  rc_is 3 "status" || ok=1
+  has "$why" "status says why" || ok=1
+  hasnt "uncommitted=" "status" || ok=1
+  hasnt "status=clean" "status" || ok=1
+  for sub in register sync-index sync; do
+    if [ "$sub" = sync-index ]; then without_git "$BIN/kaizen-registry.sh" "$sub" "$K"
+    else without_git "$BIN/kaizen-registry.sh" "$sub" "$K" "$P"; fi
+    rc_is 1 "$sub" || ok=1
+    has "$why" "$sub says why" || ok=1
+    hasnt "status=synced" "$sub" || ok=1
+  done
+  without_git "$BIN/kaizen-unregister.sh" execute "$K" demo
+  rc_is 1 "unregister" || ok=1
+  has "$why" "unregister says why" || ok=1
+  if [ "$(files_of)" != "$before" ]; then echo "  FAIL: a file of the registry changed"; ok=1; fi
+
+  without_git "$BIN/kaizen-knowledge-commit.sh" --knowledge "$K" -m "x" -- "$K/meta/NOTE.md"
+  rc_is 2 "knowledge-commit" || ok=1
+  has "status=error" "knowledge-commit" || ok=1
+  has "$why" "knowledge-commit says why" || ok=1
+  hasnt "skipped" "knowledge-commit" || ok=1
+
+  without_git "$BIN/kaizen-learnings-inventory.sh" --file "$P/docs/LEARNINGS.md" --knowledge "$K"
+  has "knowledge_head=unknown" || ok=1
+  has "new_entries=unknown (git cannot read the repository of the lessons file)" || ok=1
+  has "$why" "the inventory says why" || ok=1
+  hasnt "not a git repository" "inventory" || ok=1
+
+  run env PATH="$TEST_HOME/nogit" KAIZEN_KNOWLEDGE_DIR="$K" "$BASH_BIN" "$BIN/kaizen-check-knowledge.sh"
+  rc_is 2 "check-knowledge" || ok=1
+  has "$why" "check-knowledge says why" || ok=1
+  hasnt "not a git repository" "check-knowledge" || ok=1
+
+  run env PATH="$TEST_HOME/nogit" "$BASH_BIN" -c 'cd "$1" && bash "$2" lesson' _ "$P" "$BIN/kaizen-search-knowledge.sh"
+  has "[S] not checked: the repository of the knowledge directory cannot be read" || ok=1
+  has "$why" "search says why" || ok=1
+
+  run env PATH="$TEST_HOME/nogit" KAIZEN_KNOWLEDGE_DIR="$K" "$BASH_BIN" "$BIN/kaizen-init.sh" verify
+  has "knowledge_git=unknown" || ok=1
+  has "$why" "verify says why" || ok=1
+
+  if [ -x "$TEST_HOME/nogit/python3" ]; then
+    run env PATH="$TEST_HOME/nogit" "$TEST_HOME/nogit/python3" "$BIN/kaizen-ref-grep.py" --project "$P"
+    rc_is 2 "ref-grep" || ok=1
+    has "$why" "ref-grep says why" || ok=1
+    hasnt "status=skipped" "ref-grep" || ok=1
+  fi
+
+  # Without a .git there is nothing that git could have told: no error.
+  mv "$K/.git" "$TEST_HOME/away"
+  mv "$P/.git" "$TEST_HOME/away-too"
+  without_git "$BIN/kaizen-registry.sh" status "$K" "$P"
+  rc_is 1 "no .git: status" || ok=1
+  has "the knowledge directory is not a git repository" || ok=1
+  hasnt "command not found" "premise: the PATH has what the scripts need" || ok=1
+  without_git "$BIN/kaizen-knowledge-commit.sh" --knowledge "$K" -m "x" -- "$K/meta/NOTE.md"
+  rc_is 0 "no .git: knowledge-commit" || ok=1
+  has "reason=not a git repository" || ok=1
+  run env PATH="$TEST_HOME/nogit" KAIZEN_KNOWLEDGE_DIR="$K" "$BASH_BIN" "$BIN/kaizen-check-knowledge.sh"
+  [ -x "$TEST_HOME/nogit/python3" ] || complete=2   # the anchors are not checked then
+  rc_is "$complete" "no .git: check-knowledge" || ok=1
+  has "footer line (not a git repository)" || ok=1
+  hasnt "command not found" "premise: the PATH has what the check needs" || ok=1
+  run env PATH="$TEST_HOME/nogit" "$BASH_BIN" -c 'cd "$1" && bash "$2" lesson' _ "$P" "$BIN/kaizen-search-knowledge.sh"
+  has "[S] not checked: the knowledge directory is not a git repository" || ok=1
+  if [ -x "$TEST_HOME/nogit/python3" ]; then
+    run env PATH="$TEST_HOME/nogit" "$TEST_HOME/nogit/python3" "$BIN/kaizen-ref-grep.py" --project "$P"
+    rc_is 3 "no .git: ref-grep" || ok=1
+    has "status=skipped" || ok=1
+  fi
+  without_git "$BIN/kaizen-registry.sh" sync "$K" "$P"
+  rc_is 0 "no .git: sync" || ok=1
+  has "commit=skipped (not a git repository)" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# --- Test 4: the scripts that ask ---
 
 # setup_project — a project ($P) whose knowledge/ ($K) is registered and
 # committed, with one mirror that is not.
@@ -327,7 +571,7 @@ test_project_side() {
   teardown_test_env
 }
 
-# --- Test 3: one place decides ---
+# --- Test 5: one place decides ---
 
 test_one_place() {
   local test_name="git-state: no other script reads the exit code of rev-parse as 'not a git repository'"
@@ -338,6 +582,13 @@ test_one_place() {
     echo "  FAIL: only kaizen-git-state.sh asks git that question, found in: $found"
     ok=1
   fi
+  # Asked first, a missing git command would leave before the .git is looked for.
+  # kaizen-init.sh check-ignore needs git itself, also where there is no .git.
+  found="$(cd "$BIN" && grep -l -e 'command -v git ' -- *)" || true
+  if [ "$found" != "$(printf 'kaizen-git-state.sh\nkaizen-init.sh')" ]; then
+    echo "  FAIL: a caller of kaizen-git-state.sh asks for the git command itself: $found"
+    ok=1
+  fi
   record_result "$test_name" "$ok"
   teardown_test_env
 }
@@ -345,6 +596,9 @@ test_one_place() {
 echo "=== kaizen-git-state.sh tests ==="
 echo ""
 test_states
+test_git_dir
+test_worktree_hook
+test_no_git_command
 test_registry_and_commit
 test_status_fails
 test_readers

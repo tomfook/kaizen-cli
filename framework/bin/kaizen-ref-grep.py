@@ -135,11 +135,12 @@ Exit codes:
   0 = every direction ran and found nothing
   1 = at least one direction has lines to read
   2 = incomplete: a file could not be read, a git command or
-      kaizen-check-refs.py failed, a .git is there that git does not open, the
-      memory directory does not exist or could not be listed in full
-      (hits found so far are printed; "none" is a lower bound)
+      kaizen-check-refs.py failed, a .git is there that git does not open (or
+      no git command to open it with), the memory directory does not exist or
+      could not be listed in full (hits found so far are printed; "none" is a
+      lower bound)
   3 = nothing was judged: bad arguments (stderr only), not a git work tree
-      or no git command (status=skipped), --base cannot be resolved
+      (status=skipped), --base cannot be resolved
 
 python3 standard library only. Headings, fences, and pointer lines are read
 with the functions of kaizen-check-refs.py, which sits next to this script.
@@ -470,7 +471,7 @@ class Run:
         inside = self.git.run('rev-parse', '--is-inside-work-tree', soft=True)
         if inside is None or inside.strip() != 'true':
             raise Stop(3, ["[%s]" % TAG, "project=%s" % self.root,
-                           "reason=not a git work tree (or the git command is missing): the directions start "
+                           "reason=not a git work tree: the directions start "
                            "from git diff, so nothing was judged",
                            "note=without git, name what the edit removed or changed (an old heading, a file "
                            "name, a corrected word) and run, from the project root: kaizen-search-knowledge.sh "

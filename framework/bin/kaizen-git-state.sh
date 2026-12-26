@@ -18,15 +18,29 @@
 # A .git that git opens, but does not reach from <dir> (another file system in
 # between, GIT_CEILING_DIRECTORIES), leaves <dir> outside git: exit 1.
 #
+# With GIT_DIR set, git looks for no .git: it answers for the repository that
+# GIT_DIR names, and takes the directory it is asked about for the top of the
+# work tree, whichever that is, unless a work tree is named as well
+# (GIT_WORK_TREE, core.worktree). The hooks of a worktree run like that. Asked
+# about knowledge/ from such a hook, git says yes for the repository of the
+# project, and a commit would put knowledge/ into it. So the answer counts only
+# when it is the one that git would give without GIT_DIR: the repository of the
+# nearest .git, with the same top. Any other answer, and GIT_DIR naming what git
+# does not open, is "cannot be told". Where there is no .git, <dir> is outside
+# git, unless a named work tree holds it.
+#
+# Without a git command, a .git that is there cannot be told either. Where there
+# is none, <dir> is outside git all the same.
+#
 # The one place that decides this: the other scripts call it instead of reading
-# the exit code of `git rev-parse` as "not a git repository". Whether git is
-# installed is for the caller to ask first; without it the answer is exit 1.
+# the exit code of `git rev-parse` as "not a git repository", and do not ask
+# first whether git is installed.
 #
 # Output: nothing, or with exit 2 one line that says what could not be read.
 #
 # Exit codes:
 #   0 = in a git work tree
-#   1 = not in one (a bare repository has none; or no git command)
+#   1 = not in one (a bare repository has none)
 #   2 = cannot be told
 #   3 = usage error, or <dir> cannot be entered
 
@@ -39,38 +53,73 @@ if [ $# -ne 1 ] || [ -z "$1" ]; then
   exit 3
 fi
 DIR="$(cd -- "$1" 2>/dev/null && pwd -P)" || { echo "cannot enter $1" >&2; exit 3; }
-command -v git >/dev/null 2>&1 || exit 1
 
-# cannot_tell <directory that holds the .git> <what git said>
+# cannot_tell <reason>
 cannot_tell() {
-  printf '%s\n' "${1%/}/.git is there, but git does not open it (check its permissions and owner): $2"
+  printf '%s\n' "$1"
   exit 2
 }
 
+# fatal_line <what git said> — the line that says why it failed
+fatal_line() {
+  local fatal
+  fatal="$(grep '^fatal: ' <<<"$1")" || fatal="$1"
+  head -n 1 <<<"$fatal"
+}
+
+# physical <dir> — with every symlink resolved; as given when it cannot be entered
+physical() { (cd -- "$1" 2>/dev/null && pwd -P) || printf '%s\n' "$1"; }
+
 # The nearest .git, from DIR upwards. A dangling symlink counts as one.
-# With GIT_DIR set, git looks for none.
 TOP=""
-if [ -z "${GIT_DIR:-}" ]; then
-  d="$DIR"
-  while :; do
-    if [ -e "${d%/}/.git" ] || [ -L "${d%/}/.git" ]; then TOP="$d"; break; fi
-    [ "$d" != "/" ] || break
-    d="${d%/*}"
-    [ -n "$d" ] || d="/"
-  done
+d="$DIR"
+while :; do
+  if [ -e "${d%/}/.git" ] || [ -L "${d%/}/.git" ]; then TOP="$d"; break; fi
+  [ "$d" != "/" ] || break
+  d="${d%/*}"
+  [ -n "$d" ] || d="/"
+done
+DOT_GIT="${TOP%/}/.git"
+
+if ! command -v git >/dev/null 2>&1; then
+  [ -n "$TOP" ] || exit 1
+  cannot_tell "$DOT_GIT is there, but the git command was not found"
 fi
 
+# git_dir_of_top — the repository that the .git in TOP leads to
+git_dir_of_top() { (unset GIT_DIR; git -C "$TOP" rev-parse --absolute-git-dir); }
+
+# work_tree — the top of the work tree that git sees from DIR
+work_tree() { git -C "$DIR" rev-parse --show-toplevel 2>/dev/null; }
+
+OWN=""
 if [ -n "$TOP" ]; then
-  if ! said="$(git -C "$TOP" rev-parse --absolute-git-dir 2>/dev/null)"; then
-    said="$(git -C "$TOP" rev-parse --absolute-git-dir 2>&1)" || true
-    fatal="$(grep '^fatal: ' <<<"$said")" || fatal="$said"
-    cannot_tell "$TOP" "$(head -n 1 <<<"$fatal")"
+  if ! said="$(git_dir_of_top 2>/dev/null)"; then
+    said="$(git_dir_of_top 2>&1)" || true
+    cannot_tell "$DOT_GIT is there, but git does not open it (check its permissions and owner): $(fatal_line "$said")"
   fi
+  OWN="$(physical "$said")"
   # A directory that git leaves out: the answer is about a repository above it.
-  if [ ! -f "${TOP%/}/.git" ]; then
-    own="$(cd -- "${TOP%/}/.git" 2>/dev/null && pwd -P)" || own=""
-    got="$(cd -- "$said" 2>/dev/null && pwd -P)" || got="$said"
-    [ "$own" = "$got" ] || cannot_tell "$TOP" "it answers for $got instead"
+  if [ ! -f "$DOT_GIT" ] && [ "$(physical "$DOT_GIT")" != "$OWN" ]; then
+    cannot_tell "$DOT_GIT is there, but git does not open it (check its permissions and owner): it answers for $OWN instead"
+  fi
+fi
+
+if [ -n "${GIT_DIR+set}" ]; then
+  if ! said="$(git -C "$DIR" rev-parse --absolute-git-dir 2>/dev/null)"; then
+    said="$(git -C "$DIR" rev-parse --absolute-git-dir 2>&1)" || true
+    cannot_tell "GIT_DIR is set to '$GIT_DIR', and git does not open it from $DIR: $(fatal_line "$said")"
+  fi
+  said="$(physical "$said")"
+  if [ -n "$TOP" ]; then
+    [ "$said" = "$OWN" ] ||
+      cannot_tell "GIT_DIR is set to '$GIT_DIR', so git answers for $said instead of $OWN"
+    with="$(work_tree)" || with="none"
+    without="$(unset GIT_DIR GIT_WORK_TREE; work_tree)" || without="none"
+    [ "$with" = "$without" ] ||
+      cannot_tell "GIT_DIR is set to '$GIT_DIR', so git takes $with for the top of the work tree instead of $without"
+  elif [ -z "${GIT_WORK_TREE:-}" ] && ! git -C "$DIR" config --get core.worktree >/dev/null 2>&1; then
+    exit 1   # no work tree is named: git only took DIR for one
   fi
 fi
 

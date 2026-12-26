@@ -476,8 +476,6 @@ if [ -n "$KNOWLEDGE_ROOT" ]; then
 fi
 if [ -z "$KNOWLEDGE_ROOT" ]; then
   echo "[S] not checked: the knowledge directory was not scanned"
-elif ! command -v git >/dev/null 2>&1; then
-  echo "[S] not checked: git not found"
 elif [ "$git_rc" -gt 1 ]; then
   echo "[S] not checked: the repository of the knowledge directory cannot be read: ${git_why:-kaizen-git-state.sh exited $git_rc}"
 elif [ "$git_rc" -eq 1 ]; then

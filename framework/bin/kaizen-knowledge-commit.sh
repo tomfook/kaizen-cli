@@ -48,8 +48,10 @@
 #   0 = committed / nothing to commit in the given paths / not a git repository
 #       (status=committed | nothing | skipped)
 #   1 = blocked by the reference gate; nothing was committed, the paths stay staged
-#   2 = git failed (add or commit), or does not open the .git that is there (not
-#       the same as no repository); the knowledge files themselves are untouched
+#   2 = git failed (add or commit), or there is a .git that cannot be used: git
+#       does not open it, there is no git command, or GIT_DIR makes git answer for
+#       another repository (not the same as no repository); the knowledge files
+#       themselves are untouched
 #   3 = usage error, or a path that cannot be committed from here (outside the
 #       knowledge directory, a directory); nothing was staged
 
@@ -184,12 +186,6 @@ KROOT="$(cd "$KROOT" && pwd -P)" || die "cannot enter the knowledge directory"
 
 # --- Is it a git repository? ---
 
-if ! command -v git >/dev/null 2>&1; then
-  echo "[$TAG]"
-  echo "knowledge_dir=$KROOT"
-  echo "reason=git not found"
-  finish skipped 0
-fi
 state=0
 why="$(bash "$SCRIPT_DIR/kaizen-git-state.sh" "$KROOT" 2>&1)" || state=$?
 TOP=""

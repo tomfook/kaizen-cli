@@ -201,22 +201,20 @@ archived_n=$(find -H "$SCAN_PATH" \( "${SKIP[@]}" \) -prune -o -type f -name "*.
 
 # Where the dates come from. Decided once for the whole run: a mix (git for
 # some files, footer for others) would put two kinds of date into one column.
-# NO_GIT says why git is not used. A .git that git does not open is not "not a
-# git repository": the dates fall back to the footer line, and the run is
-# incomplete (GIT_WHY).
+# NO_GIT says why git is not used. A .git that git does not open (or that no git
+# command is there for) is not "not a git repository": the dates fall back to
+# the footer line, and the run is incomplete (GIT_WHY).
 USE_GIT=0
 NO_GIT="not a git repository"
 GIT_WHY=""
-if command -v git >/dev/null 2>&1; then
-    git_rc=0
-    GIT_WHY="$(bash "$(dirname "${BASH_SOURCE[0]}")/kaizen-git-state.sh" "$KNOWLEDGE_DIR" 2>&1)" || git_rc=$?
-    case "$git_rc" in
-        0) USE_GIT=1; GIT_WHY="" ;;
-        1) GIT_WHY="" ;;
-        *) NO_GIT="git cannot read the repository"
-           GIT_WHY="${GIT_WHY:-kaizen-git-state.sh exited $git_rc}" ;;
-    esac
-fi
+git_rc=0
+GIT_WHY="$(bash "$(dirname "${BASH_SOURCE[0]}")/kaizen-git-state.sh" "$KNOWLEDGE_DIR" 2>&1)" || git_rc=$?
+case "$git_rc" in
+    0) USE_GIT=1; GIT_WHY="" ;;
+    1) GIT_WHY="" ;;
+    *) NO_GIT="git cannot read the repository"
+       GIT_WHY="${GIT_WHY:-kaizen-git-state.sh exited $git_rc}" ;;
+esac
 
 # Last-updated date of a file, YYYY-MM-DD; empty when there is none.
 #   git:    date of the last commit that touched the file (empty: no commit yet)

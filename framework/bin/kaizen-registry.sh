@@ -105,7 +105,9 @@
 #   A .git of the registry that git does not open is an error too (sync,
 #   register, sync-index, status): what is uncommitted cannot be told, a mirror
 #   could be written over that no commit holds, and nothing could be committed.
-#   It is not "not a git repository" (kaizen-git-state.sh tells the two apart).
+#   So is a .git where there is no git command, and a GIT_DIR that makes git
+#   answer for another repository (a hook of a worktree has one). None of them
+#   is "not a git repository" (kaizen-git-state.sh tells them apart).
 #
 # Frontmatter: a restricted reader, not a YAML parser. It reads the scalar
 # keys id, name, status, created, updated, registry and the list `keywords`
@@ -667,7 +669,6 @@ IN_GIT="no"
 require_git() {
   local why rc=0
   IN_GIT="no"
-  command -v git >/dev/null 2>&1 || return 0
   why="$(bash "$SCRIPT_DIR/kaizen-git-state.sh" "$REG" 2>&1)" || rc=$?
   case "$rc" in
     0) IN_GIT="yes" ;;
@@ -679,7 +680,8 @@ require_git() {
 }
 
 # uncommitted <pathspec>... — `git status --short` lines of the registry, or
-# nothing without git. Returns 1 when git failed: that is not "nothing".
+# nothing where it is not a git repository. Returns 1 when git failed: that is
+# not "nothing".
 uncommitted() {
   [ "$IN_GIT" = "yes" ] || return 0
   git -C "$REG" status --short --untracked-files=all -- "$@" 2>/dev/null

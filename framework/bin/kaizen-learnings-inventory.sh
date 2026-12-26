@@ -60,9 +60,10 @@
 # committed in the same session is not listed), and `unknown` when the file is
 # not in a git repository.
 #
-# A .git that is there and that git does not open is not "no repository"
-# (kaizen-git-state.sh tells the two apart): `knowledge_head=unknown`,
-# `new_entries=unknown`, and a warning that says which.
+# A .git that is there and that git does not open (or that there is no git
+# command for) is not "no repository" (kaizen-git-state.sh tells the two
+# apart): `knowledge_head=unknown`, `new_entries=unknown`, and a warning that
+# says which.
 #
 # Output: a [kaizen-learnings-inventory] block.
 #   file=<path>
