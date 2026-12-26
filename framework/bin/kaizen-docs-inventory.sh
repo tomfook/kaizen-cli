@@ -61,7 +61,7 @@
 #   next_steps=<n> unfolded observation(s), <k> item(s) with 5 or more | no-file | not-counted (<why>)
 #   next_steps_fold: L<line> <n> observation(s) [**<title>**]
 #   next_steps_ids=<n> numbered, <m> without a number, <d> used twice; next N<x> (<what was looked at>)
-#   next_steps_no_id: L<line> [**<title>**]
+#   next_steps_no_id: L<line> [**<title>**]   (the title only when the item starts with it)
 #   next_steps_twice: N<x> L<line> L<line>
 #   memory=<n> file(s) | not-given | no-dir (<path>) | not-counted (<why>)
 #                                 none of the last three is zero; no-dir is a path
@@ -387,8 +387,13 @@ else
                     if (/^#/) inside = 1
                 } else if (body && !inside && /^[-*+] / && $0 !~ starts) {
                     m++
+                    # Only a title the item starts with: bold text further on is not one.
                     title = ""
-                    if (match($0, /[*][*][^*]+[*][*]/)) title = " " substr($0, RSTART, RLENGTH)
+                    if (match($0, /^[-*+] +(\[[ xX]\] +)?(~~)?[*][*][^*]+[*][*]/)) {
+                        title = substr($0, 1, RLENGTH)
+                        sub(/^[-*+] +(\[[ xX]\] +)?(~~)?/, "", title)
+                        title = " " title
+                    }
                     none = none "next_steps_no_id: L" NR title "\n"
                 }
             }

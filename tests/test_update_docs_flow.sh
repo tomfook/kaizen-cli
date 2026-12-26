@@ -297,7 +297,12 @@ test_next_steps_numbers() {
   assert_output_contains "$(section '分冊と読む条件')" \
     '| `next_steps_no_id:` の行がある | `.claude/skills/kaizen-update-docs/CASES.md § 番号の無い項目に番号を振る` |' || ok=1
   assert_output_contains "$number" '全項目に付ける提案を、Step 3 の別枠の項目にする' || ok=1
-  assert_output_contains "$number" '**変えるのは、項目の先頭だけ**' || ok=1
+  for item in '**変えるのは、項目の先頭だけ**: 件名と本文は変えない' \
+              '| 太字の件名で始まる（`- **件名**…`） | 行番号のあとに `**件名**` が出る | `- **N12. 件名**…` |' \
+              '| 太字の件名で始まらない（`- 本文…`） | 行番号だけが出る（本文の途中に太字があっても） | `- **N12.** 本文…` |' \
+              '太字の件名で始まらない項目に、件名を作らない。本文の一部を太字で囲んで件名にすることもしない'; do
+    assert_output_contains "$number" "$item" "numbering an item: $item" || ok=1
+  done
 
   # The two that draft an item do not number it; the audit log points by title.
   assert_file_contains "$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-reflect-learning/SKILL.md" \

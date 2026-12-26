@@ -660,7 +660,7 @@ test_next_steps_observations() {
 test_next_steps_ids() {
   local test_name="docs inventory: the items of docs/NEXT_STEPS.md have numbers, and a number that was deleted is not offered again"
   setup_test_env "$test_name"
-  local ok=0 p="$TEST_HOME/proj" f lang bin
+  local ok=0 p="$TEST_HOME/proj" f lang bin item
   make_project "$p"
   f="$p/docs/NEXT_STEPS.md"
 
@@ -719,6 +719,21 @@ EOF
   if ! printf '%s\n' "$DOC_OUT" | grep -x 'next_steps_no_id: L22' >/dev/null; then
     echo "  FAIL: an item without a title should be listed by its line only"; ok=1
   fi
+
+  # The title is what the item starts with; bold text further on is not one. The
+  # command puts the number into the title, or in front of the text without one.
+  printf '%s\n' '## Open items' '' '- **a title**: x' '- [ ] **in a box**: x' '- ~~**struck**~~' \
+    '- text with **bold** in it' '- [ ] text in a box, **bold**' '* a star, **bold**' > "$f"
+  run_doc --project "$p"
+  for item in 'L3 **a title**' 'L4 **in a box**' 'L5 **struck**' 'L6' 'L7' 'L8'; do
+    if ! printf '%s\n' "$DOC_OUT" | grep -Fx "next_steps_no_id: $item" >/dev/null; then
+      echo "  FAIL: expected the line: next_steps_no_id: $item"; ok=1
+    fi
+  done
+  printf '%s\n' '## Open items' '' '- **N1. a title**: x' '- **N2.** text with **bold** in it' \
+    '- [ ] **N3.** text in a box' '* **N4.** a star' > "$f"
+  run_doc --project "$p"
+  has "next_steps_ids=4 numbered, 0 without a number, 0 used twice; next N5 " || ok=1
 
   # The highest item is committed, deleted, and the deletion is committed too.
   git -C "$p" init -q
