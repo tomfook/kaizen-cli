@@ -899,7 +899,7 @@ test_incomplete() {
   # The checker is not next to the script: no direction runs, and it does not look like a clean run.
   make_repo
   mkdir -p "$TEST_HOME/alone"
-  cp "$REF_GREP" "$TEST_HOME/alone/kaizen-ref-grep.py"
+  cp "$REF_GREP" "$KAIZEN_CLI_DIR/framework/bin/kaizen-git-state.sh" "$TEST_HOME/alone/"
   swap_line "$P/docs/GUIDE.md" "## Old name" "## New name" || ok=1
   RG_RC=0
   RG_OUT=$(python3 "$TEST_HOME/alone/kaizen-ref-grep.py" --project "$P" 2>/dev/null) || RG_RC=$?

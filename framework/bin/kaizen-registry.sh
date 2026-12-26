@@ -102,6 +102,10 @@
 #   the last copy is not known. `source_lost=projects/details/<id>.md` names one.
 #   A mirror of another project that cannot be read is a warning of sync-index,
 #   and its row is carried over.
+#   A .git of the registry that git does not open is an error too (sync,
+#   register, sync-index, status): what is uncommitted cannot be told, a mirror
+#   could be written over that no commit holds, and nothing could be committed.
+#   It is not "not a git repository" (kaizen-git-state.sh tells the two apart).
 #
 # Frontmatter: a restricted reader, not a YAML parser. It reads the scalar
 # keys id, name, status, created, updated, registry and the list `keywords`
@@ -657,19 +661,28 @@ registry_warnings() {
   done
 }
 
-# uncommitted <registry_dir> <pathspec>... — `git status --short` lines, or nothing without git.
-uncommitted() {
-  local reg="$1"
-  shift
+# require_git <exit code> — sets IN_GIT (yes | no: is REG in a git work tree?),
+# or closes the block when that cannot be told. Call it before anything is written.
+IN_GIT="no"
+require_git() {
+  local why rc=0
+  IN_GIT="no"
   command -v git >/dev/null 2>&1 || return 0
-  git -C "$reg" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
-  git -C "$reg" status --short --untracked-files=all -- "$@" 2>/dev/null || true
+  why="$(bash "$SCRIPT_DIR/kaizen-git-state.sh" "$REG" 2>&1)" || rc=$?
+  case "$rc" in
+    0) IN_GIT="yes" ;;
+    1) ;;
+    *)
+      echo "error=what is uncommitted in the registry cannot be told, and nothing could be committed: ${why:-kaizen-git-state.sh exited $rc}"
+      close_block error "$1" ;;
+  esac
 }
 
-# registry_in_git — is the registry ($REG) inside a git work tree?
-registry_in_git() {
-  command -v git >/dev/null 2>&1 || return 1
-  git -C "$REG" rev-parse --is-inside-work-tree >/dev/null 2>&1
+# uncommitted <pathspec>... — `git status --short` lines of the registry, or
+# nothing without git. Returns 1 when git failed: that is not "nothing".
+uncommitted() {
+  [ "$IN_GIT" = "yes" ] || return 0
+  git -C "$REG" status --short --untracked-files=all -- "$@" 2>/dev/null
 }
 
 # only_in_mirror <project file> <mirror> — would copying the project file over
@@ -681,7 +694,7 @@ only_in_mirror() {
   local src="$1" dst="$2" pending blob
   [ -f "$src" ] && [ -f "$dst" ] || return 1
   if cmp -s "$src" "$dst"; then return 1; fi
-  registry_in_git || return 1
+  [ "$IN_GIT" = "yes" ] || return 1
   if pending="$(git -C "$REG" --literal-pathspecs status --porcelain --ignored --untracked-files=all -- "$dst" 2>/dev/null)"; then
     [ -n "$pending" ] || return 1
   fi
@@ -783,6 +796,8 @@ do_register() {
     close_block skipped 0
   fi
 
+  require_git 1
+
   # What the user has to decide, all of it before the first write.
   local stop=0
   if [ "$existing_only" -eq 1 ] && [ ! -f "$details_dst" ]; then
@@ -861,6 +876,7 @@ do_sync_index() {
   open_block sync-index
   [ -n "$REG" ] || no_registry 1 "$reg_arg"
   require_sight 1 "${PLACES[@]}"
+  require_git 1
 
   WORK="$(mktemp -d)" || fail "cannot create a temporary directory"
   if ! build_index "$REG" "$drop"; then
@@ -890,7 +906,8 @@ do_sync_index() {
   cat "$WORK/report"
   registry_warnings "$REG"
   local wip
-  wip="$(uncommitted "$REG" projects/details)"
+  wip="$(uncommitted projects/details)" ||
+    echo "warning: git status failed in the registry — whether a mirror is uncommitted was not judged"
   if [ -n "$wip" ]; then
     echo "uncommitted_details=$(printf '%s\n' "$wip" | wc -l | tr -d ' ')"
     print_list "uncommitted" "$wip"
@@ -931,7 +948,7 @@ do_sync() {
   if ! out="$(bash "$self" sync-index "$REG" --dry-run 2>&1)"; then
     printf '%s\n\n' "$out"
     open_block sync
-    fail "projects/INDEX.md cannot be rebuilt (see error= above); nothing was written"
+    fail "projects/INDEX.md cannot be rebuilt, or the registry cannot be judged (see error= above); nothing was written"
   fi
 
   local args
@@ -1043,6 +1060,8 @@ do_status() {
     close_block ok 0
   fi
 
+  require_git 3
+
   local stale=0
   if [ ! -f "$details_dst" ]; then
     echo "details=missing"; drift=1
@@ -1087,7 +1106,11 @@ do_status() {
   fi
 
   local wip
-  wip="$(uncommitted "$REG" projects/INDEX.md "projects/details/$id.md" "projects/learnings/$id.md")"
+  if ! wip="$(uncommitted projects/INDEX.md "projects/details/$id.md" "projects/learnings/$id.md")"; then
+    echo "uncommitted=unknown"
+    echo "error=git status failed in the registry: whether the mirrors are committed cannot be told"
+    close_block error 3
+  fi
   if [ -n "$wip" ]; then
     echo "uncommitted=$(printf '%s\n' "$wip" | wc -l | tr -d ' ')"
     print_list "uncommitted" "$wip"
@@ -1099,7 +1122,7 @@ do_status() {
   if [ "$drift" -eq 1 ]; then
     if only_in_mirror "$summary" "$details_dst" || only_in_mirror "$learnings" "$learnings_dst"; then
       echo "note=a mirror has uncommitted text that the project file and its history do not have: a sync stops there and asks, instead of erasing it"
-    elif [ "$stale" -eq 1 ] && ! registry_in_git; then
+    elif [ "$stale" -eq 1 ] && [ "$IN_GIT" = "no" ]; then
       echo "note=before syncing, diff the project file against its mirror: text that exists only in the mirror was written there directly, and is lost when the project file is copied over it (the knowledge directory is not a git repository, so this cannot be checked)"
     fi
     echo "fix=kaizen-registry.sh sync (copies the project's files, rebuilds INDEX.md, commits the registry files of this project; stops before writing when the user has to be asked)"

@@ -632,7 +632,7 @@ EOF
   done
 
   # The reader is missing: that is not "no entry".
-  cp "$KAIZEN_CHECK" "$KAIZEN_CLI_DIR/framework/bin/kaizen-check-refs.py" "$bin/"
+  cp "$KAIZEN_CHECK" "$KAIZEN_CLI_DIR/framework/bin/kaizen-check-refs.py" "$KAIZEN_CLI_DIR/framework/bin/kaizen-git-state.sh" "$bin/"
   rc=0; out=$(KAIZEN_KNOWLEDGE_DIR="$kn" bash "$bin/$(basename "$KAIZEN_CHECK")" 2>&1) || rc=$?
   [ "$rc" -eq 2 ] || { echo "  FAIL: headings not read: exit $rc, expected 2"; ok=1; }
   for title in "### Changes since the last audit" "### Growth of files over 60KB"; do

@@ -470,11 +470,17 @@ fi
 
 # --- [S] uncommitted changes of the knowledge repository ---
 
+git_rc=0
+if [ -n "$KNOWLEDGE_ROOT" ]; then
+  git_why="$(bash "$(dirname "${BASH_SOURCE[0]}")/kaizen-git-state.sh" "$KNOWLEDGE_ROOT" 2>&1)" || git_rc=$?
+fi
 if [ -z "$KNOWLEDGE_ROOT" ]; then
   echo "[S] not checked: the knowledge directory was not scanned"
 elif ! command -v git >/dev/null 2>&1; then
   echo "[S] not checked: git not found"
-elif ! git -C "$KNOWLEDGE_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+elif [ "$git_rc" -gt 1 ]; then
+  echo "[S] not checked: the repository of the knowledge directory cannot be read: ${git_why:-kaizen-git-state.sh exited $git_rc}"
+elif [ "$git_rc" -eq 1 ]; then
   echo "[S] not checked: the knowledge directory is not a git repository"
 elif ! git -C "$KNOWLEDGE_ROOT" -c core.quotePath=false -c status.relativePaths=true \
        status --short --untracked-files=all -- . ':(exclude)projects' > "$TMP/status" 2>/dev/null; then

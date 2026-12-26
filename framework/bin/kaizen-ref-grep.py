@@ -135,8 +135,8 @@ Exit codes:
   0 = every direction ran and found nothing
   1 = at least one direction has lines to read
   2 = incomplete: a file could not be read, a git command or
-      kaizen-check-refs.py failed, the memory directory does not exist or
-      could not be listed in full
+      kaizen-check-refs.py failed, a .git is there that git does not open, the
+      memory directory does not exist or could not be listed in full
       (hits found so far are printed; "none" is a lower bound)
   3 = nothing was judged: bad arguments (stderr only), not a git work tree
       or no git command (status=skipped), --base cannot be resolved
@@ -164,6 +164,7 @@ for _name in ('stdout', 'stderr'):
 HERE = Path(__file__).resolve().parent
 CHECK_REFS = HERE / 'kaizen-check-refs.py'
 SEARCH = HERE / 'kaizen-search-knowledge.sh'
+GIT_STATE = HERE / 'kaizen-git-state.sh'
 TAG = 'kaizen-ref-grep'
 RULES = '.claude/skills/kaizen-update-docs/REF_CHECK.md § 参照チェックの読み方'
 CLIP = 200
@@ -226,6 +227,18 @@ class Git:
                 self.failures.append("git %s -> %s" % (' '.join(args), err[-1] if err else 'exit %d' % r.returncode))
             return None
         return r.stdout.decode('utf-8', 'replace')
+
+    def unreadable(self):
+        """Why the repository cannot be read; None when there is none, or git answers.
+        git says "not a git repository" for both, so kaizen-git-state.sh is asked."""
+        try:
+            r = subprocess.run(['bash', str(GIT_STATE), str(self.root)],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        except OSError as e:
+            return str(e)
+        if r.returncode in (0, 1):
+            return None
+        return r.stdout.decode('utf-8', 'replace').strip() or 'exit %d' % r.returncode
 
     def has(self, rev, term):
         """True / False: the fixed string is / is not in the tree of rev. None: unknown."""
@@ -449,6 +462,11 @@ class Run:
     # -- setup ---------------------------------------------------------------
     def prepare(self):
         opt = self.opt
+        why = self.git.unreadable()
+        if why:
+            raise Stop(2, ["[%s]" % TAG, "project=%s" % self.root,
+                           "error=the repository of the project cannot be read, so nothing was judged: %s" % why,
+                           "status=incomplete"])
         inside = self.git.run('rev-parse', '--is-inside-work-tree', soft=True)
         if inside is None or inside.strip() != 'true':
             raise Stop(3, ["[%s]" % TAG, "project=%s" % self.root,

@@ -752,7 +752,7 @@ test_entry_count_not_counted() {
   # mirrored and a warning says the entries were not counted.
   local bin="$TEST_HOME/cli/framework/bin"
   mkdir -p "$bin"
-  cp "$REGISTRY" "$bin/"
+  cp "$REGISTRY" "$KAIZEN_CLI_DIR/framework/bin/kaizen-git-state.sh" "$bin/"
   REG_RC=0
   REG_OUT=$(bash "$bin/kaizen-registry.sh" register "$R" "$P" 2>&1) || REG_RC=$?
   assert_rc 0 || ok=1

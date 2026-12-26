@@ -63,7 +63,7 @@ make_fixture() {
            "$CLI/framework/.claude/skills/kaizen-demo" \
            "$CLI/framework/.claude/commands" \
            "$CLI/framework/.claude/agents"
-  cp "$BIN/kaizen-search-knowledge.sh" "$BIN/kaizen-extract-section.sh" "$CLI/framework/bin/"
+  cp "$BIN/kaizen-search-knowledge.sh" "$BIN/kaizen-extract-section.sh" "$BIN/kaizen-git-state.sh" "$CLI/framework/bin/"
   printf '## Rule\nfoo in skill\n' > "$CLI/framework/.claude/skills/kaizen-demo/SKILL.md"
   printf 'no match here\n' > "$CLI/framework/.claude/commands/kaizen-x.md"
   printf '## Agent\nS3 Connector\n' > "$CLI/framework/.claude/agents/kaizen-a.md"

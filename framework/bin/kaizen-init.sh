@@ -5,7 +5,8 @@
 # Usage: bash kaizen-init.sh <subcommand>
 # Subcommands:
 #   verify                        — Validate environment and list registries
-#                                   Output includes knowledge_git=yes|no (git status of knowledge dir)
+#                                   Output includes knowledge_git=yes|no|unknown (git status of knowledge dir;
+#                                   unknown: a .git is there that git does not open, see knowledge_git_reason=)
 #                                   and initialized=yes|no (is $PWD a project that is already set up)
 #   list-registries               — List registry names (one per line)
 #   validate-registry-name <name> — Validate a registry name
@@ -29,7 +30,7 @@
 #             2=usage error, 3=cannot determine
 # Exit codes (check-ignore): 0=clean, 1=drift (a line is missing, or a link is already
 #             tracked), 2=usage error, 3=cannot determine (no git, project dir missing,
-#             a directory of links cannot be read)
+#             a directory of links cannot be read, a .git that git does not open)
 # Exit codes (add-ignore):  0=no line is missing after the run, 1=could not be written or
 #             a link is still not ignored, 2=usage error, 3=cannot determine
 
@@ -108,9 +109,7 @@ do_verify() {
   # 4. Check git status of knowledge directory
   local knowledge_git="no"
   if [ "$status" = "ok" ]; then
-    if git -C "$knowledge_dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-      knowledge_git="yes"
-    fi
+    knowledge_git="$(git_state "$knowledge_dir")"
   fi
 
   # 5. Check template directory
@@ -137,7 +136,8 @@ do_verify() {
     echo "kaizen_cli_dir=$KAIZEN_CLI_DIR"
     echo "knowledge_dir=$knowledge_dir"
     echo "registries=$registries"
-    echo "knowledge_git=$knowledge_git"
+    echo "knowledge_git=${knowledge_git%% *}"
+    [ "${knowledge_git%% *}" != "unknown" ] || echo "knowledge_git_reason=${knowledge_git#* }"
     echo "template_dir=$template_dir"
     echo "initialized=$initialized"
   else
@@ -149,6 +149,18 @@ do_verify() {
     return 1
   fi
   return 0
+}
+
+# git_state <dir> — yes | no: is it in a git work tree? `unknown` and the reason
+# (after a space) when a .git is there that git does not open.
+git_state() {
+  local why rc=0
+  why="$(bash "$SCRIPT_DIR/kaizen-git-state.sh" "$1" 2>&1)" || rc=$?
+  case "$rc" in
+    0) echo "yes" ;;
+    1) echo "no" ;;
+    *) echo "unknown ${why:-kaizen-git-state.sh exited $rc}" ;;
+  esac
 }
 
 # --- list-registries subcommand ---
@@ -591,7 +603,7 @@ run_ignore() {
     echo "Usage: kaizen-init.sh $sub [project_dir]" >&2
     return 2
   fi
-  local project_dir="${1:-$PWD}" repo="yes" rc=0 closed
+  local project_dir="${1:-$PWD}" repo rc=0 closed
   if [ ! -d "$project_dir" ]; then
     ignore_error "project directory does not exist: $project_dir"
     return 3
@@ -613,8 +625,12 @@ run_ignore() {
   fi
 
   IGNORE_TMP=""
-  if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" != "true" ]; then
-    repo="no"
+  repo="$(git_state .)"
+  if [ "${repo%% *}" = "unknown" ]; then
+    ignore_error "the project's repository cannot be read, so what git ignores was not judged: ${repo#* }"
+    return 3
+  fi
+  if [ "$repo" = "no" ]; then
     IGNORE_TMP="$(mktemp -d)"
     trap 'rm -rf "$IGNORE_TMP"' EXIT
     git init -q --bare "$IGNORE_TMP" >/dev/null 2>&1 || rc=$?

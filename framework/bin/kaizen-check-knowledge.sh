@@ -201,10 +201,21 @@ archived_n=$(find -H "$SCAN_PATH" \( "${SKIP[@]}" \) -prune -o -type f -name "*.
 
 # Where the dates come from. Decided once for the whole run: a mix (git for
 # some files, footer for others) would put two kinds of date into one column.
+# NO_GIT says why git is not used. A .git that git does not open is not "not a
+# git repository": the dates fall back to the footer line, and the run is
+# incomplete (GIT_WHY).
 USE_GIT=0
-if command -v git >/dev/null 2>&1 \
-   && [ "$(git -C "$KNOWLEDGE_DIR" rev-parse --is-inside-work-tree 2>/dev/null)" = "true" ]; then
-    USE_GIT=1
+NO_GIT="not a git repository"
+GIT_WHY=""
+if command -v git >/dev/null 2>&1; then
+    git_rc=0
+    GIT_WHY="$(bash "$(dirname "${BASH_SOURCE[0]}")/kaizen-git-state.sh" "$KNOWLEDGE_DIR" 2>&1)" || git_rc=$?
+    case "$git_rc" in
+        0) USE_GIT=1; GIT_WHY="" ;;
+        1) GIT_WHY="" ;;
+        *) NO_GIT="git cannot read the repository"
+           GIT_WHY="${GIT_WHY:-kaizen-git-state.sh exited $git_rc}" ;;
+    esac
 fi
 
 # Last-updated date of a file, YYYY-MM-DD; empty when there is none.
@@ -292,7 +303,11 @@ if [ "$LINKS_ONLY" -eq 1 ]; then
 elif [ "$USE_GIT" -eq 1 ]; then
     echo "- **freshness source**: git log (date of the last commit; the footer line is not read)"
 else
-    echo "- **freshness source**: footer line (not a git repository)"
+    echo "- **freshness source**: footer line ($NO_GIT)"
+fi
+if [ -n "$GIT_WHY" ] && [ "$LINKS_ONLY" -eq 0 ]; then
+    echo "- **git not read**: $GIT_WHY"
+    mark_incomplete "dates and changes from git: the repository cannot be read (see \"git not read\" at the top)"
 fi
 if [ "$LIST_RC" -ne 0 ]; then
     echo "- **not listed**: find exited $LIST_RC, so files are missing from the list; every section below covers only the files that were listed"
@@ -621,7 +636,7 @@ if [ -z "$TARGET_SUBDIR" ]; then
     echo "### Changes since the last audit (files added, deleted, renamed)"
     echo ""
     if [ "$USE_GIT" -eq 0 ]; then
-        echo "not run (not a git repository)"
+        echo "not run ($NO_GIT)"
     elif [ -n "$STRUCT_SINCE" ]; then
         echo "- **origin**: ${STRUCT_SINCE} (given by --since)"
         changes_since "$KNOWLEDGE_DIR" "" "$STRUCT_SINCE"
@@ -649,7 +664,7 @@ if [ -z "$TARGET_SUBDIR" ]; then
     echo "### Growth of files over 60KB since the last audit (bytes)"
     echo ""
     if [ "$USE_GIT" -eq 0 ]; then
-        echo "not run (not a git repository)"
+        echo "not run ($NO_GIT)"
     elif [ -z "$ledgers" ]; then
         echo "not run (origin unknown: no \`$LEDGER_REL\`)"
     else
