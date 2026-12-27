@@ -921,7 +921,6 @@ test_doc_size() {
   run_doc --project "$p"
   rc_is 0 || ok=1
   hasnt "doc_large:" "small files are not named" || ok=1
-  hasnt "next_steps_files=" "without the directory there is no line on it" || ok=1
 
   # The same sizes, on both sides of both marks, as the check of knowledge/ reads them.
   mkdir -p "$k/topic"
@@ -961,10 +960,6 @@ test_doc_size() {
   # one below the mark, one in a heading, and a paragraph that is in no item.
   pad="$(awk 'BEGIN { for (i = 0; i < 993; i++) printf "x" }')"
   f="$p/docs/NEXT_STEPS.md"
-  mkdir -p "$p/docs/next_steps"
-  echo h > "$p/docs/next_steps/N5.md"
-  echo h > "$p/docs/next_steps/N8.md"
-  echo x > "$p/docs/next_steps/README.md"
   {
     printf '%s\n' '# N' '' '## Open items' '' "- [ ] **N1. long**: $pad" '  nested' '' '- 観測（2026-12-01, a）: b' '' \
       "- N2. $pad" '- **N3. short**: a' '### N4. heading' '' '- a' "- $pad" '' '## Deferred' '' "- **N5. moved**: $pad" ''
@@ -972,11 +967,7 @@ test_doc_size() {
   cp "$f" "$TEST_HOME/items.md"
   run_doc --project "$p"
   hasnt "next_steps_long:" "the items of a small file are not listed" || ok=1
-  has "next_steps_files=2 file(s) in docs/next_steps/, 1 without an item" || ok=1
-  has "next_steps_file_no_item: docs/next_steps/N8.md" || ok=1
-  hasnt "next_steps_file_no_item: docs/next_steps/N5.md" || ok=1
-  has "; next N9 " "the number of a file is taken" || ok=1
-  rc_is 1 "a file that outlived its item needs a decision" || ok=1
+  rc_is 0 || ok=1
 
   sized_file "$TEST_HOME/fill" 61440
   cat "$TEST_HOME/items.md" "$TEST_HOME/fill" > "$f"
@@ -986,30 +977,14 @@ test_doc_size() {
   has "next_steps_long: L10 $(sed -n '10p' "$f" | wc -c | tr -d ' ') byte(s) N2" || ok=1
   hasnt "**N3. short**" "a short item is not listed" || ok=1
   has "next_steps_long: L12-L15 " "an item in a heading runs to the next heading" || ok=1
-  has "next_steps_long: L19 $(sed -n '19p' "$f" | wc -c | tr -d ' ') byte(s) (docs/next_steps/N5.md is there) **N5. moved**" \
+  has "next_steps_long: L19 $(sed -n '19p' "$f" | wc -c | tr -d ' ') byte(s) **N5. moved**" \
     "the paragraph below is not in the item" || ok=1
 
-  # Without docs/NEXT_STEPS.md every file is left over, and nothing goes to the error output.
+  # Without docs/NEXT_STEPS.md there is nothing to measure, and no error.
   rm "$f"
   run_doc --project "$p"
-  has "next_steps_files=2 file(s) in docs/next_steps/, 2 without an item" || ok=1
+  hasnt "next_steps_long:" || ok=1
   hasnt "No such file" || ok=1
-
-  # Unreadable is not zero.
-  if [ "$(id -u)" -ne 0 ]; then
-    chmod 000 "$p/docs/next_steps"
-    run_doc --project "$p"
-    chmod 755 "$p/docs/next_steps"
-    rc_is 3 || ok=1
-    has "next_steps_files=not-counted (docs/next_steps/ could not be listed)" || ok=1
-    cp "$TEST_HOME/items.md" "$f"
-    chmod 000 "$f"
-    run_doc --project "$p"
-    chmod 644 "$f"
-    rc_is 3 || ok=1
-    has "next_steps_files=not-counted (docs/NEXT_STEPS.md could not be read)" || ok=1
-    hasnt "next_steps_file_no_item:" "an item that could not be read is not a missing one" || ok=1
-  fi
 
   teardown_test_env
   record_result "$test_name" "$ok"
@@ -1057,8 +1032,6 @@ EOF
     > "$p/docs/NEXT_STEPS.md"
   printf '%s\n' '## Open items' '- **N1. a**' '- **N1. b**' '- **c**' >> "$p/docs/NEXT_STEPS.md"
   printf '%s\n' "- **N2. d** $(awk 'BEGIN { for (i = 0; i < 61440; i++) printf "x" }')" >> "$p/docs/NEXT_STEPS.md"
-  mkdir -p "$p/docs/next_steps"
-  echo x > "$p/docs/next_steps/N9.md"
   mkdir -p "$p/docs/decisions"
   printf '# D1. a\n\n> **D2 で置き換え**（2026-12-01）\n' > "$p/docs/decisions/D1.md"
   echo x > "$p/docs/decisions/README.md"
@@ -1075,7 +1048,7 @@ EOF
              "memory=" "memory:" "memory_unindexed:" "memory_missing:" "memory_unresolved:" "memory_refs=" \
              "memory=not-given" "memory=no-dir" "next_steps=" "next_steps_fold:" \
              "next_steps_ids=" "next_steps_no_id:" "next_steps_twice:" \
-             "doc_large:" "next_steps_long:" "next_steps_files=" "next_steps_file_no_item:" \
+             "doc_large:" "next_steps_long:" \
              "decisions=" "decisions_other=" "decision_no_original:" "decision_replaced:" \
              "entries=" "bloat=" "new_entries=" "new_entry:" "scope=" "record=" "status="; do
     assert_output_contains "$all" "$key" "the scripts should print a line with '$key'" || ok=1
@@ -1113,7 +1086,7 @@ test_command_evidence() {
     "a subdirectory that turns out to matter in Step 2 is read then" || ok=1
   assert_output_contains "$step1" '`git diff` だけで決めない' \
     "an ignored subdirectory never shows in git diff" || ok=1
-  assert_output_contains "$step1" '`docs/decisions/` と `docs/next_steps/` は、ディレクトリではなくファイルで決める（1 件 1 ファイルで、増えていくため）: 前者は、更新候補に関わる決定の原本だけを、' \
+  assert_output_contains "$step1" '`docs/decisions/` だけは、ディレクトリではなくファイルで決める: 更新候補に関わる決定の原本だけを読む' \
     "one decision does not pull in every original" || ok=1
   assert_output_contains "$step1" '| `doc:` / `docs=` / `read_all=` | 下の 1〜2 で全文を読む範囲と、その量。Step 3 の「読んだ範囲」の分母 |' \
     "the table says what read_all= is the denominator of" || ok=1

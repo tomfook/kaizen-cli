@@ -48,10 +48,6 @@
 #                             And, only when the file is over 60KB, the numbered
 #                             items of ITEM_LONG bytes or more: the size of the
 #                             file does not say which items hold it.
-#   - docs/next_steps/        the history of one item each, N<number>.md, moved
-#                             out of docs/NEXT_STEPS.md. An item goes away when
-#                             it is done, and its file has to go with it: a file
-#                             whose item is not there is listed.
 #   - docs/decisions/         one file per decision, D<number>.md: the next free
 #                             number (the files, the numbers the summary names,
 #                             and the git history of the directory, because a
@@ -84,10 +80,7 @@
 #   next_steps_ids=<n> numbered, <m> without a number, <d> used twice; next N<x> (<what was looked at>)
 #   next_steps_no_id: L<line> [**<title>**]   (the title only when the item starts with it)
 #   next_steps_twice: N<x> L<line> L<line>
-#   next_steps_long: L<first>[-L<last>] <b> byte(s) [(docs/next_steps/N<x>.md is there)] <**N<x>. title** | N<x>>
-#   next_steps_files=<n> file(s) in docs/next_steps/, <m> without an item | not-counted (<why>)
-#                                 (no line: there is no such directory)
-#   next_steps_file_no_item: docs/next_steps/N<x>.md
+#   next_steps_long: L<first>[-L<last>] <b> byte(s) <**N<x>. title** | N<x>>
 #   decisions=<n> original(s), <k> in the summary; next D<x> (<what was looked at>)
 #   decisions=<n> original(s), summary not read; next D<x> (<what was looked at>)
 #   decisions=not-counted (<why>)
@@ -162,8 +155,8 @@ DOC_CONSIDER_BYTES=61440
 DOC_MUST_BYTES=102400
 
 # From this many bytes, an item of a docs/NEXT_STEPS.md over DOC_CONSIDER_BYTES is
-# listed for moving its history out. The line that stays in its place is about
-# 500 bytes, so moving a shorter item saves less than half of it.
+# listed for shortening. The summary that takes its place is about 500 bytes, so
+# shortening a shorter item saves less than half of it.
 ITEM_LONG=1000
 
 usage() {
@@ -458,33 +451,11 @@ used_before() {
             END { print max + 0 }'
 }
 
-# The files that hold the history of an item: their numbers, separated by spaces.
-ITEM_DIR="docs/next_steps"
-ITEM_FILES=""
-ITEM_DIR_SAYS=""
-if [ -d "$ITEM_DIR" ] && ! can_list "$ITEM_DIR"; then
-    # The docs/ part above has the unread: line.
-    ITEM_DIR_SAYS="next_steps_files=not-counted ($ITEM_DIR/ could not be listed)"
-    INCOMPLETE=1
-elif [ -d "$ITEM_DIR" ]; then
-    for f in "$ITEM_DIR"/N*.md; do
-        [ -e "$f" ] || [ -L "$f" ] || continue
-        id="${f##*/N}"
-        id="${id%.md}"
-        case "$id" in ''|0*|*[!0-9]*) continue ;; esac
-        ITEM_FILES="${ITEM_FILES:+$ITEM_FILES }$id"
-    done
-    ITEM_DIR_SAYS="counted"
-fi
-
 if [ "$NEXT_STEPS_READ" -eq 0 ]; then
     echo "next_steps_ids=not-counted (the file could not be read)"
-    [ "$ITEM_DIR_SAYS" = counted ] && ITEM_DIR_SAYS="next_steps_files=not-counted ($NEXT_STEPS could not be read)"
-    [ -n "$ITEM_DIR_SAYS" ] && echo "$ITEM_DIR_SAYS"
 else
     ids="$(
-        { [ ! -f "$NEXT_STEPS" ] || cat "$NEXT_STEPS"; } | awk -v letter=N -v long="$LONG_FROM" \
-            -v dir="$ITEM_DIR" -v names="$ITEM_FILES" -v counted="$ITEM_DIR_SAYS" "$ITEM_ID$OBSERVATION"'
+        { [ ! -f "$NEXT_STEPS" ] || cat "$NEXT_STEPS"; } | awk -v letter=N -v long="$LONG_FROM" "$ITEM_ID$OBSERVATION"'
             # An item runs to the line before the next bullet in the first column
             # that is not an observation, or the next heading; for an item in a
             # heading, to the next heading. A paragraph after a blank line is not in
@@ -495,11 +466,9 @@ else
                 while (e > first && blank[e]) e--
                 for (i = first; i <= e; i++) b += size[i]
                 if (long && b >= long)
-                    list = list "next_steps_long: L" first (e > first ? "-L" e : "") " " b " byte(s)" \
-                        (now in file ? " (" dir "/N" now ".md is there)" : "") name "\n"
+                    list = list "next_steps_long: L" first (e > first ? "-L" e : "") " " b " byte(s)" name "\n"
                 first = 0
             }
-            BEGIN { nfiles = split(names, f, " "); for (i = 1; i <= nfiles; i++) { file[f[i]] = 1; if (f[i] + 0 > max) max = f[i] + 0 } }
             { size[NR] = length($0) + 1; blank[NR] = ($0 ~ /^[ \t\r]*$/) }'"$NOT_TEXT"'
             /^## / { body = 1 }
             /^#+ / { inside = 0; close_item() }
@@ -509,7 +478,7 @@ else
                 id = item_id($0)
                 if (id != "") {
                     close_item()
-                    first = NR; now = id; name = " N" id
+                    first = NR; name = " N" id
                     if (match($0, /[*][*][^*]+[*][*]/) && index(substr($0, RSTART, RLENGTH), "N" id "."))
                         name = " " substr($0, RSTART, RLENGTH)
                     n++
@@ -533,17 +502,13 @@ else
             END {
                 at_end = 1; close_item()
                 for (i = 1; i <= k; i++) if (seen[order[i]] > 1) { d++; twice = twice "next_steps_twice: N" order[i] lines[order[i]] "\n" }
-                for (i = 1; i <= nfiles; i++) if (!((f[i] + 0) in lines)) { o++; orphan = orphan "next_steps_file_no_item: " dir "/N" f[i] ".md\n" }
-                if (counted == "counted") says = "next_steps_files=" nfiles " file(s) in " dir "/, " (o + 0) " without an item\n"
-                else if (counted != "") says = counted "\n"
-                printf "%d %d %d %d\n%s%s%s%s%s", n, m, d, max, none, twice, list, says, orphan
+                printf "%d %d %d %d\n%s%s%s", n, m, d, max, none, twice, list
             }' 2>/dev/null)"
     read -r IDS_N IDS_M IDS_D IDS_MAX <<<"$ids"
     look_back used_before "$NEXT_STEPS" "the file" "its" "a deleted number"
     [ "$USED" -gt "$IDS_MAX" ] && IDS_MAX="$USED"
     echo "next_steps_ids=$IDS_N numbered, $IDS_M without a number, $IDS_D used twice; next N$((IDS_MAX + 1)) ($BASIS)"
     printf '%s\n' "$ids" | sed 1d
-    case "$ids" in *next_steps_file_no_item:*) ATTENTION=1 ;; esac
     if [ "$IDS_D" -gt 0 ]; then
         ATTENTION=1
         add_note "a number in $NEXT_STEPS names two items, so a reference to it does not say which one is meant — the later item takes the next free number"

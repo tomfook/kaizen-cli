@@ -1,6 +1,6 @@
 #!/bin/bash
 # Tests for the way /kaizen-update-docs splits a file under docs/ that has grown
-# too large, and moves the history of an item out of docs/NEXT_STEPS.md.
+# too large, and shortens the long items of docs/NEXT_STEPS.md in place.
 # Usage: bash tests/test_docs_split.sh
 #
 # The two sections of CASES.md give the commands. They are copied from the text
@@ -16,7 +16,7 @@ SKILL="$SKILL_DIR/SKILL.md"
 CASES="$SKILL_DIR/CASES.md"
 CASES_REF='.claude/skills/kaizen-update-docs/CASES.md'
 SPLIT='docs/ の大きいファイルを分ける'
-MOVE='項目の経緯を別ファイルに置く'
+SHORTEN='長い項目をその場で縮める'
 
 # --- Helpers ---
 
@@ -46,11 +46,6 @@ lost() {
   in_project "$cmd"
 }
 
-# command_of <pattern> — the first command in a code span of the section on moving an
-# item. sed reads to the end: a reader that stops early (grep -m 1) ends the pipe
-# with SIGPIPE, now and then.
-command_of() { section "$CASES" "$MOVE" | tr '`' '\n' | grep -- "$1" | sed -n 1p; }
-
 # make_project — a docs/NEXT_STEPS.md with a long item on four lines; sets P
 make_project() {
   P="$TEST_HOME/proj"
@@ -64,78 +59,45 @@ make_project() {
   git -C "$P" commit -qm "one"
 }
 
-# move_item — the commands of the section, for the item on L6-L9
-move_item() { in_project "$(fenced "$MOVE" bash 1 | sed 's/21,24p/6,9p/')"; }
-
-# --- Test 1: moving an item, adding to it, and deleting it ---
-test_move_item() {
-  local test_name="docs split: the history of an item moves verbatim, is not overwritten, and can be read after the item is gone"
+# --- Test 1: shortening an item in place ---
+test_shorten_item() {
+  local test_name="docs split: a shortened item stays one numbered item, and its full text is read from the commit it names"
   setup_test_env "$test_name"
-  local ok=0 line f cmd sha
+  local ok=0 line sha check full
   make_project
-  f="$P/docs/next_steps/N12.md"
+  echo x > "$P/other" && git -C "$P" add other && git -C "$P" commit -qm "another file"
+
+  # Is the text of now in the commit? Both answers, with the commands of the section.
+  in_project "$(fenced "$SHORTEN" bash 1 | sed -n 1p)"
+  sha="$OUT"
+  [ "$(git -C "$P" log -1 --format=%s "$sha")" = "one" ] || { echo "  FAIL: the commit should be the last one of the file: $sha"; ok=1; }
+  check="$(fenced "$SHORTEN" bash 1 | sed -n 2p | sed "s/<1 行目が返したコミット>/$sha/")"
+  in_project "set -o pipefail; $check"
+  if [ "$RC" -ne 0 ] || [ -n "$OUT" ]; then echo "  FAIL: the committed text should compare equal: $OUT"; ok=1; fi
   cp "$P/docs/NEXT_STEPS.md" "$TEST_HOME/before.md"
+  echo '- **N14. 未コミット**: d' >> "$P/docs/NEXT_STEPS.md"
+  in_project "$check"
+  [ "$RC" -ne 0 ] || { echo "  FAIL: a change that is not committed should show"; ok=1; }
 
-  move_item
-  [ "$RC" -eq 0 ] || { echo "  FAIL: the command of the section failed: $OUT"; ok=1; }
-  [ "$(sed 1,2d "$f")" = "$(sed -n '6,9p' "$TEST_HOME/before.md")" ] || { echo "  FAIL: the text should be moved byte for byte"; ok=1; }
-  [ "$(sed -n 1p "$f")" = "# N12" ] || { echo "  FAIL: the file should start with the number"; ok=1; }
-
-  # The summary line in the form of the section is read as the same item.
-  line="$(fenced "$MOVE" markdown 1)"
-  has_in "$line" '経緯: `docs/next_steps/N12.md`' || ok=1
+  # The summary in the form of the section is read as the same item, with nothing to fold.
+  line="$(fenced "$SHORTEN" markdown 1 | sed "s/<コミット>/$sha/")"
+  has_in "$line" "全文: \`git show $sha:./docs/NEXT_STEPS.md\`" || ok=1
   awk -v line="$line" 'NR == 6 { print line } NR < 6 || NR > 9' "$TEST_HOME/before.md" > "$P/docs/NEXT_STEPS.md"
+  git -C "$P" commit -qm "shorten" -- docs/NEXT_STEPS.md
   OUT="$(inventory)"
   has_in "$OUT" "next_steps_ids=3 numbered, 0 without a number, 0 used twice; next N14 " || ok=1
-  has_in "$OUT" "next_steps=0 unfolded observation(s)" "observations in the file of the item are not up for folding" || ok=1
-  has_in "$OUT" "next_steps_files=1 file(s) in docs/next_steps/, 0 without an item" || ok=1
-  hasnt_in "$OUT" "next_steps_file_no_item:" || ok=1
+  has_in "$OUT" "next_steps=0 unfolded observation(s)" || ok=1
 
-  # Nothing was lost, and the check sees it when something is.
-  lost NEXT_STEPS.md next_steps
-  if [ "$RC" -ne 0 ] || [ -n "$(printf '%s' "$OUT" | tr -d '\n')" ]; then echo "  FAIL: no line was lost, got: $OUT"; ok=1; fi
-  sed '/続き/d' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
-  lost NEXT_STEPS.md next_steps
-  has_in "$OUT" "  続き" "a line that is in neither file is printed" || ok=1
-  hasnt_in "$OUT" "N13" || ok=1
+  # The full text, after the item was shortened; N12 only, not N112 or a mention of it.
+  full="$(fenced "$SHORTEN" bash 2 | sed "s/<コミット>/$sha/")"
+  in_project "$full"
+  [ "$OUT" = "$(sed -n 6p "$TEST_HOME/before.md")" ] || { echo "  FAIL: the item should come back as it was: $OUT"; ok=1; }
 
-  # An observation that was added later survives a second run of the command.
-  rm "$f" && cp "$P/docs/NEXT_STEPS.md" "$TEST_HOME/now.md" && cp "$TEST_HOME/before.md" "$P/docs/NEXT_STEPS.md"
-  move_item
-  cp "$TEST_HOME/now.md" "$P/docs/NEXT_STEPS.md"
-  echo '- 観測（2026-12-03, #3, Opus 5.6）: c' >> "$f"
-  move_item
-  assert_file_contains "$f" "#3, Opus 5.6" || ok=1
-
-  # Before the item is deleted: is everything committed?
-  cmd="$(command_of '^git status --short docs/next_steps')"
-  in_project "$cmd"
-  [ -n "$OUT" ] || { echo "  FAIL: a file that is not committed should show"; ok=1; }
-  git -C "$P" add docs && git -C "$P" commit -qm "move"
-  in_project "$cmd"
-  [ -z "$OUT" ] || { echo "  FAIL: a committed file should print nothing: $OUT"; ok=1; }
-
-  # The item goes and its file stays: the inventory says so. Then both are gone,
-  # and the history gives the full text back.
-  sed '/N12\./d' "$TEST_HOME/now.md" > "$P/docs/NEXT_STEPS.md"
-  OUT="$(inventory)"
-  has_in "$OUT" "next_steps_file_no_item: docs/next_steps/N12.md" || ok=1
-  git -C "$P" commit -qm "drop the item" -- docs/NEXT_STEPS.md
-  cmd="$(command_of "^git log .*-S'N12.' -- docs/NEXT_STEPS.md")"
-  in_project "$cmd"
-  has_in "$(printf '%s\n' "$OUT" | sed -n 1p)" "drop the item" "the first line is the commit that deleted the item" || ok=1
-  git -C "$P" rm -q docs/next_steps/N12.md && git -C "$P" commit -qm "drop the file"
-  echo x > "$P/other" && git -C "$P" add other && git -C "$P" commit -qm "later"
-  cmd="$(command_of '^git log .*-- docs/next_steps/N12.md')"
-  in_project "$cmd"
-  has_in "$(printf '%s\n' "$OUT" | sed -n 1p)" "drop the file" || ok=1
-  sha="${OUT%% *}"
-  cmd="$(command_of '^git show <1 行目のコミット>^:./docs/next_steps/N12.md')"
-  in_project "${cmd/<1 行目のコミット>/$sha}"
-  has_in "$OUT" "#3, Opus 5.6" || ok=1
-  OUT="$(inventory)"
-  has_in "$OUT" "; next N14 " "the number of a deleted item is not offered again" || ok=1
-  hasnt_in "$OUT" "next_steps_file_no_item:" || ok=1
+  # Not tracked by git: no commit is named, so there is nothing to point at.
+  git -C "$P" rm -q --cached docs/NEXT_STEPS.md && git -C "$P" commit -qm "untrack"
+  mv "$P/docs/NEXT_STEPS.md" "$P/docs/NEW.md"
+  in_project "$(fenced "$SHORTEN" bash 1 | sed -n 1p | sed 's/NEXT_STEPS/NEW/')"
+  [ -z "$OUT" ] || { echo "  FAIL: an untracked file should name no commit: $OUT"; ok=1; }
 
   teardown_test_env
   record_result "$test_name" "$ok"
@@ -178,10 +140,10 @@ test_lost_lines() {
 test_text() {
   local test_name="docs split: the text says when to split, where to, and that size is no reason to delete"
   setup_test_env "$test_name"
-  local ok=0 split move step1 step2 step3 step4 table d="$KAIZEN_CLI_DIR/docs" t="$KAIZEN_CLI_DIR/framework/templates" l
+  local ok=0 split shorten step1 step2 step3 step4 table d="$KAIZEN_CLI_DIR/docs" t="$KAIZEN_CLI_DIR/framework/templates" l
   local suggest="$KAIZEN_CLI_DIR/framework/.claude/commands/kaizen-suggest-next.md"
   split="$(section "$CASES" "$SPLIT")"
-  move="$(section "$CASES" "$MOVE")"
+  shorten="$(section "$CASES" "$SHORTEN")"
   table="$(section "$SKILL" '分冊と読む条件')"
   step1="$(section "$SKILL" 'Step 1: 現状把握')"
   step2="$(section "$SKILL" 'Step 2: 作業履歴から更新候補を抽出')"
@@ -189,13 +151,12 @@ test_text() {
   step4="$(section "$SKILL" 'Step 4: 承認後に更新実行')"
 
   has_in "$table" "| \`doc_large:\` の行がある | \`$CASES_REF § $SPLIT\` |" || ok=1
-  has_in "$table" "\`docs/next_steps/\` にファイルのある項目に、観測を足す・項目を閉じる・消す。" || ok=1
-  has_in "$step1" "後者は、観測を足す・閉じる・着手する項目のファイルだけを読む" || ok=1
+  has_in "$table" "| \`next_steps_long:\` の行がある。要約に \`全文: git show …\` とある項目に着手する・閉じる | \`$CASES_REF § $SHORTEN\` |" || ok=1
   has_in "$step2" "サイズだけを理由に、書いてあることを消さない" || ok=1
-  has_in "$step2" "| **経緯を移す** | Step 1 の出力の \`next_steps_long:\` の行の項目" || ok=1
-  has_in "$step2" "\`docs/next_steps/\` にファイルのある項目では、そのファイルの末尾に足す" || ok=1
-  has_in "$step3" "- **\`docs/\` の大きさ**: [\`doc_large:\` の行を転記し、ファイルごとに、分ける（移す先、移すもの） / 残す（理由） / なし]" || ok=1
-  has_in "$step4" "- \`docs/\` のファイルを分けた回は、\`doc_large:\` の行" || ok=1
+  has_in "$step2" "| **縮める** | Step 1 の出力の \`next_steps_long:\` の行の項目" || ok=1
+  has_in "$step2" "\`docs/NEXT_STEPS.md\` は、分けずに縮める" || ok=1
+  has_in "$step3" "- **\`docs/\` の大きさ**: [\`doc_large:\` の行を転記し、ファイルごとに、分ける（移す先、移すもの） / 縮める（項目の番号、全文のあるコミット） / 残す（理由） / なし]" || ok=1
+  has_in "$step4" "- \`docs/\` のファイルを分けた・縮めた回は、\`doc_large:\` の行" || ok=1
 
   has_in "$split" "分ける先は、\`docs/\` の**サブディレクトリ**にする" "a second file directly under docs/ is read every time too" || ok=1
   has_in "$split" "**残すと決めたファイルは、理由を証跡に書く**" || ok=1
@@ -205,13 +166,16 @@ test_text() {
   has_in "$split" "**以後の書き先を、\`CLAUDE.md\` に 1 行書く**" || ok=1
   has_in "$split" "移した記述は、ほかのプロジェクトから見えなくなる" || ok=1
 
-  has_in "$move" "作り直さず（上書きすると、足した観測が消える）" || ok=1
-  has_in "$move" "\`next_steps_fold:\` にも出ている項目は、畳まずに移す" || ok=1
-  has_in "$(section "$CASES" '観測を畳む')" "\`next_steps_long:\` にも出ている項目は、畳まずに移す" || ok=1
-  has_in "$move" "番号、件名、チェックボックスは変えない" || ok=1
-  has_in "$move" "要約の行とファイルを、同じコミットで消す" || ok=1
-  has_in "$move" "ほかの文書とコードから、\`docs/next_steps/\` のファイルを指さない" || ok=1
-  has_in "$move" "続けた回数は、要約の行ではなく、ファイルの観測から数える" || ok=1
+  has_in "$split" "| \`docs/NEXT_STEPS.md\` | 分けない" "all items stay in one file" || ok=1
+  has_in "$shorten" "\`next_steps_fold:\` にも出ている項目は、畳まずに縮める" || ok=1
+  has_in "$(section "$CASES" '観測を畳む')" "\`next_steps_long:\` にも出ている項目は、畳まずに縮める" || ok=1
+  has_in "$shorten" "縮めない（消した文を戻せない）" || ok=1
+  has_in "$shorten" "記憶からではなく、項目の全文を読んで書く。番号、件名、チェックボックス、置き場" || ok=1
+  has_in "$shorten" "残すもの: まだ決めていないこと、残っている案、見直すきっかけ、入れた手当てと閉じる条件、続けて問題の無かった回数" || ok=1
+  has_in "$shorten" "要約だけで決めない" || ok=1
+  has_in "$shorten" "違いが出たら、まだコミットしていない変更がある。先にコミットするか、次の回に縮める" || ok=1
+  has_in "$shorten" "| grep -F -- '**N12. '" "the asterisks are characters, not a pattern" || ok=1
+  has_in "$shorten" "件数が減っていないことを見る" || ok=1
 
   # The marks in the text are the ones of the script.
   for l in 'DOC_CONSIDER_BYTES=61440' 'DOC_MUST_BYTES=102400' 'ITEM_LONG=1000'; do
@@ -221,11 +185,10 @@ test_text() {
   has_in "$step1" "1,000 バイト以上の項目" || ok=1
 
   # A summary line is not enough to judge an item on.
-  assert_file_contains "$suggest" "行に \`docs/next_steps/N12.md\` とある項目は要約なので、候補にする・見送ると書く前に、そのファイルを全文読む" || ok=1
+  assert_file_contains "$suggest" "とある項目は要約なので、候補にする・見送ると書く前に、全文を読む" || ok=1
 
-  for l in ja en; do
-    assert_file_contains "$t/$l/knowledge/meta/DOCUMENTATION_GUIDELINES.md" '`docs/next_steps/N<' || ok=1
-  done
+  assert_file_contains "$t/ja/knowledge/meta/DOCUMENTATION_GUIDELINES.md" "長い項目を、同じ場所で 1 行の要約に縮め" || ok=1
+  assert_file_contains "$t/en/knowledge/meta/DOCUMENTATION_GUIDELINES.md" "its long items are shortened in place" || ok=1
   assert_file_contains "$t/ja/knowledge/meta/DOCUMENTATION_GUIDELINES.md" "**サイズ**: \`docs/\` の直下のファイルは" || ok=1
   assert_file_contains "$t/en/knowledge/meta/DOCUMENTATION_GUIDELINES.md" "**Size**: \`/kaizen-update-docs\` reads the files directly under \`docs/\` in full" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "**毎回読むファイルには大きさの目安を置き、" || ok=1
@@ -240,7 +203,7 @@ test_text() {
 # --- Run ---
 echo "=== docs split tests ==="
 echo ""
-test_move_item
+test_shorten_item
 test_lost_lines
 test_text
 
