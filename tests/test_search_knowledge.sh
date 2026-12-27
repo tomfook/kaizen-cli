@@ -536,6 +536,93 @@ test_also() {
   teardown_test_env
 }
 
+# --- Test 8a: what a recursive grep leaves out, and what is said about it ---
+# The criteria, the deletion guide, the verifier and the templates all give this
+# as the reason to call the script. They used to say it of `grep -r <word>
+# knowledge/`, a form that follows the link in GNU grep: a reader who tried it
+# got hits, and had no reason left to believe the rule.
+
+test_links_met_on_the_way() {
+  local test_name="search: a recursive grep skips the links it meets, without an error; the script does not"
+  setup_test_env "$test_name"
+  local ok=0 out err rc f
+  make_fixture
+  err="$TEST_HOME/grep.err"
+
+  # From the project root, nothing of knowledge/ comes back, and nothing says so.
+  rc=0
+  out="$(cd "$PROJ" && grep -rl foo . 2>"$err" </dev/null)" || rc=$?
+  assert_output_contains "$out" "docs/NOTES.md" "the search itself works" || ok=1
+  assert_output_not_contains "$out" "knowledge/" "grep -r . does not enter the knowledge link" || ok=1
+  assert_output_not_contains "$out" "kaizen-demo" "nor the link of a skill" || ok=1
+  if [ "$rc" -ne 0 ] || [ -s "$err" ]; then
+    echo "  FAIL: grep -r . was expected to say nothing about the links (rc=$rc, stderr: $(tr '\n' '|' < "$err"))"
+    ok=1
+  fi
+  out="$(cd "$PROJ" && grep -rl foo .claude/skills/ 2>&1 </dev/null)" || true
+  assert_output_contains "$out" "skills/own/SKILL.md" || ok=1
+  assert_output_not_contains "$out" "kaizen-demo" "grep -r .claude/skills/ misses the linked skill" || ok=1
+
+  # The script, asked the same thing, finds both.
+  run_sk --also docs --also .claude/skills foo
+  expect_rc 0 || ok=1
+  assert_output_contains "$SK_OUT" "  knowledge/aws/A.md" || ok=1
+  assert_output_contains "$SK_OUT" "  .claude/skills/kaizen-demo/SKILL.md" || ok=1
+
+  # The mirrors of other projects are left out, until they are asked for.
+  assert_output_not_contains "$SK_OUT" "learnings/p1.md" || ok=1
+  run_sk --also docs --also .claude/skills --also knowledge/projects foo
+  expect_rc 0 || ok=1
+  assert_output_contains "$SK_OUT" "  knowledge/projects/learnings/p1.md" || ok=1
+
+  # A link inside knowledge/ is where the script stops too, and it does not say
+  # so in its output: the criteria have to.
+  mkdir -p "$TEST_HOME/outside"
+  printf '## Out\nfoo outside\n' > "$TEST_HOME/outside/OUT.md"
+  ln -s "$TEST_HOME/outside" "$KDIR/linked"
+  run_sk foo
+  expect_rc 0 || ok=1
+  assert_output_not_contains "$SK_OUT" "OUT.md" || ok=1
+
+  # Whether the link itself is followed when it is the argument is not asserted:
+  # it differs (GNU grep follows it, the grep of macOS skips it by default).
+  # The line shows in the log of CI what the grep of that system did.
+  out="$(cd "$PROJ" && grep -rl foo knowledge 2>&1 </dev/null)" || true
+  case "$out" in
+    *A.md*) echo "  note: here, 'grep -r <word> knowledge' follows the link" ;;
+    *)      echo "  note: here, 'grep -r <word> knowledge' skips the link" ;;
+  esac
+
+  # What the texts say is what was reproduced above.
+  local row1 t
+  row1="$(grep -F '| 1 | **symlink の取りこぼし**' "$FW/skills/kaizen-reflect-learning/CRITERIA.md" || true)"
+  assert_output_contains "$row1" '走査の途中で出会った symlink を、エラーを出さずに飛ばす' || ok=1
+  assert_output_contains "$row1" '`grep -r ... .` では、`knowledge/` の中が 1 件も返らない' || ok=1
+  assert_output_contains "$row1" '（`grep -r ... knowledge`）で辿るかは、grep の実装で違う' || ok=1
+  assert_output_contains "$row1" '`knowledge/` の中に置いた symlink の先は、スクリプトも走査しない' || ok=1
+  f="$FW/skills/kaizen-editing-knowledge/DELETION_MOVE.md"
+  assert_file_contains "$f" '走査の途中で出会った symlink を**エラーを出さずに**飛ばす' || ok=1
+  assert_file_contains "$f" '`--also knowledge/projects` を足す' || ok=1
+  assert_file_contains "$FW/agents/kaizen-learning-verifier.md" '`grep -r ... .` が `knowledge/` の symlink を飛ばし' || ok=1
+  t="$KAIZEN_CLI_DIR/framework/templates"
+  assert_file_contains "$t/ja/knowledge/meta/GETTING_STARTED.md" '`.` を渡すと `knowledge/` の中が抜ける' || ok=1
+  assert_file_contains "$t/en/knowledge/meta/GETTING_STARTED.md" 'a search of `.` leaves out everything in `knowledge/`' || ok=1
+  for f in "$t/ja/knowledge/meta/DOCUMENTATION_GUIDELINES.md" "$t/en/knowledge/meta/DOCUMENTATION_GUIDELINES.md"; do
+    assert_file_contains "$f" 'kaizen-search-knowledge.sh" --also docs --also .claude/skills "FILENAME.md"' || ok=1
+    assert_file_contains "$f" '`.claude/skills/kaizen-editing-knowledge/DELETION_MOVE.md`' || ok=1
+  done
+  # The old example is nowhere: the form that does find something.
+  out="$(cd "$KAIZEN_CLI_DIR/framework" && grep -rnE 'grep -r (\.\.\. )?knowledge/' . || true)"
+  if [ -n "$out" ]; then
+    echo "  FAIL: 'grep -r knowledge/' is still given as the form that finds nothing:"
+    printf '%s\n' "$out" | cut -c1-200 | sed 's/^/    /'
+    ok=1
+  fi
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Test 8b: every printed path opens ---
 
 # check_paths_open <where> — each section of [R] is handed, as printed, to
@@ -831,6 +918,7 @@ test_sections
 test_clip
 test_uncommitted
 test_also
+test_links_met_on_the_way
 test_paths_open
 test_partial
 test_unreadable_file

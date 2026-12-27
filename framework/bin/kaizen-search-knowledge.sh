@@ -23,16 +23,18 @@
 #   knowledge/   the knowledge directory, resolved through the symlink.
 #                projects/ at its top is excluded: it holds mirrors of each
 #                project's own docs, so a hit there is a self-reference.
+#                A symbolic link inside the directory is not followed.
 #   framework/   skills, commands, and agents of this kaizen-cli checkout
 #                (framework/.claude next to this script) — a rule may already be
 #                written in a skill rather than in knowledge/.
 #   --also dirs  as given.
 #
-# Why a script instead of grep: `grep -r knowledge/` returns nothing, without an
-# error, when it does not follow the symlink; a search of knowledge/ alone misses
-# what a skill already says; and a failed search looks the same as no hit. This
-# script walks the real paths, names what it scanned and what it could not, and
-# checks first that find and grep answer at all.
+# Why a script instead of grep: `grep -r` skips a symbolic link it meets on the
+# way, without an error, so `grep -r <word> .` returns nothing from knowledge/
+# (whether it follows a link it is given depends on the grep); a search of
+# knowledge/ alone misses what a skill already says; and a failed search looks
+# the same as no hit. This script walks the real paths, names what it scanned and
+# what it could not, and checks first that find and grep answer at all.
 #
 # Output: a [kaizen-search-knowledge] block.
 #   area: <label> -> <real path> (<n> files)     what was scanned
