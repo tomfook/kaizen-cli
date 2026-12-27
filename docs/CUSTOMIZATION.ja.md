@@ -54,7 +54,7 @@ bash setup.sh   # テンプレートが新しいレジストリに展開され�
 
 ### テンプレート言語
 
-各レジストリにはテンプレート言語（`en` または `ja`）が `$REGISTRY_DIR/.lang` に保存されています。これにより、生成されるファイル（CLAUDE.md、PROJECT_SUMMARY.md、knowledgeテンプレート）の言語が決まります。
+各レジストリにはテンプレート言語（`en` または `ja`）が `$REGISTRY_DIR/.lang` に保存されています。これにより、生成されるファイル（CLAUDE.md、PROJECT_SUMMARY.md、LEARNINGS.md、knowledgeテンプレート）の言語が決まります。
 
 - 言語はレジストリ作成時に選択（デフォルト: `en`）
 - `.lang` がない既存レジストリは `en` がデフォルト
@@ -68,7 +68,7 @@ bash setup.sh   # テンプレートが新しいレジストリに展開され�
 echo "ja" > $KAIZEN_KNOWLEDGE_DIR/default/.lang
 ```
 
-これは今後の `/kaizen-init-project` 実行時に生成されるファイル（CLAUDE.md、PROJECT_SUMMARY.md）にのみ影響します。レジストリ内の既存ファイル（knowledgeテンプレート、プロジェクトファイル）は変更・翻訳されません。`/kaizen-audit-knowledge` が監査ログ（`meta/AUDIT_HISTORY.md`）を新しく作るときは、既にある `meta/DOCUMENTATION_GUIDELINES.md` の言語に合わせます。`.lang` が使われるのは、そのファイルから決まらないときだけです。
+これは今後の `/kaizen-init-project` 実行時に生成されるファイル（CLAUDE.md、PROJECT_SUMMARY.md、LEARNINGS.md）にのみ影響します。レジストリ内の既存ファイル（knowledgeテンプレート、プロジェクトファイル）は変更・翻訳されません。`/kaizen-audit-knowledge` が監査ログ（`meta/AUDIT_HISTORY.md`）を新しく作るときは、既にある `meta/DOCUMENTATION_GUIDELINES.md` の言語に合わせます。`.lang` が使われるのは、そのファイルから決まらないときだけです。
 
 ### 重要な注意点
 
@@ -145,7 +145,7 @@ $KAIZEN_KNOWLEDGE_DIR/default/
 
 ## 同梱スキル
 
-Kaizen-CLI は5つのスキルを同梱しており、`/kaizen-init-project` が `.claude/skills/` にシンボリックリンクします。`auto` の2つはユーザーが明示的に呼ばなくても、該当する操作が発生した時点で Claude Code が自動発動します。
+Kaizen-CLI は5つのスキルを同梱しています。`/kaizen-init-project` 自体は `setup.sh` がグローバルにリンクし、残りの4つは `/kaizen-init-project` が各プロジェクトの `.claude/skills/` にシンボリックリンクします。`auto` の2つはユーザーが明示的に呼ばなくても、該当する操作が発生した時点で Claude Code が自動発動します。
 
 | スキル | 発動方法 | 用途 |
 |-------|---------|------|
@@ -153,7 +153,7 @@ Kaizen-CLI は5つのスキルを同梱しており、`/kaizen-init-project` が
 | `kaizen-reflect-learning` | `/kaizen-reflect-learning`（手動） | セッションの知見を `knowledge/` に反映する。スキルディレクトリになっているのは、2 つのサブエージェントが、メインのフローを読まずに判定基準だけを読めるようにするため |
 | `kaizen-update-docs` | `/kaizen-update-docs`（手動） | `CLAUDE.md` と `docs/` の更新と、教訓・auto memory の棚卸し。スキルディレクトリになっているのは、一部の回にだけ要る節（`CASES.md`・`REF_CHECK.md`）を、条件が成立したときだけ読むため |
 | `kaizen-editing-knowledge` | auto（`knowledge/`・`.claude/skills/` 編集時） | シンボリックリンク環境での編集ガードレール（編集前後のチェック・SSOT）。条件つきの手順は、条件が成立したときだけ読む分冊にある — 削除・移動・集約・分割と監査ログの切り出し、ファイル操作と Edit の失敗、独自スキルを作るときのガイド（`SKILL_DEVELOPMENT.md`） |
-| `kaizen-committing-project` | auto（コミットとマージのリクエスト時） | コミット品質チェック — Conventional Commits・機密情報スキャン・symlink 配下のステージ防止・レジストリの同期とずれの確認・呼び出しを分けた、ステージしたものの確認（`kaizen-project-commit.sh`）・パスを付けたコミット。一部の変更でだけ要る手順（リネーム、追跡の解除、コミットの分割、ブランチの選び方、マージコミット、プルリクエストのマージ、スクリプトを使わないコミット）は、分冊 `COMMIT_CASES.md` にある |
+| `kaizen-committing-project` | auto（コミットとマージのリクエスト時） | コミット品質チェック — Conventional Commits・機密情報スキャン・symlink 配下のステージ防止・レジストリの同期とずれの確認・呼び出しを分けた、ステージしたものの確認（`kaizen-project-commit.sh`）・パスを付けたコミット。一部の変更でだけ要る手順（追記だけのはずの変更、挙動を変えないはずの変更、docs に足したコマンド、リネーム、追跡の解除、コミットの分割、ブランチの選び方、マージコミット、プルリクエストのマージ、スクリプトを使わないコミット）は、分冊 `COMMIT_CASES.md` にある |
 
 ---
 
@@ -161,7 +161,7 @@ Kaizen-CLI は5つのスキルを同梱しており、`/kaizen-init-project` が
 
 独自のスキルやコマンドを追加する際、Kaizen-CLI との共存で気をつけること:
 
-- **Kaizen-CLI のファイルを直接編集しない**: `.claude/skills/` と `.claude/commands/` の kaizen- ファイルはシンボリックリンク。編集すると `$KAIZEN_CLI_DIR` 配下の配布元を汚染する。カスタマイズしたい場合はシンボリックリンクを解除してコピーを配置する。コピーは以後ユーザーのものになる: `kaizen-init.sh sync-links` は上書きせず（差分ではなく `foreign` として一覧に出るだけ）、`git pull` による更新も届かなくなる。配布版に戻すには、コピーを削除して `sync-links` を実行する。`.gitignore` の除外の行（`/.claude/skills/kaizen-*`）は、コピーにも当たる。プロジェクトと一緒にコミットするなら、その行より後に `!/.claude/skills/kaizen-<名前>` を足す
+- **Kaizen-CLI のファイルを直接編集しない**: `.claude/skills/`・`.claude/commands/`・`.claude/agents/` の kaizen- ファイルはシンボリックリンク。編集すると `$KAIZEN_CLI_DIR` 配下の配布元を汚染する。カスタマイズしたい場合はシンボリックリンクを解除してコピーを配置する。コピーは以後ユーザーのものになる: `kaizen-init.sh sync-links` は上書きせず（差分ではなく `foreign` として一覧に出るだけ）、`git pull` による更新も届かなくなる。配布版に戻すには、コピーを削除して `sync-links` を実行する。`.gitignore` の除外の行（`/.claude/skills/kaizen-*`）は、コピーにも当たる。プロジェクトと一緒にコミットするなら、その行より後に `!/.claude/skills/kaizen-<名前>` を足す
 - **kaizen- プレフィックスを避ける**: 独自のスキル・コマンドには別のプレフィックスを使い、名前衝突を防ぐ
 - **knowledge/ を参照する場合**: プロジェクトルート相対パス（`knowledge/path/to/FILE.md`）を使う。`../../../` のような相対パスはシンボリックリンク環境で壊れる
 - **詳細知識はスキル内に書かない**: knowledge/ に置き、スキルからは参照リンクで誘導する（SSOT）

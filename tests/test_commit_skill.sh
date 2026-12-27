@@ -531,8 +531,8 @@ test_docs_both_languages() {
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "どの節をいつ読むかは \`SKILL.md\` の表が決める" || ok=1
   assert_file_contains "$d/CUSTOMIZATION.md" "a look at what was staged, in a call of its own (\`kaizen-project-commit.sh\`), and a commit that names its paths." || ok=1
   assert_file_contains "$d/CUSTOMIZATION.md" "are in its supporting file \`COMMIT_CASES.md\` |" || ok=1
-  assert_file_contains "$d/CUSTOMIZATION.md" "(renames, untracking, split commits, branch choice, merge commits, merging a pull request, a commit without the script)" || ok=1
-  assert_file_contains "$d/CUSTOMIZATION.ja.md" "（リネーム、追跡の解除、コミットの分割、ブランチの選び方、マージコミット、プルリクエストのマージ、スクリプトを使わないコミット）" || ok=1
+  assert_file_contains "$d/CUSTOMIZATION.md" "(additions that must not change existing lines, changes that must not change behavior, commands added to docs, renames, untracking, split commits, branch choice, merge commits, merging a pull request, a commit without the script)" || ok=1
+  assert_file_contains "$d/CUSTOMIZATION.ja.md" "（追記だけのはずの変更、挙動を変えないはずの変更、docs に足したコマンド、リネーム、追跡の解除、コミットの分割、ブランチの選び方、マージコミット、プルリクエストのマージ、スクリプトを使わないコミット）" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.md" "A merge commit is the one commit the checklist is not applied to" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.md" "git refuses a commit with paths while a merge is in progress" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "マージコミットだけは、チェックリストを当てない。" || ok=1

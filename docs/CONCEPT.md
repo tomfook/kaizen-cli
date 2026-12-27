@@ -61,7 +61,7 @@ The only required step is **Execute (= your everyday work)**. Suggest, Update Do
 **Once per project**. Execute `/kaizen-init-project` when you start using Kaizen-CLI in a new project.
 
 - Creates a symlink to `knowledge/` (connecting to the shared knowledge base)
-- Generates `CLAUDE.md` and `docs/PROJECT_SUMMARY.md`
+- Generates `CLAUDE.md`, `docs/PROJECT_SUMMARY.md`, and `docs/LEARNINGS.md`
 - Registers the project in the project registry
 
 This makes all knowledge accumulated from past projects immediately available.
@@ -86,14 +86,14 @@ This is not a simple TODO list — it draws on accumulated knowledge and project
 **This is simply your normal work**. Implementing features, fixing bugs, analyzing data, writing code — what you do stays the same. What changes is that your past experience is already on your side.
 
 - Work with accumulated knowledge/ as a reference. The more cycles you complete, the more past pitfalls, researched techniques, and implicit rules are already in place when you start working
-- skills/ detects certain task patterns and automatically activates to provide guardrails
+- Some of the skills (editing `knowledge/`, committing) activate automatically when the task calls for them, and provide guardrails
 
 ### Update Docs — Syncing Project Documents and Registry
 
 Run `/kaizen-update-docs` after finishing your work to bring project-side documentation up to date.
 
 - Updates CLAUDE.md and docs/ based on changes during work
-- Syncs PROJECT_SUMMARY.md with the project registry (`knowledge/projects/INDEX.md`)
+- Copies `docs/PROJECT_SUMMARY.md` and `docs/LEARNINGS.md` to the project registry (`knowledge/projects/`), whose table (`INDEX.md`) is rebuilt from the copies
 - Reviews `docs/LEARNINGS.md`, and marks a lesson that belongs in `knowledge/` so that the next Reflect receives it
 - Counts what there is to read with a script, and ends its proposal with what it actually read and checked
 
@@ -160,7 +160,7 @@ The decision rules are simple:
 - **If it records a failure, constraint, or pitfall specific to this project** → `docs/LEARNINGS.md`
 - **If it describes the project itself** → `CLAUDE.md` or `docs/`
 
-Lessons have a lifecycle: general patterns **graduate** to `knowledge/` — immediately via reflect-learning when the friction occurs, or later via audit when the same lesson recurs across projects — while stale entries (resolved constraints) are removed and lessons already embedded in the design are retired. This prevents indefinite accumulation and keeps each entry actionable.
+Lessons have a lifecycle: general patterns **graduate** to `knowledge/` — immediately via reflect-learning when the friction occurs, later through a candidate line that update-docs leaves for the next reflect-learning, or via audit when the same lesson recurs across projects — while stale entries (resolved constraints) are removed and lessons already embedded in the design are retired. This prevents indefinite accumulation and keeps each entry actionable.
 
 This separation is what turns Kaizen-CLI from a per-project tool into a cross-project knowledge platform. Without it, you would either keep all knowledge local (losing the compound effect) or dump everything into a shared space (creating noise that degrades usefulness).
 
@@ -173,7 +173,7 @@ Information that meets any of these criteria should be promoted out of memory in
 - **Reader existence** — teammates or your future self may reference it
 - **Decision basis** — tracing "why we did this" is needed
 
-`/kaizen-update-docs` periodically inventories memory files, routing permanent information to `docs/` or `knowledge/` and cleaning up stale entries. This prevents valuable observations from being trapped in an unversioned, machine-local store.
+`/kaizen-update-docs` periodically inventories memory files, routing permanent information to `CLAUDE.md`, `docs/`, or `knowledge/` and cleaning up stale entries. This prevents valuable observations from being trapped in an unversioned, machine-local store.
 
 ---
 
@@ -184,8 +184,10 @@ Kaizen-CLI is built from three components, each with a distinct role.
 | Component | Location | Nature | When It Changes |
 |-----------|----------|--------|-----------------|
 | **Reference knowledge** | `knowledge/` | Domain knowledge, patterns, guidelines | Accumulated via reflect-learning |
-| **Procedural knowledge** | `skills/` | Step-by-step procedures for specific tasks | Static (created and updated manually by the user) |
-| **Operations** | `commands/` | Workflow triggers | Static (provided by Kaizen-CLI) |
+| **Procedural knowledge** | `skills/` | Step-by-step procedures, including workflow steps such as `/kaizen-reflect-learning` and `/kaizen-update-docs` | Static (provided by Kaizen-CLI; you add your own by hand) |
+| **Operations** | `commands/` | Workflow triggers that fit in one file | Static (provided by Kaizen-CLI) |
+
+Two more directories support them: `agents/` (the subagents that the workflow steps start) and `bin/` (scripts for the mechanical steps).
 
 A key design decision: **reflect-learning only accumulates into knowledge/**. skills/ are static files and are never modified automatically. This keeps skill behavior predictable.
 
