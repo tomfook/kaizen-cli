@@ -62,6 +62,7 @@ Kaizen-CLI はこの問題を、別のプロセスを追加するのではなく
 
 - `knowledge/` のsymlinkを作成（共有ナレッジベースへの接続）
 - `CLAUDE.md`・`docs/PROJECT_SUMMARY.md`・`docs/LEARNINGS.md` を生成
+- 配布物（スキル・コマンド・エージェント）へのリンクを `.claude/` に作成し、リンクを除外する行が `.gitignore` に足りなければ、追記を提案
 - プロジェクトレジストリに登録
 
 これにより、過去のプロジェクトで蓄積された知識がすぐに利用可能になります。
@@ -147,7 +148,7 @@ Reflect と Audit の両輪が揃って初めて、`knowledge/` は単に膨ら�
 
 | 層 | 配置場所 | 例 | 更新コマンド |
 |----|---------|---|------------|
-| **プロジェクト横断知識** | `knowledge/`（共有） | ドメイン専門知識、再利用可能なパターン、暗黙のルール | `/kaizen-reflect-learning` |
+| **プロジェクト横断知識** | `knowledge/`（共有） | ドメイン専門知識、再利用可能なパターン、暗黙のルール | `/kaizen-reflect-learning`、`/kaizen-audit-knowledge` |
 | **プロジェクト固有教訓** | `docs/LEARNINGS.md` | 失敗、制約、落とし穴 | `/kaizen-update-docs` |
 | **プロジェクトドキュメント** | `CLAUDE.md`, `docs/` | アーキテクチャ、設定、ロードマップ、チーム規約 | `/kaizen-update-docs` |
 
@@ -183,7 +184,7 @@ Kaizen-CLI は3つの構成要素から成り、それぞれ異なる役割を�
 
 | 構成要素 | 配置場所 | 性質 | 変更タイミング |
 |----------|----------|------|---------------|
-| **参照知識** | `knowledge/` | ドメイン知識、パターン、ガイドライン | reflect-learning で蓄積 |
+| **参照知識** | `knowledge/` | ドメイン知識、パターン、ガイドライン | reflect-learning で蓄積、audit-knowledge で整理 |
 | **手続き知識** | `skills/` | ステップバイステップの手順。`/kaizen-reflect-learning` や `/kaizen-update-docs` のようなワークフローの手順も含む | 静的（Kaizen-CLI が提供。自分のスキルは手動で追加） |
 | **操作** | `commands/` | 1 ファイルに収まるワークフローのトリガー | 静的（Kaizen-CLI が提供） |
 
