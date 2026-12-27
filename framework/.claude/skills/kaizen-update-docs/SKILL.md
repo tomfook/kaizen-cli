@@ -35,6 +35,8 @@ description: >-
 |---|---|
 | ユーザーに確認できないセッションである（`claude -p`、スケジュール実行、ほかのエージェントからの起動） | `.claude/skills/kaizen-update-docs/CASES.md § ユーザーに確認できないセッション` |
 | `claude_md=` が `consider` か `over` | `.claude/skills/kaizen-update-docs/CASES.md § CLAUDE.md の見直し` |
+| `doc_large:` の行がある | `.claude/skills/kaizen-update-docs/CASES.md § docs/ の大きいファイルを分ける` |
+| `next_steps_long:` の行がある。要約に `全文: git show …` とある項目に着手する・閉じる | `.claude/skills/kaizen-update-docs/CASES.md § 長い項目をその場で縮める` |
 | `next_steps_fold:` の行がある | `.claude/skills/kaizen-update-docs/CASES.md § 観測を畳む` |
 | `next_steps_no_id:` の行がある | `.claude/skills/kaizen-update-docs/CASES.md § 番号の無い項目に番号を振る` |
 | `docs/NEXT_STEPS.md` の項目に、手当て（規則・手順・スクリプトの変更）を入れた。手当てを入れた項目に、観測を足す | `.claude/skills/kaizen-update-docs/CASES.md § 手当てを入れた項目を閉じる` |
@@ -53,7 +55,7 @@ description: >-
 
 ### Step 1: 現状把握
 
-最初に、計測を 1 回実行する（読む量、`CLAUDE.md` のサイズ、`docs/NEXT_STEPS.md` の畳んでいない観測と項目の番号、決定の番号、auto memory と索引の突合、`docs/LEARNINGS.md` の件数とマーカー）:
+最初に、計測を 1 回実行する（読む量、`CLAUDE.md` と `docs/` のファイルのサイズ、`docs/NEXT_STEPS.md` の畳んでいない観測と項目の番号、決定の番号、auto memory と索引の突合、`docs/LEARNINGS.md` の件数とマーカー）:
 
 ```bash
 bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-docs-inventory.sh" --memory "<このセッションの memory ディレクトリ>"
@@ -69,9 +71,11 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-docs-inventory.sh" --memory "<この�
 |---|---|
 | `claude_md=` | Step 3 の「現在のサイズ」。`consider`（200 行以上、または 12,000 バイト以上）と `over`（300 行超、または 18,000 バイト超）は、行数とバイトの重い方で決まり、`by` のあとにどちらの軸かが出る。どちらの回も、Step 2 の「`CLAUDE.md` の見直し」を行い、`docs/` への切り出しを提案に含める |
 | `doc:` / `docs=` / `read_all=` | 下の 1〜2 で全文を読む範囲と、その量。Step 3 の「読んだ範囲」の分母 |
+| `doc_large:` | 直下のファイルのうち、大きさの目安を超えたもの。`consider` は 61,440 バイト（60KB）超、`over` は 102,400 バイト（100KB）超で、`knowledge/` のファイルと同じ目安である。行がある回は、Step 2 の「`docs/` の大きさ」を行う |
 | `docs_subdir:` | 下の 3 で、読むかどうかを決めるディレクトリ（`read_all=` には入っていない） |
 | `next_steps=` / `next_steps_fold:` | Step 2 の「NEXT_STEPS の棚卸し」。`next_steps_fold:` は、畳んでいない観測が 5 件以上ある項目（行番号、件数、件名）。`no-file` はファイルが無い。`not-counted` は 0 件ではない（読めていない） |
 | `next_steps_ids=` / `next_steps_no_id:` / `next_steps_twice:` | Step 2 の「項目の番号」。新しい項目の番号は、`next` から採る。`next_steps_no_id:` は番号の無い項目、`next_steps_twice:` は 2 つ以上の項目に付いている番号 |
+| `next_steps_long:` | Step 2 の「`docs/` の大きさ」。`docs/NEXT_STEPS.md` が目安を超えた回にだけ出る、1,000 バイト以上の項目（行の範囲、バイト、件名） |
 | `decisions=` / `decisions_other=` / `decision_no_original:` / `decision_replaced:` | Step 2 の「判断の仕分け」。新しい決定の番号は、`next` から採る。`decision_no_original:` は、書かれているのに原本の無い番号、`decision_replaced:` は、置き換え済みなのに要約に残っている決定。`not-counted` と `summary not read` は 0 件ではない |
 | `memory=` / `memory:` / `memory_unindexed:` / `memory_missing:` / `memory_refs=` | Step 2 の「auto memoryの棚卸し」 |
 | `[kaizen-learnings-inventory]` のブロック | Step 2 の「教訓の棚卸し」 |
@@ -279,7 +283,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 
 トリガーの成否は、スクリプトの `bloat=` の行で読む（`bloat=yes (lines … of 300, real entries … of 15)`）。行数と実質エントリ数を手で数えない — `### ` の行を数えると、記入フォーマットの例（コードフェンスの中）も 1 件になる。今回の提案でエントリを足す・削るなら、成否は Step 4 の最後の再実行で確定する（反映前の値で「不成立」と書かない）。
 
-切り出し実行条件: トリガー成立、**かつ同一カテゴリに5件以上集中**している場合のみ実施（カテゴリ集中がなければ精査のみ）。切り出し作法: 内容精査で削減を優先し、超過が残る場合のみ最大カテゴリをトピック別に `docs/` の別ファイルへ分割し、元ファイルに参照を残す（詳細指針は `knowledge/meta/DOCUMENTATION_GUIDELINES.md`）。
+切り出し実行条件: トリガー成立、**かつ同一カテゴリに5件以上集中**している場合のみ実施（カテゴリ集中がなければ精査のみ）。切り出し作法: 内容精査で削減を優先し、超過が残る場合のみ最大カテゴリをトピック別に `docs/` のサブディレクトリのファイルへ分割し（直下に置くと、毎回読む量が減らない）、元ファイルに参照を残す（詳細指針は `knowledge/meta/DOCUMENTATION_GUIDELINES.md`）。
 
 **NEXT_STEPS の棚卸し**（`docs/NEXT_STEPS.md`。境界定義は `knowledge/meta/DOCUMENTATION_GUIDELINES.md` § Document Role Boundaries）:
 
@@ -290,6 +294,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 | **剪定**（ファイル存在時） | `## Open items` で今セッションに完了した項目 / `## Deferred` で先送り理由・条件が解消・陳腐化した項目 | 削除提案 |
 | **追加** | 今セッションで「次にやる」と決めた未着手の実行可能項目 → `## Open items` へ。`/kaizen-reflect-learning` が「要熟考」として示した起票文（その場で knowledge/ に書かなかった提案）も、文面を変えずに `## Open items` へ。`/kaizen-audit-knowledge` が持ち越した提案の起票文も同じ（件名を変えない — 監査ログの `→ NEXT_STEPS:` がその件名を指している）。意図的に先送りした項目 → `## Deferred` へ（理由・条件＋日付付き） | 追加提案 |
 | **観測を足す** | 既にある項目について、今回の作業で、同じことがまた起きた・再開のきっかけが成立した・見ると書いてあったことの結果が出た | 項目の末尾に `観測（<日付>, <#番号か作業>, <モデル>）: <起きたこと>` を足す提案（英語のファイルでは `Observed (<date>, <#number or work>, <model>): …`）。同じ事象で新しい項目を作らない |
+| **縮める** | Step 1 の出力の `next_steps_long:` の行の項目（`docs/NEXT_STEPS.md` が、大きさの目安を超えた回だけ） | `.claude/skills/kaizen-update-docs/CASES.md § 長い項目をその場で縮める` を読み、項目を、全文のあるコミットを指す 1 行の要約に書き換える提案 |
 | **畳む** | Step 1 の出力の `next_steps_fold:` の行の項目 | `.claude/skills/kaizen-update-docs/CASES.md § 観測を畳む` を読み、観測を、集計と直近の 1 件に置き換える提案 |
 | **閉じる** | 手当てを入れ、効いたかを見ている項目のうち、閉じる条件に達したもの | `.claude/skills/kaizen-update-docs/CASES.md § 手当てを入れた項目を閉じる` を読み、数えた回を添えて、削除提案 |
 | **新規作成** | ファイルが無く、かつ追加対象がある場合のみ | 2節（`## Open items` / `## Deferred`）スケルトンで作成提案。追加対象が無ければ作らない。番号は `next` から採る（前にあったファイルを消していれば、`N1` にならない） |
@@ -310,6 +315,8 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 - **Claude の振る舞いを理由に規則・手順を足すのは、いま使っているモデルで、それが起きた観測があるときだけ**: 別のモデルの観測か、モデルの分からない観測しか無い項目は、決めずに残し、もう一度観測してから決める。いまのモデルの観測が、どれも問題の無かった回なら、足さない。外すのも同じで、いまのモデルで要らなくなったと分かる観測があるときだけにする。モデルに関わらない項目（CI が動かない、外部サービスの制約など）には掛けない
 
 **境界遵守**: 「なぜ決めたか」は `docs/decisions/` の原本と、`docs/PROJECT_SUMMARY.md § Design Decisions` の要約（理由と範囲を書ける判断だけ。上の「判断の仕分け」）、「何が失敗したか」は `docs/LEARNINGS.md`。NEXT_STEPS には書かない。短く保つ。`## Deferred` の項目が、理由と範囲を書ける判断として決着したら、項目を消し、番号を付けて原本に書く提案にする（採らないと決めたことも同じ）。
+
+**`docs/` の大きさ**（`doc_large:` の行がある回は必ず。無い回は不要）: 直下のファイルは、この手順の Step 1 で毎回、全文が読まれる。`.claude/skills/kaizen-update-docs/CASES.md § docs/ の大きいファイルを分ける` を読み、行のファイルごとに、分ける・縮める・残すのどれかに決める（`docs/NEXT_STEPS.md` は、分けずに縮める）。目安は、見直しのきっかけであって上限ではない: サイズだけを理由に、書いてあることを消さない。
 
 **auto memoryの棚卸し**: memoryディレクトリ内の各ファイルについて、以下の順序で判断する。入口は Step 1 の出力である:
 
@@ -457,6 +464,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 - **0 件だった語**: [語 → 表記を変えた語 → 結果]。試さなかった語: [語（未確認） / なし]（新規教訓の重複チェックで出た語と、卒業の照合で出た語の両方を書く）
 - **監査からの訂正依頼**: [N 件（済み N / 訂正 N / 採らない N / 起票 N） / なし / 未確認（理由） / 対象外（`knowledge/` か `docs/LEARNINGS.md` が無い）]
 - **肥大化**: [`bloat=` の行を転記]
+- **`docs/` の大きさ**: [`doc_large:` の行を転記し、ファイルごとに、分ける（移す先、移すもの） / 縮める（項目の番号、全文のあるコミット） / 残す（理由） / なし]
 - **セッション中に書いた教訓（遡及）**: 対象 N 件（`new_entries=` の値と、会話履歴から足した件数） / 重複チェックを通した M 件
 - **NEXT_STEPS の観測**: `next_steps=` の行を転記。足す観測: [項目（モデル） / なし]。畳む項目: [`next_steps_fold:` の N 件のうち M 件 — 畳まない項目（理由） / なし]。閉じる項目: [項目（続けて n 回 / 条件 N 回） / なし]（`docs/NEXT_STEPS.md` が無ければ「なし」と書く）
 - **NEXT_STEPS の番号**: `next_steps_ids=` の行を転記。新しく付ける番号: [N◯ 件名 / なし]。番号の無い項目: [N 件（別枠の項目 / 今回付ける） / なし]
@@ -521,7 +529,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 `## Project Documentation` セクションを自動更新する:
 1. `docs/` ディレクトリの `.md` ファイルをスキャン
 2. 各ファイルの先頭行からタイトルを抽出
-3. `## Project Documentation` セクションを最新のファイル一覧で更新。`docs/decisions/` は、ファイルを並べず、下の形の 1 行にまとめる（決定が増えても、一覧は変わらない）
+3. `## Project Documentation` セクションを最新のファイル一覧で更新。`docs/` のサブディレクトリは、ファイルを並べず、下の形の 1 行にまとめる（ファイルが増えても、一覧は変わらない）
 
 形式:
 ```markdown
@@ -583,6 +591,7 @@ python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py" --project . --memory 
 
 - 棚卸しの記録: 書いた行と、`[kaizen-learnings-inventory]` の `status=`・`warning:` の件数。この出力の `record=` で、行を書き換えない（写す値は、Step 2 の「棚卸しの記録を書く」で決まっている）。`knowledge@<commit>` を書いた回は、この出力の `baseline=`（書いた行の値）と `knowledge_head=` を比べ、結果を添える: 同じなら `knowledge の基準: <baseline= の値> — 最後の計測でも同じ`、違えば `knowledge の基準: <baseline= の値> — 最後の計測では <knowledge_head= の値>`（コマンドの途中で、knowledge のリポジトリが進んだ。次回の棚卸しは、書いた値からの差分を見る）
 - `claude_md=` と `bloat=` の行（提案に書いた予想と違っていれば、その旨）
+- `docs/` のファイルを分けた・縮めた回は、`doc_large:` の行（そのファイルが残っていれば、いまの大きさと理由）と、`next_steps_long:` の行（縮めた項目が残っていないこと）
 - 観測を畳んだ回は、`next_steps=` の行（畳んだ項目が、`next_steps_fold:` に残っていないこと）
 - 項目を足した・消した・番号を付けた回は、`next_steps_ids=` の行（足した項目に番号があり、`used twice` が 0 であること）
 - 決定を書いた・改めた回は、`decisions=` の行（書いた番号が原本に数えられ、`decision_no_original:` と `decision_replaced:` が無いこと）
@@ -685,6 +694,7 @@ Step 3 の範囲に「プロジェクト内のコミット: あり」と書き�
 - CLAUDE.md: 200行未満・12,000バイト未満を目安。どちらかに達したら、規則を見直し（Step 2 の「`CLAUDE.md` の見直し」）、詳細の切り出しを検討する。300行か18,000バイトを超えたら、詳細を docs/ に切り出す。バイトは、行数の目安を 1 行 60 バイトで換算した値（長い行が少しだけ並ぶファイルは、行数では大きさが見えない）
 - docs/PROJECT_SUMMARY.md: **必須、YAMLフロントマター必須**
 - docs/decisions/: 番号を付けた決定の原本（最初の決定を書くときに作る）
+- docs/ の直下のファイル: 60KB を超えたら、毎回は読まなくてよい部分を、サブディレクトリに分けることを検討する（`docs/NEXT_STEPS.md` は、分けずに縮める）
 - docs/その他: 計画など（任意）
 
 ---

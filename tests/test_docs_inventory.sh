@@ -905,6 +905,91 @@ test_decisions() {
   record_result "$test_name" "$ok"
 }
 
+# sized_file <path> <n> — a file of exactly n bytes, in lines
+sized_file() {
+  awk -v n="$2" 'BEGIN { while (n > 80) { printf "%079d\n", 0; n -= 80 } while (n-- > 1) printf "x"; print "" }' > "$1"
+}
+
+# --- Test 9d: files that are too large, and the items that hold the size ---
+test_doc_size() {
+  local test_name="docs inventory: a file directly under docs/ is held against the marks of knowledge/, and a large docs/NEXT_STEPS.md names its long items"
+  setup_test_env "$test_name"
+  local ok=0 p="$TEST_HOME/proj" k="$TEST_HOME/knowledge" n row pad f
+  make_project "$p"
+  f="$p/docs/PROJECT_SUMMARY.md"
+
+  run_doc --project "$p"
+  rc_is 0 || ok=1
+  hasnt "doc_large:" "small files are not named" || ok=1
+
+  # The same sizes, on both sides of both marks, as the check of knowledge/ reads them.
+  mkdir -p "$k/topic"
+  for n in 61440 61441 102400 102401; do
+    sized_file "$f" "$n"
+    cp "$f" "$k/topic/BIG.md"
+    [ "$(wc -c < "$f" | tr -d ' ')" = "$n" ] || { echo "  FAIL: fixture: the file should have $n bytes"; ok=1; }
+    row="$(KAIZEN_KNOWLEDGE_DIR="$k" bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-check-knowledge.sh" 2>/dev/null | grep -F '| topic/BIG.md |')"
+    [ -n "$row" ] || { echo "  FAIL: the check of knowledge/ should list the file"; ok=1; }
+    run_doc --project "$p"
+    case "$n" in
+      61440)
+        rc_is 0 || ok=1
+        hasnt "doc_large:" "at the mark is not over it" || ok=1
+        assert_output_not_contains "$row" ">60KB" || ok=1 ;;
+      61441)
+        rc_is 0 "a file to consider is not a finding by itself, as with CLAUDE.md" || ok=1
+        has "doc_large: consider docs/PROJECT_SUMMARY.md 61441 byte(s) (over 61440, 40959 byte(s) left before 102400)" || ok=1
+        assert_output_contains "$row" ">60KB" || ok=1 ;;
+      102400)
+        has "doc_large: consider docs/PROJECT_SUMMARY.md 102400 byte(s)" || ok=1
+        assert_output_not_contains "$row" ">100KB" || ok=1 ;;
+      102401)
+        rc_is 1 "a file over the limit needs a decision" || ok=1
+        has "doc_large: over docs/PROJECT_SUMMARY.md 102401 byte(s) (1 byte(s) past 102400)" || ok=1
+        assert_output_contains "$row" ">100KB" || ok=1 ;;
+    esac
+  done
+
+  # In a subdirectory it is not read every time, so it is not judged.
+  mv "$f" "$p/docs/plans/BIG.md"
+  run_doc --project "$p"
+  rc_is 0 || ok=1
+  hasnt "doc_large:" || ok=1
+
+  # Items: one bullet with a nested line and an observation, one without a title,
+  # one below the mark, one in a heading, and a paragraph that is in no item.
+  pad="$(awk 'BEGIN { for (i = 0; i < 993; i++) printf "x" }')"
+  f="$p/docs/NEXT_STEPS.md"
+  {
+    printf '%s\n' '# N' '' '## Open items' '' "- [ ] **N1. long**: $pad" '  nested' '' '- 観測（2026-12-01, a）: b' '' \
+      "- N2. $pad" '- **N3. short**: a' '### N4. heading' '' '- a' "- $pad" '' '## Deferred' '' "- **N5. moved**: $pad" ''
+  } > "$f"
+  cp "$f" "$TEST_HOME/items.md"
+  run_doc --project "$p"
+  hasnt "next_steps_long:" "the items of a small file are not listed" || ok=1
+  rc_is 0 || ok=1
+
+  sized_file "$TEST_HOME/fill" 61440
+  cat "$TEST_HOME/items.md" "$TEST_HOME/fill" > "$f"
+  run_doc --project "$p"
+  has "doc_large: consider docs/NEXT_STEPS.md " || ok=1
+  has "next_steps_long: L5-L8 $(sed -n '5,8p' "$f" | wc -c | tr -d ' ') byte(s) **N1. long**" "the lines are the ones to copy" || ok=1
+  has "next_steps_long: L10 $(sed -n '10p' "$f" | wc -c | tr -d ' ') byte(s) N2" || ok=1
+  hasnt "**N3. short**" "a short item is not listed" || ok=1
+  has "next_steps_long: L12-L15 " "an item in a heading runs to the next heading" || ok=1
+  has "next_steps_long: L19 $(sed -n '19p' "$f" | wc -c | tr -d ' ') byte(s) **N5. moved**" \
+    "the paragraph below is not in the item" || ok=1
+
+  # Without docs/NEXT_STEPS.md there is nothing to measure, and no error.
+  rm "$f"
+  run_doc --project "$p"
+  hasnt "next_steps_long:" || ok=1
+  hasnt "No such file" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 test_no_second_count() {
   local test_name="docs inventory: it does not search knowledge/, read the registry, or count entries itself"
   setup_test_env "$test_name"
@@ -946,6 +1031,7 @@ EOF
   echo "- **x**: 観測（2026-12-01, a）: 観測（2026-12-02, a）: 観測（2026-12-03, a）: 観測（2026-12-04, a）: 観測（2026-12-05, a）: b" \
     > "$p/docs/NEXT_STEPS.md"
   printf '%s\n' '## Open items' '- **N1. a**' '- **N1. b**' '- **c**' >> "$p/docs/NEXT_STEPS.md"
+  printf '%s\n' "- **N2. d** $(awk 'BEGIN { for (i = 0; i < 61440; i++) printf "x" }')" >> "$p/docs/NEXT_STEPS.md"
   mkdir -p "$p/docs/decisions"
   printf '# D1. a\n\n> **D2 で置き換え**（2026-12-01）\n' > "$p/docs/decisions/D1.md"
   echo x > "$p/docs/decisions/README.md"
@@ -962,6 +1048,7 @@ EOF
              "memory=" "memory:" "memory_unindexed:" "memory_missing:" "memory_unresolved:" "memory_refs=" \
              "memory=not-given" "memory=no-dir" "next_steps=" "next_steps_fold:" \
              "next_steps_ids=" "next_steps_no_id:" "next_steps_twice:" \
+             "doc_large:" "next_steps_long:" \
              "decisions=" "decisions_other=" "decision_no_original:" "decision_replaced:" \
              "entries=" "bloat=" "new_entries=" "new_entry:" "scope=" "record=" "status="; do
     assert_output_contains "$all" "$key" "the scripts should print a line with '$key'" || ok=1
@@ -1105,6 +1192,7 @@ test_exit_code_of_both_blocks
 test_next_steps_observations
 test_next_steps_ids
 test_decisions
+test_doc_size
 test_no_second_count
 test_command_names_real_lines
 test_command_evidence
