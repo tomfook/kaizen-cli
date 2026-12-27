@@ -24,12 +24,14 @@ project:
 
 ## Design Decisions
 
-(Record the decisions that later work should follow, each with its reason and its scope)
+(A summary of the decisions that are in force and hold for the whole project, one line each. The original of each is a file of its own in `docs/decisions/`)
 
 <!-- Format:
-- **[What was decided]** (YYYY-MM-DD) — Reason: [why] / Scope: [where it applies, and until when]
+- **D<number>. [What was decided]** — Reason: [why] / Scope: [where it applies, and until when]
 
-A decision whose reason or scope cannot be written is provisional. Do not put it here, not even labeled as provisional: this file is copied to the registry and read from other projects. Leave it where it was made (a code comment, a pull request, an issue), or, for postponed work, in the Deferred section of docs/NEXT_STEPS.md with the condition to revisit it.
+The original (docs/decisions/D<number>.md) has the date, the reason, the scope, and the alternatives with why each was dropped. docs/decisions/ is created with the first decision. A number is never changed and never used again (/kaizen-update-docs gives the next one). Because of the original, a line of this list may be cut at any time; where the two differ, the original is right.
+
+A decision whose reason or scope cannot be written is provisional. Do not give it a number, and do not put it here, not even labeled as provisional: this file is copied to the registry and read from other projects. Leave it where it was made (a code comment, a pull request, an issue), or, for postponed work, in the Deferred section of docs/NEXT_STEPS.md with the condition to revisit it.
 -->
 
 ## Notes

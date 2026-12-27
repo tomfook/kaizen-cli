@@ -790,6 +790,121 @@ EOF
   record_result "$test_name" "$ok"
 }
 
+# --- Test 9c: the originals of the decisions, and their summary ---
+test_decisions() {
+  local test_name="docs inventory: a decision gets the next free number, and the summary is compared with the originals"
+  setup_test_env "$test_name"
+  local ok=0 p="$TEST_HOME/proj" d s lang
+  make_project "$p"
+  d="$p/docs/decisions"
+  s="$p/docs/PROJECT_SUMMARY.md"
+
+  # Nothing yet: the directory is not needed to get a number, and is not made.
+  run_doc --project "$p"
+  rc_is 0 || ok=1
+  has "decisions=0 original(s), 0 in the summary; next D1 (the files only: not in a git repository" || ok=1
+  hasnt "decisions_other=" || ok=1
+  if [ -e "$d" ]; then echo "  FAIL: the script is read-only"; ok=1; fi
+
+  # The format in a template is not a decision.
+  for lang in ja en; do
+    cp "$KAIZEN_CLI_DIR/framework/templates/$lang/docs/PROJECT_SUMMARY.md.template" "$s"
+    run_doc --project "$p"
+    has "decisions=0 original(s), 0 in the summary; next D1 " "the $lang template has no decision" || ok=1
+  done
+
+  # A line may be cut from the summary (D2); a line without an original (D7) is
+  # reported, and its number is not offered again.
+  mkdir -p "$d"
+  printf '# D1. a\n\n- **理由**: D3 で置き換えた案もある\n- D3 で置き換える案は、やめた\n' > "$d/D1.md"
+  printf '# D2. b\n' > "$d/D2.md"
+  printf '%s\n' '# S' '' '## Design Decisions' '' '- **D1. a** — 理由: x / 範囲: y' '- **D7. g** — 理由: x / 範囲: y' \
+    '- **no number** — 理由: D9. x' '' '```' '- **D90. in a fence**' '```' '' '<!--' '- **D91. in a comment**' '-->' > "$s"
+  run_doc --project "$p"
+  rc_is 1 "a number without an original needs a decision" || ok=1
+  has "decisions=2 original(s), 2 in the summary; next D8 (the files only" || ok=1
+  has "decision_no_original: D7 docs/PROJECT_SUMMARY.md L6" || ok=1
+  hasnt "decision_no_original: D1 " || ok=1
+  hasnt "decision_replaced:" "a sentence about a replacement is not the line that says so" || ok=1
+  hasnt "D2 " "an original that is not in the summary is not a defect" || ok=1
+
+  # Replaced, in both languages; one is still in the summary, one is not.
+  printf '%s\n' '- **D1. a** — x' '- **D3. c** — x' > "$s"
+  printf '# D1. a\n\n> **D3 で置き換え**（2027-01-05）\n\n- **理由**: x\n' > "$d/D1.md"
+  printf '# D2. b\n\n> **Replaced by D3** (2027-01-05)\n' > "$d/D2.md"
+  printf '# D3. c\n' > "$d/D3.md"
+  run_doc --project "$p"
+  rc_is 1 || ok=1
+  has "decision_replaced: D1 docs/PROJECT_SUMMARY.md L1 (replaced by D3)" || ok=1
+  hasnt "decision_replaced: D2" || ok=1
+  printf '%s\n' '- **D2. b** — x' '- **D3. c** — x' > "$s"
+  run_doc --project "$p"
+  has "decision_replaced: D2 docs/PROJECT_SUMMARY.md L1 (replaced by D3)" "the English line is read as well" || ok=1
+  printf '%s\n' '- **D3. c** — x' > "$s"
+  run_doc --project "$p"
+  rc_is 0 "the summary has the new decision only" || ok=1
+  has "decisions=3 original(s), 1 in the summary; next D4 " || ok=1
+
+  # The old number leads nowhere: the original that replaced it is missing.
+  rm "$d/D3.md"; : > "$s"
+  run_doc --project "$p"
+  rc_is 1 || ok=1
+  has "decision_no_original: D3 docs/decisions/D1.md L3" || ok=1
+  has "; next D4 " "a number that is named is taken" || ok=1
+
+  # Other files are counted apart; the number of a file with a title is taken.
+  # D10 comes after D9 as a number, not as a name.
+  printf '# D3. c\n' > "$d/D3.md"
+  printf 'x\n' > "$d/README.md"
+  printf 'x\n' > "$d/0001-use-x.md"
+  printf 'x\n' > "$d/D9-title.md"
+  printf 'x\n' > "$d/D10.md"
+  run_doc --project "$p"
+  has "decisions=4 original(s), 0 in the summary; next D11 " || ok=1
+  has "decisions_other=3 file(s) directly under docs/decisions/ that are not D<number>.md" || ok=1
+
+  # A number that is taken on a branch which is not merged yet.
+  rm "$d/README.md" "$d/0001-use-x.md" "$d/D9-title.md" "$d/D10.md"
+  git -C "$p" init -q
+  git -C "$p" config user.email t@example.com
+  git -C "$p" config user.name t
+  git -C "$p" add docs && git -C "$p" commit -qm one
+  git -C "$p" checkout -qb other
+  printf '# D4. d\n' > "$d/D4.md"
+  git -C "$p" add docs && git -C "$p" commit -qm two
+  git -C "$p" checkout -q -
+  run_doc --project "$p"
+  has "decisions=3 original(s), 0 in the summary; next D5 (the files and their git history)" || ok=1
+
+  # A .git that git does not open is said, for the decisions too.
+  mkdir -p "$TEST_HOME/broken/docs/decisions" "$TEST_HOME/broken/.git"
+  printf '# D3. a\n' > "$TEST_HOME/broken/docs/decisions/D3.md"
+  run_doc --project "$TEST_HOME/broken"
+  has "; next D4 (the files only: git cannot read the repository" || ok=1
+  has "note=the git history of docs/decisions/ was not read" || ok=1
+
+  # Unreadable is not zero.
+  ln -s "$TEST_HOME/gone.md" "$d/D5.md"
+  run_doc --project "$p"
+  rc_is 3 || ok=1
+  has "unread: docs/decisions/D5.md" || ok=1
+  rm "$d/D5.md" "$s" && ln -s "$TEST_HOME/gone.md" "$s"
+  run_doc --project "$p"
+  rc_is 3 || ok=1
+  has "decisions=3 original(s), summary not read; next D5 " || ok=1
+  if [ "$(id -u)" -ne 0 ]; then
+    chmod 000 "$d"
+    run_doc --project "$p"
+    chmod 755 "$d"
+    rc_is 3 || ok=1
+    has "decisions=not-counted (docs/decisions/ could not be listed)" || ok=1
+    hasnt "decisions=0" || ok=1
+  fi
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 test_no_second_count() {
   local test_name="docs inventory: it does not search knowledge/, read the registry, or count entries itself"
   setup_test_env "$test_name"
@@ -831,6 +946,10 @@ EOF
   echo "- **x**: 観測（2026-12-01, a）: 観測（2026-12-02, a）: 観測（2026-12-03, a）: 観測（2026-12-04, a）: 観測（2026-12-05, a）: b" \
     > "$p/docs/NEXT_STEPS.md"
   printf '%s\n' '## Open items' '- **N1. a**' '- **N1. b**' '- **c**' >> "$p/docs/NEXT_STEPS.md"
+  mkdir -p "$p/docs/decisions"
+  printf '# D1. a\n\n> **D2 で置き換え**（2026-12-01）\n' > "$p/docs/decisions/D1.md"
+  echo x > "$p/docs/decisions/README.md"
+  echo '- **D1. a** — x' >> "$p/docs/PROJECT_SUMMARY.md"
 
   run_doc --project "$p" --memory "$m"
   all="$DOC_OUT"
@@ -843,6 +962,7 @@ EOF
              "memory=" "memory:" "memory_unindexed:" "memory_missing:" "memory_unresolved:" "memory_refs=" \
              "memory=not-given" "memory=no-dir" "next_steps=" "next_steps_fold:" \
              "next_steps_ids=" "next_steps_no_id:" "next_steps_twice:" \
+             "decisions=" "decisions_other=" "decision_no_original:" "decision_replaced:" \
              "entries=" "bloat=" "new_entries=" "new_entry:" "scope=" "record=" "status="; do
     assert_output_contains "$all" "$key" "the scripts should print a line with '$key'" || ok=1
     assert_file_contains "$UPDATE_DOCS" "\`$key" "update-docs should name the line '$key' in backticks" || ok=1
@@ -879,6 +999,8 @@ test_command_evidence() {
     "a subdirectory that turns out to matter in Step 2 is read then" || ok=1
   assert_output_contains "$step1" '`git diff` だけで決めない' \
     "an ignored subdirectory never shows in git diff" || ok=1
+  assert_output_contains "$step1" '`docs/decisions/` だけは、ディレクトリではなくファイルで決める: 更新候補に関わる決定の原本だけを読む' \
+    "one decision does not pull in every original" || ok=1
   assert_output_contains "$step1" '| `doc:` / `docs=` / `read_all=` | 下の 1〜2 で全文を読む範囲と、その量。Step 3 の「読んだ範囲」の分母 |' \
     "the table says what read_all= is the denominator of" || ok=1
   assert_output_not_contains "$step1" "ディレクトリの全ファイルを読み込み" \
@@ -982,6 +1104,7 @@ test_usage_and_errors
 test_exit_code_of_both_blocks
 test_next_steps_observations
 test_next_steps_ids
+test_decisions
 test_no_second_count
 test_command_names_real_lines
 test_command_evidence

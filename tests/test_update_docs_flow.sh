@@ -227,7 +227,7 @@ test_noninteractive() {
   assert_output_contains "$rules" \
     "| 作業の直接の成果物（今回の作業内容の記録、完了マーク、作業で作ったファイルへのポインタ） | 承認を待たずに Step 4 で書く。Step 5〜6 も実行する |" || ok=1
   assert_output_contains "$rules" \
-    "| それ以外（判断を Design Decisions・\`CLAUDE.md\` に書くこと、既存の記述の書き直し・削除、構成の変更、棚卸しによる削除、別枠の項目） | 実行しない。提案として最後の報告に残す |" || ok=1
+    "| それ以外（判断を \`docs/decisions/\`・Design Decisions・\`CLAUDE.md\` に書くこと、既存の記述の書き直し・削除、構成の変更、棚卸しによる削除、別枠の項目） | 実行しない。提案として最後の報告に残す |" || ok=1
   assert_output_contains "$rules" \
     "| プロジェクト内のコミット（Step 7） | 起動した指示がコミットを求めている回だけ行う。求めていなければ行わず、未コミットのファイルを報告に並べる |" || ok=1
   assert_output_contains "$rules" "省けるのは、承認を待つことだけである。" || ok=1
@@ -1617,11 +1617,13 @@ test_decision_sorting() {
   assert_output_contains "$sorting" "| 条件 | 右の条件が 1 つでも欠ける | 理由と範囲を書けて、ユーザーが承認する |" || ok=1
   assert_output_contains "$sorting" "| 書くこと | 範囲、見直すきっかけ | 理由、範囲（どこに、いつまで効くか） |" || ok=1
   assert_output_contains "$sorting" \
-    "| 置き場 | その場（コードのコメント、PR、issue）。先送りした作業は \`docs/NEXT_STEPS.md\` の \`## Deferred\` | \`docs/PROJECT_SUMMARY.md § Design Decisions\`、\`CLAUDE.md\`。" || ok=1
+    "| 置き場 | その場（コードのコメント、PR、issue）。先送りした作業は \`docs/NEXT_STEPS.md\` の \`## Deferred\` | 番号（\`D12\`）を付けて、原本を \`docs/decisions/D12.md\` に、要約を \`docs/PROJECT_SUMMARY.md § Design Decisions\` に。毎回の作業に効かせるものは \`CLAUDE.md\`。" || ok=1
 
   # The rule itself, and the ways around it that are closed.
   assert_output_contains "$sorting" \
-    "- **理由か範囲を書けない判断は、Design Decisions と \`CLAUDE.md\` に書く提案にしない**: 上の暫定の置き場を案内する。「暫定」と書き添えて置くこともしない" || ok=1
+    "- **理由か範囲を書けない判断には、番号を付けない。原本・Design Decisions・\`CLAUDE.md\` に書く提案にもしない**: 番号は権威に見える。その判断には、上の暫定の置き場を案内する。調査の記録と、作業の完了報告にも、番号を付けない。「暫定」と書き添えて置くこともしない" || ok=1
+  assert_output_contains "$sorting" "- **前例にしてよい判断は、番号を付けて原本に書く**: 短くても、1 件 1 ファイルにする" || ok=1
+  assert_output_contains "$sorting" "載っていないことは、決定が無いことを意味しない" || ok=1
   assert_output_contains "$sorting" "**何度も参照されたこと、以前からそうしていることは、前例にする理由にしない**" || ok=1
   assert_output_contains "$sorting" "**決めていないことを「〜しない」と書かない**" || ok=1
   assert_output_contains "$sorting" "前提が続く間だけ成り立つ判断は、その前提を範囲に書く" || ok=1
@@ -1631,34 +1633,37 @@ test_decision_sorting() {
   assert_output_contains "$sorting" "別枠の項目にも、\`docs/NEXT_STEPS.md\` への起票にもしない。起票するのは、先送りした作業だけ" || ok=1
   assert_output_contains "$sorting" "**見直すきっかけが分からなければ、提案で聞く**: 推測で埋めない。決まらなければ「きっかけ: 未定」と書く" || ok=1
   assert_output_contains "$sorting" "置き場は、暫定の判断と同じである。" || ok=1
-  assert_output_contains "$sorting" "前例のうち、毎回の作業に効かせるものは \`CLAUDE.md\` に、必要になったときに引くものは Design Decisions に書く。" || ok=1
+  assert_output_contains "$sorting" "前例のうち、毎回の作業に効かせるものは \`CLAUDE.md\` に、必要になったときに引くものは原本と Design Decisions に書く。" || ok=1
+  assert_output_contains "$sorting" "理由がその行に収まれば、原本は無くてよい。収まらなければ原本に書き、行から \`D12\` で指す" || ok=1
 
   # It does not collide with the rules for CLAUDE.md and for auto memory.
   assert_output_contains "$sorting" "ユーザーが明示した常時の指示は、指示されたこと（と日付）を理由に書いてよい。範囲は指示されたとおりに書き、広げない" || ok=1
   assert_output_contains "$sorting" "\`CLAUDE.md\` に書く行には、規則の本文と範囲を入れる。" || ok=1
-  assert_output_contains "$sorting" "**既にある記録は、一括で仕分けない**" || ok=1
+  assert_output_contains "$sorting" "**既にある記録は、一括で仕分けない。番号も、一括で付けない**" || ok=1
   assert_output_contains "$sorting" "理由が無ければ暫定とみなし、新しい判断の根拠に引かない。\`CLAUDE.md\` の規則は、理由が書かれていなくても従う" || ok=1
   assert_output_contains "$step2" "どこに効くかも書く。「詳細は〜を参照」だけの行は、規則を運ばない" || ok=1
   assert_output_contains "$step2" "範囲を決められない規則 — も維持である" || ok=1
 
   # The other places of the command that name the design decisions agree.
-  assert_output_contains "$step2" "\`docs/PROJECT_SUMMARY.md § Design Decisions\`（理由と範囲を書ける判断だけ。上の「判断の仕分け」）" || ok=1
+  assert_output_contains "$step2" "\`docs/decisions/\` の原本と、\`docs/PROJECT_SUMMARY.md § Design Decisions\` の要約（理由と範囲を書ける判断だけ。上の「判断の仕分け」）" || ok=1
   assert_output_contains "$(section '標準セクション構造' "$CASES")" "理由と範囲を書ける判断だけを置く（Step 2 の「判断の仕分け」）" || ok=1
   assert_output_contains "$(section 'プロジェクト完了時チェックリスト' "$CASES")" "参考になる判断（理由と範囲が書かれたもの）" || ok=1
 
   # The proposal shows it, and a session that cannot ask does not write one.
   assert_output_contains "$tpl" "- [セクション名]: [追加内容の要約。判断なら、理由と範囲も書く]" || ok=1
-  assert_output_contains "$tpl" "Design Decisions に書く判断なら、理由と範囲も書く]" || ok=1
-  assert_output_contains "$tpl" "- **判断の仕分け**: [前例 N 件（書き先、理由、範囲） / 暫定・保留 N 件（置き場、見直すきっかけ） / なし]" || ok=1
-  assert_output_contains "$(section 'ユーザーに確認できないセッション' "$CASES")" "| それ以外（判断を Design Decisions・\`CLAUDE.md\` に書くこと、" || ok=1
+  assert_output_contains "$tpl" "- 原本 \`docs/decisions/D12.md\`: [決めたこと、理由、範囲、比べた案とやめた理由]" || ok=1
+  assert_output_contains "$tpl" "  - 要約の行: [\`- **D12. …** — 理由: … / 範囲: …\` / 載せない（理由）]" || ok=1
+  assert_output_contains "$tpl" "  - 置き換える決定: [D9（原本に「D12 で置き換え」の行を足し、要約から外す） / なし]" || ok=1
+  assert_output_contains "$tpl" "- **判断の仕分け**: \`decisions=\` の行を転記。[前例 N 件（番号か、番号を付けずに \`CLAUDE.md\` に書く行、理由、範囲。同じ論点の決定を探した語と結果） / 暫定・保留 N 件（置き場、見直すきっかけ） / なし]" || ok=1
+  assert_output_contains "$(section 'ユーザーに確認できないセッション' "$CASES")" "| それ以外（判断を \`docs/decisions/\`・Design Decisions・\`CLAUDE.md\` に書くこと、" || ok=1
 
   # New projects start with the form, in both languages.
   f="$KAIZEN_CLI_DIR/framework/templates/en/docs/PROJECT_SUMMARY.md.template"
   assert_file_contains "$f" "— Reason: [why] / Scope: [where it applies, and until when]" || ok=1
-  assert_file_contains "$f" "Do not put it here, not even labeled as provisional" || ok=1
+  assert_file_contains "$f" "Do not give it a number, and do not put it here, not even labeled as provisional" || ok=1
   f="$KAIZEN_CLI_DIR/framework/templates/ja/docs/PROJECT_SUMMARY.md.template"
   assert_file_contains "$f" "— 理由: [なぜ] / 範囲: [どこに、いつまで効くか]" || ok=1
-  assert_file_contains "$f" "「暫定」と書き添えても、ここには置きません" || ok=1
+  assert_file_contains "$f" "番号を付けず、「暫定」と書き添えても、ここには置きません" || ok=1
 
   # The documentation says it in both languages.
   assert_file_contains "$d/DESIGN_PRINCIPLES.md" "**A decision is provisional until its reason and its scope are written and the user has approved it.**" || ok=1

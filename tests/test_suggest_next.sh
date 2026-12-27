@@ -17,7 +17,7 @@ EXTRACT="$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh"
 # The records a "rejected or deferred" verdict may rest on. The same words are
 # in Step 1 (where the sources are listed) and in Step 2.5 (where the verdict
 # is made), so the two cannot name different sets.
-RECORDS='持続的な記録（`docs/PROJECT_SUMMARY.md § Design Decisions`・`docs/LEARNINGS.md`・`docs/NEXT_STEPS.md`・課題トラッカーの issue）'
+RECORDS='持続的な記録（`docs/PROJECT_SUMMARY.md § Design Decisions`・`docs/decisions/`・`docs/LEARNINGS.md`・`docs/NEXT_STEPS.md`・課題トラッカーの issue）'
 HELD_BACK='### あえて提案しないもの（判断の記録）'
 
 # --- Helpers ---
@@ -132,7 +132,37 @@ test_guard_sources() {
   # The speculation track still names the same three files as the places it
   # never writes to (an issue is not written by this command at all).
   has_in "$(section 'B. 投機的アイデア（speculation-track）')" \
-    '持続的記録（`docs/NEXT_STEPS.md` / `docs/PROJECT_SUMMARY.md § Design Decisions` / `docs/LEARNINGS.md`）' || ok=1
+    '持続的記録（`docs/NEXT_STEPS.md` / `docs/PROJECT_SUMMARY.md § Design Decisions` / `docs/decisions/` / `docs/LEARNINGS.md`）' || ok=1
+
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 2a: the summary of the decisions is not the record of them ---
+# A line may be cut from the summary at any time, so a rejection can be on
+# record without being listed there. What the search finds is tested in
+# tests/test_decision_records.sh.
+test_decision_originals() {
+  local test_name="guard: a rejection that is not in the summary is looked for in the originals"
+  local ok=0 s1 s25 other
+  s1="$(section 'Step 1: コンテキスト収集')"
+  s25="$(subtree 'Step 2.5: 既存規約との整合性チェック（必須）')"
+  other="$(printf '%s\n' "$s1" | grep -F '他プロジェクトの `Design Decisions` は' || true)"
+
+  has_in "$s1" '| `docs/decisions/` | 番号（`D12`）を付けた決定の原本' || ok=1
+  has_in "$s1" "決めたこと・採らなかったことの要約。載っていない決定がある" || ok=1
+  has_in "$s25" "**要約だけで「記録が無い」と判定しない**" || ok=1
+  has_in "$s25" '原本は `docs/decisions/` にあり、手順 2 の検索（`--also docs`）に入っている' || ok=1
+  has_in "$s25" '--also docs --also .claude/skills <keyword>' "the search covers docs/" || ok=1
+
+  # A decision that was changed is not in force, and an alternative that was
+  # dropped with a reason is a rejection.
+  has_in "$s25" "**当たった原本は、ファイルの先頭から最後まで読む**" || ok=1
+  has_in "$s25" "いまの決定ではない。D15 を読む" || ok=1
+  has_in "$s25" "「比べた案」に、やめた理由と一緒に書かれた案も、理由のある棄却である" || ok=1
+
+  # The originals of another project are not in the registry.
+  has_in "$other" "ここに無いことを「決めていない」と読まない" || ok=1
+  has_in "$other" '番号は、`<project-id> D12` と書く' || ok=1
 
   record_result "$test_name" "$ok"
 }
@@ -471,6 +501,7 @@ echo ""
 
 test_held_back_section
 test_guard_sources
+test_decision_originals
 test_deferral_is_not_rejection
 test_issue_source
 test_closed_issues

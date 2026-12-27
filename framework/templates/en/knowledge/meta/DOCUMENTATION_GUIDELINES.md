@@ -247,10 +247,13 @@ Project-specific `docs/` files have distinct, non-overlapping roles. Keep each f
 | File | Role | Question it answers |
 |------|------|---------------------|
 | `docs/NEXT_STEPS.md` | Upcoming and deferred work | "What should we do next / what did we defer?" |
-| `docs/PROJECT_SUMMARY.md` § Design Decisions | Decision records (ADR-style) | "Why did we decide this?" |
+| `docs/decisions/D<number>.md` | The originals of the decisions (ADR-style, one file each) | "Why did we decide this?" |
+| `docs/PROJECT_SUMMARY.md` § Design Decisions | A summary of the decisions (in force, and for the whole project) | "Which decisions do we follow now?" |
 | `docs/LEARNINGS.md` | Failures, constraints, pitfalls | "What went wrong, and what to avoid?" |
 
 **`docs/NEXT_STEPS.md`** is optional and **created on demand** (not scaffolded at `init`). It has two sections: `## Open items` (actionable, not-yet-done items with status) and `## Deferred` (postponed items with reason/condition and date). Each item has a number, `N<number>` (one sequence for both sections; never renumbered, and the number of a deleted item is not used again). An item is deleted when it is done, so do not point at `N<number>` from another document. What happened to an existing item is added at its end as `Observed (date, #number, model):`; from five of them, `/kaizen-update-docs` folds them into counts and the latest one. An item that is watched after a fix carries the condition that closes it (how many times in a row without the problem). Keep it short — prune completed/obsolete items during `/kaizen-update-docs`. An unmaintained NEXT_STEPS is worse than none.
+
+**`docs/decisions/`** is optional too, and is created with the first decision. Only a decision whose reason and scope can be written, and that the user approved, gets a number (`D<number>`). A number is never changed and never used again. An original is not deleted, and what it says is not rewritten: a changed decision is written under a new number, and `> **Replaced by D<number>** (date)` is added right below the heading of the old one. The lines in `docs/PROJECT_SUMMARY.md` are a summary, so a line that has an original may be cut at any time; where the two differ, the original is right. Unlike `N<number>`, a `D<number>` does not go away, so other documents and code comments may point at it (a decision of another project: `<project-id> D<number>`). `/kaizen-update-docs` writes them.
 
 ---
 

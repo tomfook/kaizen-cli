@@ -88,7 +88,8 @@ readonly MAX_SCRIPT_LINES=1500
 #   kaizen-check-refs.py            the reader the Python scripts borrow
 #   kaizen-extract-section.sh       one section, by its heading
 #   kaizen-learnings-inventory.sh   the entries of docs/LEARNINGS.md
-#   kaizen-docs-inventory.sh        the items of docs/NEXT_STEPS.md
+#   kaizen-docs-inventory.sh        the items of docs/NEXT_STEPS.md, and the decisions listed in
+#                                   docs/PROJECT_SUMMARY.md
 #   test-kaizen-check-knowledge.sh  the output of kaizen-check-knowledge.sh
 readonly HEADING_READERS=" kaizen-check-refs.py kaizen-extract-section.sh kaizen-learnings-inventory.sh kaizen-docs-inventory.sh test-kaizen-check-knowledge.sh "
 
