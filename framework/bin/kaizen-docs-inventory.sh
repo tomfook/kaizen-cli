@@ -1,10 +1,10 @@
 #!/bin/bash
 # kaizen-docs-inventory.sh — Measure what /kaizen-update-docs would otherwise
-# count by eye: how much there is to read, how large CLAUDE.md is, which items of
-# docs/NEXT_STEPS.md have observations to fold, which number its next item and the
-# next decision get, and whether the auto memory directory and its index agree. Then
-# print the inventory of docs/LEARNINGS.md (kaizen-learnings-inventory.sh), so one
-# call is enough.
+# count by eye: how much there is to read, how large CLAUDE.md and the files under
+# docs/ are, which items of docs/NEXT_STEPS.md have observations to fold or are
+# too long, which number its next item and the next decision get, and whether the
+# auto memory directory and its index agree. Then print the inventory of
+# docs/LEARNINGS.md (kaizen-learnings-inventory.sh), so one call is enough.
 #
 # Usage:
 #   kaizen-docs-inventory.sh [--project <dir>] [--memory <dir>] [--knowledge <dir>]
@@ -27,6 +27,9 @@
 #   - docs/*.md               lines and bytes of each file, and the total — the
 #                             denominator for "what was read". Subdirectories
 #                             are summed per directory, not listed per file.
+#                             A file over 60KB / 100KB is named: each run reads
+#                             it in full, so its size is paid every time. A
+#                             file in a subdirectory is not, and is not judged.
 #   - the memory directory    number of files, MEMORY.md against the files
 #                             (not indexed / indexed but missing), [[links]]
 #                             that no memory answers to, and the references in
@@ -42,6 +45,13 @@
 #                             the highest number in the file is not the highest
 #                             one used: the git history of the file (all
 #                             branches) is read as well.
+#                             And, only when the file is over 60KB, the numbered
+#                             items of ITEM_LONG bytes or more: the size of the
+#                             file does not say which items hold it.
+#   - docs/next_steps/        the history of one item each, N<number>.md, moved
+#                             out of docs/NEXT_STEPS.md. An item goes away when
+#                             it is done, and its file has to go with it: a file
+#                             whose item is not there is listed.
 #   - docs/decisions/         one file per decision, D<number>.md: the next free
 #                             number (the files, the numbers the summary names,
 #                             and the git history of the directory, because a
@@ -64,6 +74,8 @@
 #   claude_md=absent
 #   doc: <n> line(s), <b> byte(s) docs/<file>.md
 #   docs=<n> file(s), <m> line(s) directly under docs/ | absent | not-counted (<why>)
+#   doc_large: consider docs/<file>.md <b> byte(s) (over 61440, <left> byte(s) left before 102400)
+#   doc_large: over docs/<file>.md <b> byte(s) (<past> byte(s) past 102400)
 #   docs_subdir: docs/<dir>/ <n> file(s), <m> line(s)
 #   docs_other=<n> file(s) directly under docs/ that are not .md
 #   read_all=<n> file(s), <m> line(s) (CLAUDE.md and the .md files directly under docs/)
@@ -72,6 +84,10 @@
 #   next_steps_ids=<n> numbered, <m> without a number, <d> used twice; next N<x> (<what was looked at>)
 #   next_steps_no_id: L<line> [**<title>**]   (the title only when the item starts with it)
 #   next_steps_twice: N<x> L<line> L<line>
+#   next_steps_long: L<first>[-L<last>] <b> byte(s) [(docs/next_steps/N<x>.md is there)] <**N<x>. title** | N<x>>
+#   next_steps_files=<n> file(s) in docs/next_steps/, <m> without an item | not-counted (<why>)
+#                                 (no line: there is no such directory)
+#   next_steps_file_no_item: docs/next_steps/N<x>.md
 #   decisions=<n> original(s), <k> in the summary; next D<x> (<what was looked at>)
 #   decisions=<n> original(s), summary not read; next D<x> (<what was looked at>)
 #   decisions=not-counted (<why>)
@@ -134,6 +150,21 @@ CLAUDE_MUST_BYTES=18000
 # observations (the counts, the split readings, the commit), so below this mark it
 # does not make the file shorter. After a fold one is left (the latest).
 FOLD_FROM=5
+
+# The marks for a file directly under docs/, in bytes. Each run of
+# /kaizen-update-docs reads these files in full, as an audit reads those of
+# knowledge/, so the marks are the ones of kaizen-check-knowledge.sh (WARN_BYTES,
+# RED_BYTES; a test compares the two). There is no lower mark for a single file:
+# a docs/PROJECT_SUMMARY.md that had grown to 175KB was 20KB after it was split,
+# and other projects hold theirs at up to 22KB, so a mark near 20KB would name
+# files with nothing to move.
+DOC_CONSIDER_BYTES=61440
+DOC_MUST_BYTES=102400
+
+# From this many bytes, an item of a docs/NEXT_STEPS.md over DOC_CONSIDER_BYTES is
+# listed for moving its history out. The line that stays in its place is about
+# 500 bytes, so moving a shorter item saves less than half of it.
+ITEM_LONG=1000
 
 usage() {
     cat >&2 <<'EOF'
@@ -254,6 +285,8 @@ fi
 
 # --- docs/ --------------------------------------------------------------------
 
+NEXT_STEPS="docs/NEXT_STEPS.md"
+LONG_FROM=0       # ITEM_LONG when docs/NEXT_STEPS.md is over the mark
 if [ ! -d "docs" ]; then
     echo "docs=absent"
 elif ! can_list "docs"; then
@@ -263,6 +296,7 @@ elif ! can_list "docs"; then
 else
     DOC_FILES=0
     DOC_LINES=0
+    DOC_LARGE=""
     OTHER=0
     for f in docs/*; do
         # A link that points nowhere fails -e; it is still a file somebody expected to read.
@@ -270,10 +304,18 @@ else
         [ -d "$f" ] && continue
         case "$f" in
             *.md)
-                if n="$(count_lines "$f")" && [ -n "$n" ]; then
-                    echo "doc: $n line(s), $(count_bytes "$f") byte(s) $f"
+                if n="$(count_lines "$f")" && [ -n "$n" ] \
+                    && b="$(count_bytes "$f")" && [ -n "$b" ]; then
+                    echo "doc: $n line(s), $b byte(s) $f"
                     DOC_FILES=$((DOC_FILES + 1))
                     DOC_LINES=$((DOC_LINES + n))
+                    if [ "$b" -gt "$DOC_MUST_BYTES" ]; then
+                        DOC_LARGE="${DOC_LARGE}doc_large: over $f $b byte(s) ($((b - DOC_MUST_BYTES)) byte(s) past $DOC_MUST_BYTES)"$'\n'
+                        ATTENTION=1
+                    elif [ "$b" -gt "$DOC_CONSIDER_BYTES" ]; then
+                        DOC_LARGE="${DOC_LARGE}doc_large: consider $f $b byte(s) (over $DOC_CONSIDER_BYTES, $((DOC_MUST_BYTES - b)) byte(s) left before $DOC_MUST_BYTES)"$'\n'
+                    fi
+                    [ "$f" = "$NEXT_STEPS" ] && [ "$b" -gt "$DOC_CONSIDER_BYTES" ] && LONG_FROM="$ITEM_LONG"
                 else
                     echo "unread: $f"
                     INCOMPLETE=1
@@ -282,6 +324,7 @@ else
         esac
     done
     echo "docs=$DOC_FILES file(s), $DOC_LINES line(s) directly under docs/"
+    printf '%s' "$DOC_LARGE"
     for d in docs/*/; do
         [ -d "$d" ] || continue
         SUB_FILES=0
@@ -322,7 +365,6 @@ echo "read_all=$READ_FILES file(s), $READ_LINES line(s) (CLAUDE.md and the .md f
 # counts only with a year after the parenthesis, so the format in a template
 # (YYYY-MM-DD) is not an observation. A file that cannot be read is already in
 # an unread: line above.
-NEXT_STEPS="docs/NEXT_STEPS.md"
 NEXT_STEPS_READ=1
 OBSERVATION='
     BEGIN {
@@ -416,16 +458,60 @@ used_before() {
             END { print max + 0 }'
 }
 
+# The files that hold the history of an item: their numbers, separated by spaces.
+ITEM_DIR="docs/next_steps"
+ITEM_FILES=""
+ITEM_DIR_SAYS=""
+if [ -d "$ITEM_DIR" ] && ! can_list "$ITEM_DIR"; then
+    # The docs/ part above has the unread: line.
+    ITEM_DIR_SAYS="next_steps_files=not-counted ($ITEM_DIR/ could not be listed)"
+    INCOMPLETE=1
+elif [ -d "$ITEM_DIR" ]; then
+    for f in "$ITEM_DIR"/N*.md; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        id="${f##*/N}"
+        id="${id%.md}"
+        case "$id" in ''|0*|*[!0-9]*) continue ;; esac
+        ITEM_FILES="${ITEM_FILES:+$ITEM_FILES }$id"
+    done
+    ITEM_DIR_SAYS="counted"
+fi
+
 if [ "$NEXT_STEPS_READ" -eq 0 ]; then
     echo "next_steps_ids=not-counted (the file could not be read)"
+    [ "$ITEM_DIR_SAYS" = counted ] && ITEM_DIR_SAYS="next_steps_files=not-counted ($NEXT_STEPS could not be read)"
+    [ -n "$ITEM_DIR_SAYS" ] && echo "$ITEM_DIR_SAYS"
 else
     ids="$(
-        { [ ! -f "$NEXT_STEPS" ] || cat "$NEXT_STEPS"; } | awk -v letter=N "$ITEM_ID$OBSERVATION$NOT_TEXT"'
+        { [ ! -f "$NEXT_STEPS" ] || cat "$NEXT_STEPS"; } | awk -v letter=N -v long="$LONG_FROM" \
+            -v dir="$ITEM_DIR" -v names="$ITEM_FILES" -v counted="$ITEM_DIR_SAYS" "$ITEM_ID$OBSERVATION"'
+            # An item runs to the line before the next bullet in the first column
+            # that is not an observation, or the next heading; for an item in a
+            # heading, to the next heading. A paragraph after a blank line is not in
+            # an item in a bullet. Blank lines at its end are not in it.
+            function close_item(   i, e, b) {
+                if (!first) return
+                e = NR - (at_end ? 0 : 1)
+                while (e > first && blank[e]) e--
+                for (i = first; i <= e; i++) b += size[i]
+                if (long && b >= long)
+                    list = list "next_steps_long: L" first (e > first ? "-L" e : "") " " b " byte(s)" \
+                        (now in file ? " (" dir "/N" now ".md is there)" : "") name "\n"
+                first = 0
+            }
+            BEGIN { nfiles = split(names, f, " "); for (i = 1; i <= nfiles; i++) { file[f[i]] = 1; if (f[i] + 0 > max) max = f[i] + 0 } }
+            { size[NR] = length($0) + 1; blank[NR] = ($0 ~ /^[ \t\r]*$/) }'"$NOT_TEXT"'
             /^## / { body = 1 }
-            /^#+ / { inside = 0 }
+            /^#+ / { inside = 0; close_item() }
+            !inside && /^[-*+] / && $0 !~ starts { close_item() }
+            !inside && blank[NR - 1] && /^[^ \t]/ && !/^[-*+] / { close_item() }
             {
                 id = item_id($0)
                 if (id != "") {
+                    close_item()
+                    first = NR; now = id; name = " N" id
+                    if (match($0, /[*][*][^*]+[*][*]/) && index(substr($0, RSTART, RLENGTH), "N" id "."))
+                        name = " " substr($0, RSTART, RLENGTH)
                     n++
                     if (id > max) max = id
                     if (!(id in lines)) order[++k] = id
@@ -445,14 +531,19 @@ else
                 }
             }
             END {
+                at_end = 1; close_item()
                 for (i = 1; i <= k; i++) if (seen[order[i]] > 1) { d++; twice = twice "next_steps_twice: N" order[i] lines[order[i]] "\n" }
-                printf "%d %d %d %d\n%s%s", n, m, d, max, none, twice
+                for (i = 1; i <= nfiles; i++) if (!((f[i] + 0) in lines)) { o++; orphan = orphan "next_steps_file_no_item: " dir "/N" f[i] ".md\n" }
+                if (counted == "counted") says = "next_steps_files=" nfiles " file(s) in " dir "/, " (o + 0) " without an item\n"
+                else if (counted != "") says = counted "\n"
+                printf "%d %d %d %d\n%s%s%s%s%s", n, m, d, max, none, twice, list, says, orphan
             }' 2>/dev/null)"
     read -r IDS_N IDS_M IDS_D IDS_MAX <<<"$ids"
     look_back used_before "$NEXT_STEPS" "the file" "its" "a deleted number"
     [ "$USED" -gt "$IDS_MAX" ] && IDS_MAX="$USED"
     echo "next_steps_ids=$IDS_N numbered, $IDS_M without a number, $IDS_D used twice; next N$((IDS_MAX + 1)) ($BASIS)"
     printf '%s\n' "$ids" | sed 1d
+    case "$ids" in *next_steps_file_no_item:*) ATTENTION=1 ;; esac
     if [ "$IDS_D" -gt 0 ]; then
         ATTENTION=1
         add_note "a number in $NEXT_STEPS names two items, so a reference to it does not say which one is meant — the later item takes the next free number"

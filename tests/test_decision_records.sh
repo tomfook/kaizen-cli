@@ -219,7 +219,7 @@ test_rules() {
   has_in "$s" "理由か範囲が書かれていないなら、番号を付けない。" || ok=1
 
   # One line in the list of documents, however many decisions there are.
-  has_in "$step4" "\`docs/decisions/\` は、ファイルを並べず、下の形の 1 行にまとめる" || ok=1
+  has_in "$step4" "\`docs/\` のサブディレクトリは、ファイルを並べず、下の形の 1 行にまとめる" || ok=1
   has_in "$step4" "- [decisions/](./decisions/) - Decision records" || ok=1
   has_in "$step4" "- 決定を書いた・改めた回は、\`decisions=\` の行" "the last measurement looks at it" || ok=1
 
