@@ -358,6 +358,8 @@ When a project-specific lesson in `docs/LEARNINGS.md` is promoted to a cross-pro
 
 **Multiple markers**: An entry may carry more than one `- **Promoted**:` line if it was split across several knowledge files. Each is treated as a covered target.
 
+**The line stands for the whole entry**: Add it to an entry with two or more lessons only when all of them are in `knowledge/`. If only some are, move the others to an entry of their own. Do not add a lesson later to an entry that has the line; write a new entry. The marker is read per entry, so a lesson that was never promoted would be treated as promoted.
+
 ### Promotion Candidate Marker (waiting)
 
 A lesson that was judged to belong in `knowledge/` and is not there yet carries a promotion candidate marker. The inventory of `/kaizen-update-docs` writes it, and the next `/kaizen-reflect-learning` receives it. Without the marker, a candidate found by the inventory is gone by the end of that run (reflect reads the conversation of its own run only).
@@ -385,4 +387,4 @@ The "Inventory Log" section of `docs/LEARNINGS.md` keeps one line per day an inv
 
 ---
 
-**Last updated**: 2026-12-24
+**Last updated**: 2026-12-27

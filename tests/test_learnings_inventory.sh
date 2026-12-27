@@ -832,6 +832,75 @@ EOF
   record_result "$test_name" "$ok"
 }
 
+# --- Test 16: an entry with a promoted line can still hold a lesson that was never promoted ---
+# A lesson added later to an entry with a promoted line is covered by that line
+# for every reader: the entry counts as promoted, a candidate line beside it
+# does not change that, and the addition is not a new entry. The command
+# therefore compares lesson by lesson before it proposes a removal, inside the
+# narrowed scope or not, and moves what is missing to an entry of its own.
+test_partly_promoted_entry() {
+  local test_name="inventory: a promoted line covers the whole entry, so the command compares each lesson before a removal"
+  setup_test_env "$test_name"
+  local ok=0 p="$TEST_HOME/proj" doc step2 step3 lang g
+  local cmd="$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-update-docs/SKILL.md"
+  local extract="$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh"
+  doc="$p/docs/LEARNINGS.md"
+  mkdir -p "$p/docs"
+
+  # What the script says about such an entry.
+  printf '%s\n' '# Demo' '' '## Lessons' '' '### Alpha (2026-12-14)' '' '- **Lesson**: first' \
+    '- **Promoted**: → knowledge/aws/s3.md § Listing' > "$doc"
+  git -C "$p" init -q
+  git -C "$p" add -A
+  git -C "$p" commit -q -m "lessons"
+  printf '%s\n' '- **Second case (2026-12-23)**: another lesson' \
+    '- **Promotion candidate**: the second case is general' >> "$doc"
+  run_inv --file "$doc" --knowledge "$TEST_HOME/none"
+  has "entries=1 (real 0, struck 0, promoted 1)" "a candidate line does not make the entry real again" || ok=1
+  has "candidates=1 (open 1, deferred 0)" || ok=1
+  has "new_entries=0 (" "a lesson added to the body is not a new entry" || ok=1
+
+  # What the command does about it.
+  step2="$(bash "$extract" "$cmd" 'Step 2: 作業履歴から更新候補を抽出')"
+  step3="$(bash "$extract" "$cmd" 'Step 3: 更新提案を一括表示')"
+  assert_output_contains "$step2" "**消す前の照合**（\`scope=narrowed\` の範囲の外のエントリにも掛かる）" || ok=1
+  assert_output_contains "$step2" "エントリの中の教訓の**全部**が、上のどれかに当てはまるときだけである" || ok=1
+  assert_output_contains "$step2" "の行があることは、照合の代わりにならない" || ok=1
+  assert_output_contains "$step2" "消す提案にするエントリは、この範囲の外でも照合する" || ok=1
+  assert_output_contains "$step2" "見出しの日付か、本文に足した教訓の日付が \`last_inventory=\` 以降のエントリ" || ok=1
+  assert_output_contains "$step2" "教訓が 2 つ以上あるエントリは、教訓ごとに判定する" || ok=1
+  assert_output_contains "$step2" "**昇格先の行があるエントリ**（範囲に入ったものと、消す提案にするもの）" || ok=1
+  assert_output_contains "$step2" "| 載っていない教訓がある | \`分ける\`: 載っていない教訓を、要約せずに別のエントリへ移す提案にする" || ok=1
+  assert_output_contains "$step2" "| 1 つも載っていない | 昇格候補。" || ok=1
+  assert_output_contains "$step2" "昇格先の行と昇格候補の行を 1 つのエントリに並べない" || ok=1
+  assert_output_contains "$step2" "全部が入っているときだけ。一部なら、上の \`分ける\`" \
+    "the promoted line is not written while a lesson is missing" || ok=1
+  assert_output_contains "$step2" "行がある既存のエントリには足さず、新しいエントリにする" || ok=1
+  assert_output_contains "$step2" "既存のエントリの本文に足した教訓は出ないので、会話履歴から足す" || ok=1
+
+  # The evidence shows the two counts, and an entry to remove has its own row.
+  assert_output_contains "$step2" "消す提案にするエントリは、範囲の外でも 1 行ずつ書く" || ok=1
+  assert_output_contains "$step2" "数が合わないエントリは、エントリごとは消さない" || ok=1
+  assert_output_contains "$step3" "[教訓 N 件のうち M 件（消す提案と、昇格先の行があるエントリ）]" || ok=1
+  assert_output_contains "$step3" "残す（昇格済み） / 卒業 / 陳腐化 / 内在化 / 昇格候補 / 分ける" || ok=1
+
+  # The guidelines and the design principles, in both languages.
+  for lang in en ja; do
+    g="$TEMPLATES/$lang/knowledge/meta/DOCUMENTATION_GUIDELINES.md"
+    case "$lang" in
+      en) assert_file_contains "$g" "**The line stands for the whole entry**" || ok=1 ;;
+      ja) assert_file_contains "$g" "**行が表すのはエントリの全体**" || ok=1 ;;
+    esac
+  done
+  assert_file_contains "$KAIZEN_CLI_DIR/docs/DESIGN_PRINCIPLES.md" \
+    "**An entry is what gets removed; a lesson is what gets checked.**" || ok=1
+  assert_file_contains "$KAIZEN_CLI_DIR/docs/DESIGN_PRINCIPLES.ja.md" \
+    "**消すのはエントリ、確かめるのは教訓。**" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Run ---
 test_no_file
 test_templates_are_clean
@@ -848,5 +917,6 @@ test_unclosed_fence
 test_documented_markers
 test_real_entries_and_bloat
 test_new_entries
+test_partly_promoted_entry
 
 print_results
