@@ -34,6 +34,9 @@ export GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_NOSYSTEM=1
 
 # --- Helpers ---
+# The awk programs that cut a part out of a text read it to the end: one that
+# exits early kills the printf that feeds it now and then (SIGPIPE), and pipefail
+# with set -e then ends the whole file.
 
 # section <heading> [file] — the body of one section of the command (fence-aware);
 # a section that is read on a condition lives in $REF_CHECK or $CASES
@@ -42,7 +45,7 @@ section() { bash "$EXTRACT" "${2:-$UPDATE_DOCS}" "$1"; }
 # template — the proposal template of Step 3 (the first fenced block of the step)
 template() {
   section 'Step 3: 更新提案を一括表示' \
-    | awk '$0 == "```markdown" && !seen { seen = 1; inside = 1; next } inside && $0 == "```" { exit } inside { print }'
+    | awk '$0 == "```markdown" && !seen { seen = 1; inside = 1; next } inside && $0 == "```" { inside = 0 } inside { print }'
 }
 
 # after_template — what Step 3 says after the template is closed
@@ -1017,7 +1020,7 @@ test_reread_uniform() {
   setup_test_env "$test_name"
   local ok=0 step4 rule repo d="$KAIZEN_CLI_DIR/docs"
   step4="$(section 'Step 4: 承認後に更新実行')"
-  rule="$(printf '%s\n' "$step4" | awk '/^- \*\*1 語の一律の置きかえは/ { on = 1; print; next } on && !/^  / { exit } on { print }')"
+  rule="$(printf '%s\n' "$step4" | awk '/^- \*\*1 語の一律の置きかえは/ { on = 1; print; next } on && !/^  / { on = 0 } on { print }')"
 
   assert_output_contains "$rule" "次の 2 つを両方満たした節を、読み返したと数える" || ok=1
   assert_output_contains "$rule" "片方だけでは足りない" || ok=1
@@ -1067,7 +1070,7 @@ test_reread_by_item() {
   setup_test_env "$test_name"
   local ok=0 step4 rule repo d="$KAIZEN_CLI_DIR/docs" ops
   step4="$(section 'Step 4: 承認後に更新実行')"
-  rule="$(printf '%s\n' "$step4" | awk '/^- \*\*1 行 1 項目の一覧は/ { on = 1; print; next } on && !/^  / { exit } on { print }')"
+  rule="$(printf '%s\n' "$step4" | awk '/^- \*\*1 行 1 項目の一覧は/ { on = 1; print; next } on && !/^  / { on = 0 } on { print }')"
   ops="$(section 'Bash・スクリプトで書いたあとの Edit' "$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-editing-knowledge/FILE_OPERATIONS.md")"
 
   assert_output_contains "$rule" "**1 行 1 項目の一覧は、書き換えた項目の全体を読めば、読み返したと数える**" || ok=1

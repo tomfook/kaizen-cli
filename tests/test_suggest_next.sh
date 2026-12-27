@@ -21,6 +21,9 @@ RECORDS='持続的な記録（`docs/PROJECT_SUMMARY.md § Design Decisions`・`d
 HELD_BACK='### あえて提案しないもの（判断の記録）'
 
 # --- Helpers ---
+# The awk programs that cut a part out of a text read it to the end: one that
+# exits early kills the printf that feeds it now and then (SIGPIPE), and pipefail
+# with set -e then ends the whole file.
 
 # section <heading> — the body of one section of the command (fence-aware)
 section() { bash "$EXTRACT" "$CMD" "$1"; }
@@ -32,7 +35,7 @@ subtree() { bash "$EXTRACT" --subtree "$CMD" "$1"; }
 # template — the output template of Step 4 (the first fenced block of the step)
 template() {
   section 'Step 4: 提案を出力' \
-    | awk '$0 == "```markdown" && !seen { seen = 1; inside = 1; next } inside && $0 == "```" { exit } inside { print }'
+    | awk '$0 == "```markdown" && !seen { seen = 1; inside = 1; next } inside && $0 == "```" { inside = 0 } inside { print }'
 }
 
 # after_template — what Step 4 says after the template is closed
@@ -261,7 +264,7 @@ test_closed_issues() {
   setup_test_env "$test_name"
   s1="$(section 'Step 1: コンテキスト収集')"
 
-  cmd="$(printf '%s\n' "$s1" | awk '/^  R=\$\(gh repo view/ { inside = 1 } inside && /^  ```/ { exit } inside { print }')"
+  cmd="$(printf '%s\n' "$s1" | awk '/^  R=\$\(gh repo view/ { inside = 1 } inside && /^  ```/ { inside = 0 } inside { print }')"
   if [ -z "$cmd" ]; then
     echo "  FAIL: the call for closed issues is not in Step 1"; ok=1
   fi
