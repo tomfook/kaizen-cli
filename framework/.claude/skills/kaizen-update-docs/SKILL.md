@@ -46,6 +46,7 @@ description: >-
 | `docs/PROJECT_SUMMARY.md` を新しく作る。`updated` 以外の frontmatter か、節の見出しを変える | `.claude/skills/kaizen-update-docs/CASES.md § PROJECT_SUMMARY.md フォーマット維持ルール` |
 | `kaizen-ref-grep.py` の `fired=` に方向（`d1`〜`d7`）が出た。次の行の検索でヒットが出た | `.claude/skills/kaizen-update-docs/REF_CHECK.md § 参照チェックの読み方` |
 | `kaizen-ref-grep.py` を実行できない（git の管理外で `status=skipped`、`python3` が無い） | `.claude/skills/kaizen-update-docs/REF_CHECK.md § 実行できない回は、語で探す` |
+| 起票する件・残件の直す先が、kaizen-cli の配布物（`kaizen-` で始まるスキル・コマンド・エージェント、そのスクリプトとテンプレート）で、いまのプロジェクトが kaizen-cli 自身ではない | `.claude/skills/kaizen-reflect-learning/DEFECT_REPORT.md`（全体） |
 
 節だけを読むコマンド: `bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" --subtree <ファイル> '<見出し>'`。このスキルに条件つきの節を足すときは、分冊に置き、この表に 1 行足す（行の無い節は、読まれない）。
 
@@ -304,7 +305,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 | 操作 | 対象 | アクション |
 |------|------|-----------|
 | **剪定**（ファイル存在時） | `## Open items` で今セッションに完了した項目 / `## Deferred` で先送り理由・条件が解消・陳腐化した項目 | 削除提案 |
-| **追加** | 今セッションで「次にやる」と決めた未着手の実行可能項目 → `## Open items` へ。`/kaizen-reflect-learning` が「要熟考」として示した起票文（その場で knowledge/ に書かなかった提案）も、文面を変えずに `## Open items` へ。`/kaizen-audit-knowledge` が持ち越した提案の起票文も同じ（件名を変えない — 監査ログの `→ NEXT_STEPS:` がその件名を指している）。意図的に先送りした項目 → `## Deferred` へ（理由・条件＋日付付き） | 追加提案 |
+| **追加** | 今セッションで「次にやる」と決めた未着手の実行可能項目 → `## Open items` へ。`/kaizen-reflect-learning` が「要熟考」として示した起票文（その場で knowledge/ に書かなかった提案）も、文面を変えずに `## Open items` へ。`/kaizen-audit-knowledge` が持ち越した提案の起票文も同じ（件名を変えない — 監査ログの `→ NEXT_STEPS:` がその件名を指している）。意図的に先送りした項目 → `## Deferred` へ（理由・条件＋日付付き）。**直す先が kaizen-cli の配布物の件は、足さない**（「分冊と読む条件」の、配布物の行に従い、kaizen-cli の issue にする。承認は別に取る） | 追加提案 |
 | **観測を足す** | 既にある項目について、今回の作業で、同じことがまた起きた・再開のきっかけが成立した・見ると書いてあったことの結果が出た | 項目の末尾に `観測（<日付>, <#番号か作業>, <モデル>）: <起きたこと>` を足す提案（英語のファイルでは `Observed (<date>, <#number or work>, <model>): …`）。同じ事象で新しい項目を作らない |
 | **縮める** | Step 1 の出力の `next_steps_long:` の行の項目（`docs/NEXT_STEPS.md` が、大きさの目安を超えた回だけ） | `.claude/skills/kaizen-update-docs/CASES.md § 長い項目をその場で縮める` を読み、項目を、全文のあるコミットを指す 1 行の要約に書き換える提案 |
 | **畳む** | Step 1 の出力の `next_steps_fold:` の行の項目 | `.claude/skills/kaizen-update-docs/CASES.md § 観測を畳む` を読み、観測を、集計と直近の 1 件に置き換える提案 |
@@ -531,7 +532,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 
 ユーザーの承認を得てから更新を実行。実行するのは、Step 3 の「この承認に含まれる実行範囲」に書いて承認された範囲だけである。別枠の項目は、記号を挙げて選ばれたものだけを実行する。選ばれなかった項目は、書いた行き先に従う（起票が行き先なら、`docs/NEXT_STEPS.md` の `## Open items` に足す）。
 
-**残件を、報告だけに書かない**: 最後の報告に「残件」「今回の範囲外」「別件」「次回」として挙げる項目は、報告を書く前に `docs/NEXT_STEPS.md` に起票する（ファイルが無ければ、Step 2 の「NEXT_STEPS の棚卸し」のスケルトンで作る）。報告には、起票した項目を番号（`N12`）と件名で挙げる。報告にだけ書いた残件は、会話が終わると消える。Step 5 以降で出た残件も、起票してから Step 7 に進む。
+**残件を、報告だけに書かない**: 最後の報告に「残件」「今回の範囲外」「別件」「次回」として挙げる項目は、報告を書く前に `docs/NEXT_STEPS.md` に起票する（ファイルが無ければ、Step 2 の「NEXT_STEPS の棚卸し」のスケルトンで作る）。報告には、起票した項目を番号（`N12`）と件名で挙げる。報告にだけ書いた残件は、会話が終わると消える。Step 5 以降で出た残件も、起票してから Step 7 に進む。直す先が kaizen-cli の配布物の残件は、`docs/NEXT_STEPS.md` に起票せず、kaizen-cli の issue にする（「分冊と読む条件」の、配布物の行）。
 
 **教訓の棚卸しをした回の追加処理**: `docs/LEARNINGS.md` への編集（エントリの削除、候補のマーカー）をすべて終えてから、棚卸しの記録を書き、スクリプトをもう一度実行して確かめる（Step 2 の「棚卸しの記録を書く」。下の「最後に」の 1 回が、この確認を兼ねる）。「処理」と決めた候補が残る回は、最後の報告に候補の見出しを並べ、続けて `/kaizen-reflect-learning` を実行するよう案内する。
 
