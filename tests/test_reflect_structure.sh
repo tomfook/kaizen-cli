@@ -19,6 +19,8 @@
 #     is always recorded"
 #   - routing (the four choices, the lane that is not written at once) stays in
 #     the main flow, out of what the subagents read
+#   - a defect of a distributed file goes to an issue of kaizen-cli, after a search
+#     and an approval of its own; the commands for it are in one file, and are run here
 
 source "$(cd "$(dirname "$0")" && pwd)/helper.sh"
 
@@ -26,6 +28,7 @@ DIST="$KAIZEN_CLI_DIR/framework/.claude"
 SKILL_DIR="$DIST/skills/kaizen-reflect-learning"
 SKILL_MD="$SKILL_DIR/SKILL.md"
 CRITERIA_MD="$SKILL_DIR/CRITERIA.md"
+DEFECT_MD="$SKILL_DIR/DEFECT_REPORT.md"
 REFLECTOR="$DIST/agents/kaizen-learning-reflector.md"
 VERIFIER="$DIST/agents/kaizen-learning-verifier.md"
 KAIZEN_INIT="$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh"
@@ -661,6 +664,149 @@ test_payload_file() {
   teardown_test_env
 }
 
+# --- Test 14: a defect of a distributed file is reported to kaizen-cli ---
+
+# defect_command <fixed string> — the code block of DEFECT_REPORT.md that contains the string
+defect_command() {
+  LC_ALL=C awk -v want="$1" '
+    /^```bash$/ { inside = 1; block = ""; next }
+    /^```$/ { if (inside && index(block, want)) { printf "%s", block; n++ } inside = 0; next }
+    inside { block = block $0 "\n" }
+    END { exit n != 1 }
+  ' "$DEFECT_MD" || { echo "  FAIL: exactly one code block of DEFECT_REPORT.md should contain '$1'" >&2; return 1; }
+}
+
+test_defect_report_text() {
+  local test_name="reflect: a defect of a distributed file becomes an issue of kaizen-cli, never an entry of the project's NEXT_STEPS"
+  setup_test_env "$test_name"
+  local ok=0 f lane step5 step8 row files order
+  local X="$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh"
+  local ref='`.claude/skills/kaizen-reflect-learning/DEFECT_REPORT.md`'
+
+  lane="$(bash "$X" "$SKILL_MD" '要熟考の行き先' 2>/dev/null)" || ok=1
+  assert_output_contains "$lane" '| 読む条件 | 読むファイル |' || ok=1
+  row="$(grep -F -- "| $ref" <<<"$lane")" || { echo "  FAIL: the lane should have a row for DEFECT_REPORT.md"; ok=1; }
+  assert_output_contains "$row" 'いまのプロジェクトが kaizen-cli 自身ではない' || ok=1
+  assert_output_contains "$row" '従わなかった件（「外れた側の誤り」）も含む' || ok=1
+  assert_output_contains "$row" '`docs/NEXT_STEPS.md` には足さない' || ok=1
+  # The earlier wording: an entry in the project's file that only says "report it".
+  assert_file_lacks "$SKILL_MD" '起票文に「kaizen-cli のリポジトリへ報告する」と書く' || ok=1
+  step5="$(bash "$X" "$SKILL_MD" 'Step 5: ユーザー確認（必須・スキップ不可）' 2>/dev/null)" || ok=1
+  assert_output_contains "$step5" 'ほかの項目への承認は、報告を含まない' || ok=1
+  assert_output_contains "$step5" '| 要熟考のうち、kaizen-cli への報告 |' || ok=1
+  step8="$(bash "$X" "$SKILL_MD" 'Step 8: 変更内容報告' 2>/dev/null)" || ok=1
+  assert_output_contains "$step8" 'kaizen-cli への報告の結果' || ok=1
+
+  # Search, write, approve, create: in this order, and nothing leaves before the approval.
+  order="$(grep -E '^### [0-9]\. ' "$DEFECT_MD" | tr '\n' ' ')"
+  if [ "$order" != '### 1. 既に報告・判断されていないかを探す ### 2. 報告を書く ### 3. 承認を得る ### 4. 作る ' ]; then
+    echo "  FAIL: the steps of DEFECT_REPORT.md are not in the expected order: $order"
+    ok=1
+  fi
+  assert_file_contains "$DEFECT_MD" '3 の承認までは、外に何も送らない' || ok=1
+  assert_file_contains "$DEFECT_MD" '本文の**全文**を見せ' || ok=1
+  assert_file_contains "$DEFECT_MD" '提案への承認は、報告を含まない' || ok=1
+  assert_file_contains "$DEFECT_MD" 'ユーザーに確認できないセッションでは、作らない' || ok=1
+  assert_file_contains "$DEFECT_MD" '**使う側の情報は、既定では書かない**' || ok=1
+  assert_file_contains "$DEFECT_MD" '同じ不備の、開いている issue | 新しく作らない' || ok=1
+  assert_file_contains "$DEFECT_MD" '`total=` の行が出なければ、検索できていない（0 件ではない）' || ok=1
+  assert_file_contains "$DEFECT_MD" '`docs/NEXT_STEPS.md` には足さない（残すように、ユーザーが頼んだときを除く）' || ok=1
+
+  # One procedure: the others name the file, and do not write the command again.
+  for f in "$DIST/skills/kaizen-update-docs/SKILL.md" "$DIST/commands/kaizen-audit-knowledge.md"; do
+    assert_file_contains "$f" "$ref" "$(basename "$f") should name the procedure" || ok=1
+  done
+  assert_file_contains "$DIST/skills/kaizen-update-docs/SKILL.md" '**直す先が kaizen-cli の配布物の件は、足さない**' || ok=1
+  assert_file_contains "$DIST/skills/kaizen-update-docs/SKILL.md" '直す先が kaizen-cli の配布物の残件は、`docs/NEXT_STEPS.md` に起票せず、kaizen-cli の issue にする' || ok=1
+  files="$(grep -rlE 'gh issue (create|comment)' "$DIST" | sort)"
+  if [ "$files" != "$DEFECT_MD" ]; then
+    echo "  FAIL: only DEFECT_REPORT.md should create an issue or a comment, got:"
+    printf '%s\n' "$files" | sed 's/^/    | /'
+    ok=1
+  fi
+  # It is routing: what the subagents read does not name it.
+  for f in "$CRITERIA_MD" "$REFLECTOR" "$VERIFIER"; do
+    assert_file_lacks "$f" "DEFECT_REPORT" || ok=1
+  done
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+test_defect_report_commands() {
+  local test_name="reflect: the commands of the report tell a search that did not run from no hit, and find what should not be written"
+  setup_test_env "$test_name"
+  local ok=0 cmd out rc dir p="$TEST_HOME/secret-proj" log="$TEST_HOME/gh.log"
+
+  # Is this kaizen-cli itself?
+  cmd="$(defect_command 'self=yes')" || ok=1
+  mkdir -p "$p" "$TEST_HOME/bin" "$TEST_HOME/clone" "$TEST_HOME/tmp"
+  out="$(cd "$p" && bash -c "$cmd")" || ok=1
+  [ "$out" = "self=no" ] || { echo "  FAIL: another project should give self=no, got: $out"; ok=1; }
+  out="$(cd "$KAIZEN_CLI_DIR" && bash -c "$cmd")" || ok=1
+  [ "$out" = "self=yes" ] || { echo "  FAIL: this repository should give self=yes, got: $out"; ok=1; }
+
+  # The search of the issues, with a gh that writes down what it was asked.
+  cat > "$TEST_HOME/bin/gh" <<'EOF'
+#!/bin/bash
+printf '%s|%s\n' "$PWD" "$*" >> "$GH_LOG"
+case "$1" in
+  repo) [ "$GH_MODE" = no-repo ] && { echo "Could not resolve to a Repository" >&2; exit 1; }
+        echo "owner/kaizen" ;;
+  api)  [ "$GH_MODE" = no-search ] && { echo "HTTP 422" >&2; exit 1; }
+        echo "total=0 rows=0 incomplete=false" ;;
+esac
+EOF
+  chmod +x "$TEST_HOME/bin/gh"
+  cmd="$(defect_command 'search/issues')" || ok=1
+  cmd="${cmd//<語>/some-word}"
+  search() {
+    : > "$log"
+    rc=0
+    out="$(cd "$p" && PATH="$TEST_HOME/bin:$PATH" GH_LOG="$log" GH_MODE="$1" \
+      KAIZEN_CLI_DIR="$TEST_HOME/clone" bash -c "$cmd" 2>/dev/null)" || rc=$?
+  }
+  search ok
+  assert_output_contains "$out" "repo=owner/kaizen" || ok=1
+  assert_output_contains "$out" "total=0 rows=0" || ok=1
+  assert_file_contains "$log" "/clone|repo view" "the repository should be that of the kaizen-cli checkout, not of the project" || ok=1
+  assert_file_contains "$log" "q=repo:owner/kaizen is:issue some-word" "closed issues should be searched as well" || ok=1
+  search no-repo
+  if [ "$rc" -eq 0 ] || [ -n "$out" ] || grep -qF 'api' "$log"; then
+    echo "  FAIL: without a repository nothing should be searched or printed, got rc=$rc: $out"
+    ok=1
+  fi
+  search no-search
+  if [ "$rc" -eq 0 ]; then echo "  FAIL: a failed search should not exit 0"; ok=1; fi
+  assert_output_not_contains "$out" "total=" "a failed search is not zero hits" || ok=1
+
+  # The place for the text is outside the project.
+  cmd="$(defect_command 'mktemp -d')" || ok=1
+  out="$(cd "$p" && TMPDIR="$TEST_HOME/tmp" bash -c "$cmd")" || ok=1
+  dir="${out#dir=}"
+  case "$dir" in
+    "$TEST_HOME/tmp/"*) [ -d "$dir" ] || { echo "  FAIL: not made: $dir"; ok=1; dir="$TEST_HOME/tmp"; } ;;
+    *) echo "  FAIL: expected dir=<TMPDIR>/…, got: $out"; ok=1; dir="$TEST_HOME/tmp" ;;
+  esac
+
+  # What should not be written: the path and the name of the project, in the title too.
+  cmd="$(defect_command 'basename "$PWD"')" || ok=1
+  cmd="${cmd//<置き場>/$dir}"
+  cmd="${cmd//<本文にある語>/control-word}"
+  cmd="${cmd//<ほかに書かない名前>/Example Corp}"
+  printf '%s\n' 'fix: Secret-Proj fails' > "$dir/title"
+  printf '%s\n' 'a control-word' "at $TEST_HOME/x" 'for example corp' 'harmless' > "$dir/body.md"
+  out="$(cd "$p" && HOME="$TEST_HOME" bash -c "$cmd")" || ok=1
+  assert_output_contains "$out" "title:1:" "the title should be searched too" || ok=1
+  assert_output_contains "$out" "body.md:1:" || ok=1
+  assert_output_contains "$out" "body.md:2:" || ok=1
+  assert_output_contains "$out" "body.md:3:" || ok=1
+  assert_output_not_contains "$out" "harmless" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Run ---
 
 echo "=== reflect-learning structure tests ==="
@@ -677,5 +823,7 @@ test_claims_and_size
 test_offscript_and_candidates
 test_own_flow_exception
 test_payload_file
+test_defect_report_text
+test_defect_report_commands
 
 print_results

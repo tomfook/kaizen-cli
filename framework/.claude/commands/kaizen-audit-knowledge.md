@@ -250,6 +250,7 @@ Step 1.5 の時点には無かった行が「Broken relative links」「Broken a
      - 書く前に、同じ依頼が既にあるか（``bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 --max-lines 100 '→ project `<project-id>`'``）と、ミラーのエントリに `**訂正依頼は採らない**`（`**Correction request declined**`）の行があるかを確かめる。どちらかがあれば、書き足さない（前者は `（→ 訂正依頼: <前回の日付>）`、後者は `[保護]` とする）
      - 監査を実行したプロジェクト自身の教訓なら、この行は使わない（上の起票文にする）
      - 最後の報告に、依頼したプロジェクトの id を並べ、そのプロジェクトで `/kaizen-update-docs` を実行すると拾われることを伝える
+   - **直す先が kaizen-cli の配布物（`kaizen-` で始まるスキル・コマンド・エージェント、そのスクリプトとテンプレート）のとき**も、起票文を作らず、`.claude/skills/kaizen-reflect-learning/DEFECT_REPORT.md` を読んで kaizen-cli に報告する（kaizen-cli 自身のプロジェクトで監査した回を除く）。実施結果には `[スコープ外] 候補X（→ kaizen-cli #<番号>）` と書く。作れなかった・断られたなら、番号の代わりにその旨を書く
    - 追跡しないと決めた提案は、`[過剰]` か `[保護]` である（`[スコープ外]` のまま追跡先を空にしない）
 6. **採らなかった昇格候補**（learning-auditor の候補）は、次のどれにするかをその場で決める:
    - 起票する（上の手順 5 と同じ。反映先が決まらない・前提の確認が要る候補）
