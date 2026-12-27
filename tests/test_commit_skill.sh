@@ -9,6 +9,10 @@
 # when a section of the supporting file must be read (a section without a
 # condition in SKILL.md is never read).
 #
+# The commit itself is made by kaizen-project-commit.sh, which has its own tests
+# (test_project_commit.sh). The form without the script is in the supporting
+# file, and its commands are taken from there and run below.
+#
 # The second half runs git in throwaway repositories. Every rule of the skill
 # that says "git does X" is reproduced there: a commit without paths takes what
 # another session staged, a renamed file needs both of its paths, a path given
@@ -156,42 +160,60 @@ test_invoked_every_time() {
   record_result "$test_name" "$ok"
 }
 
-# --- Test 1: the commit command names its paths ---
+# --- Test 1: the commit is made by the script, in two calls ---
 test_commit_form() {
-  local test_name="form: the examples commit with -- <paths>, and the message comes from stdin or a file"
+  local test_name="form: the skill stages and commits through the script in two calls, and the form without it names its paths"
   setup_test_env "$test_name"
-  local ok=0 run
+  local ok=0 run manual item fence script='bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-project-commit.sh"'
 
-  assert_file_contains "$SKILL" "git commit -F - -- <paths> <<'EOF'" || ok=1
-  assert_file_contains "$SKILL" 'git commit -F <message-file> -- <paths>' || ok=1
-  if grep -nF 'git commit -m "$(cat' "$SKILL" "$CASES" >/dev/null 2>&1; then
-    echo "  FAIL: the old form (message in a command substitution, no paths) is still there"
+  assert_file_contains "$SKILL" "  $script stage -- <paths>" || ok=1
+  assert_file_contains "$SKILL" "$script commit --staged <値> -F - <<'EOF'" || ok=1
+  assert_file_contains "$SKILL" "$script commit --staged <値> -F <message-file>" || ok=1
+  # The example is what gets copied: no plain git command, and no block with both calls.
+  fence="$(awk '/^ *```/ { f = !f; n += f; next } f { print n ": " $0 }' "$SKILL")"
+  assert_output_not_contains "$fence" "git commit" "no code block of SKILL.md should commit without the script" || ok=1
+  assert_output_not_contains "$fence" "git add" "no code block of SKILL.md should stage without the script" || ok=1
+  if [ "$(grep -c 'kaizen-project-commit' <<<"$fence")" != "$(grep 'kaizen-project-commit' <<<"$fence" | cut -d: -f1 | sort -u | wc -l | tr -d ' ')" ]; then
+    echo "  FAIL: a code block of SKILL.md has more than one call of the script"
     ok=1
   fi
 
   run="$(section "$SKILL" 'コミット実行')" || ok=1
-  assert_output_contains "$run" "- [ ] **パスを付けてコミットする**: \`git add\` に渡したのと同じパスを、\`--\` のあとに並べる。" || ok=1
-  assert_output_contains "$run" "パスを付けない \`git commit\` は、ステージされているものをすべて確定する" || ok=1
+  assert_output_contains "$run" "- [ ] **\`staged=\` の値を渡して、コミットする**: \`stage\` とは別の呼び出しで行う" || ok=1
+  assert_output_contains "$run" "  - **\`stage\` と \`commit\` を、1 回の呼び出しにまとめない**" || ok=1
   assert_output_contains "$run" "- [ ] **メッセージは、標準入力（HEREDOC）かファイルで渡す**" || ok=1
   assert_output_contains "$run" "ファイルに書いて渡す — 本文の中に終端語と同じ行があると、メッセージはそこで切れ、残りの行はコマンドとして実行される" || ok=1
-  assert_output_contains "$run" "- オプションは \`--\` の前に置く。" || ok=1
-  assert_output_contains "$run" "- 新しいファイルも、先に \`git add\` する。" || ok=1
-
-  # After the commit: three commands, and what each is read for.
-  assert_output_contains "$run" "- [ ] **コミット後に確認する**:" || ok=1
-  for item in 'git show --stat --format= HEAD' 'git log -1 --format=%B' 'git status --short'; do
-    assert_output_contains "$run" "  $item" "the check after the commit should run '$item'" || ok=1
+  assert_output_contains "$run" "\`message:\` の 1 行目が件名で、本文が最後の行まであるか。" || ok=1
+  assert_output_contains "$run" "\`remaining:\` に、今回のファイルが残っていないか" || ok=1
+  assert_output_contains "$run" "フックを飛ばしてやり直さない" || ok=1
+  # Every status that `commit` can end with has a row, and the names are the script's.
+  for item in committed committed-differs changed too-soon unknown error; do
+    assert_output_contains "$run" "\`$item\`" "the table should name the status '$item'" || ok=1
+    grep -qE "finish $item [0-9]|r=$item" "$KAIZEN_CLI_DIR/framework/bin/kaizen-project-commit.sh" || {
+      echo "  FAIL: the script does not print the status '$item'"
+      ok=1
+    }
   done
-  assert_output_contains "$run" "1 行目が件名になっているか（\`git status\` は、メッセージが壊れていても何も出さない）" || ok=1
-  assert_output_contains "$run" "残っていれば、パスから漏れている" || ok=1
 
-  # The table of prohibitions carries the same rule, with its two exceptions.
-  assert_file_contains "$SKILL" "| **パスを付けない \`git commit\`** |" || ok=1
+  # Without the script: the same order, by hand.
+  manual="$(section "$CASES" 'スクリプトを使えない回')" || ok=1
+  assert_output_contains "$manual" "スクリプトが拒否した（\`refused:\`・\`status=changed\` など）ことは、使えないことではない。" || ok=1
+  assert_output_contains "$manual" "\`git add <paths>\` は個別ファイル指定（\`git add -A\` / \`git add .\` は使わない）。出力を捨てない" || ok=1
+  assert_output_contains "$manual" "5. **差分を読み終えてから、別の呼び出しで、パスを付けてコミットする**" || ok=1
+  assert_output_contains "$manual" "   git commit -F <message-file> -- <paths>" || ok=1
+  assert_output_contains "$manual" "- オプションは \`--\` の前に置く。" || ok=1
+  assert_output_contains "$manual" "- 新しいファイルも、先に \`git add\` する。" || ok=1
+  assert_output_contains "$manual" "パスを付けたコミットは、ステージした版ではなく、作業ツリーのいまの内容をコミットする" || ok=1
+  for item in 'git diff --cached --name-status' 'git diff --cached -- <paths>' 'git show --stat --format= HEAD' 'git log -1 --format=%B' 'git status --short'; do
+    assert_output_contains "$manual" "   $item" "the form without the script should run '$item'" || ok=1
+  done
+  in_order "$manual" "   git diff --cached -- <paths>" "   git commit -F <message-file> -- <paths>" || ok=1
+  in_order "$manual" "   git commit -F <message-file> -- <paths>" "   git show --stat --format= HEAD" || ok=1
+
+  # The table of prohibitions carries the same rules, the second with its two exceptions.
+  assert_file_contains "$SKILL" "| **差分を読む前にコミットする**（" || ok=1
+  assert_file_contains "$SKILL" "| **パスを付けない \`git commit\`** | ステージされているものをすべて確定する。" || ok=1
   assert_file_contains "$SKILL" "例外は 2 つだけである: \`.claude/skills/kaizen-committing-project/COMMIT_CASES.md § ステージした版と作業ツリーの版が違うファイル\` の手順と、衝突を解消したマージの確定（\`.claude/skills/kaizen-committing-project/COMMIT_CASES.md § マージコミット\`） |" || ok=1
-  if grep -nF '唯一の例外' "$SKILL" >/dev/null 2>&1; then
-    echo "  FAIL: 'the only exception' is still there, and there are two now"
-    ok=1
-  fi
 
   teardown_test_env
   record_result "$test_name" "$ok"
@@ -201,7 +223,7 @@ test_commit_form() {
 test_stage_and_look() {
   local test_name="stage: what was staged is listed and read before the message is written, and an edit after it starts over"
   setup_test_env "$test_name"
-  local ok=0 body stage msg
+  local ok=0 body stage msg label
 
   body="$(cat "$SKILL")"
   in_order "$body" "## コミット前チェックリスト" "## ステージと確認" || ok=1
@@ -209,25 +231,30 @@ test_stage_and_look() {
   in_order "$body" "## コミットメッセージ生成チェック" "## コミット実行" || ok=1
 
   stage="$(section "$SKILL" 'ステージと確認')" || ok=1
-  assert_output_contains "$stage" "上から順に行う。" || ok=1
-  assert_output_contains "$stage" "- [ ] **ステージ**: \`git add <paths>\` は個別ファイル指定（\`git add -A\` / \`git add .\` は使わない）。出力を捨てない" || ok=1
-  assert_output_contains "$stage" "- [ ] **ステージしたものを見る**: 見るのは、編集したときの記憶ではなく、ステージした結果である" || ok=1
-  assert_output_contains "$stage" "  git diff --cached --name-status" || ok=1
-  assert_output_contains "$stage" "  git diff --cached -- <paths>" || ok=1
-  assert_output_contains "$stage" "**今回編集したファイルがすべてあるか**（無ければ、ステージが漏れている）" || ok=1
-  assert_output_contains "$stage" "**今回の範囲に無いファイルがあるか**" || ok=1
+  assert_output_contains "$stage" "\`git add\` と \`git commit\` を自分で並べて代えない。" || ok=1
+  assert_output_contains "$stage" "- [ ] **ステージして、差分を出す**: 編集・作成・削除したファイルを、1 つずつ名前で渡す" || ok=1
+  assert_output_contains "$stage" "**今回編集したファイルがすべてあるか**。" || ok=1
+  assert_output_contains "$stage" "覚えが無ければ、ほかのセッションの変更なので、触らない |" || ok=1
+  assert_output_contains "$stage" "- [ ] **差分を、最後の行まで読む**: 見るのは、編集したときの記憶ではなく、ステージした結果である。" || ok=1
+  assert_output_contains "$stage" "そのファイルを Read で、最後の行まで読む" || ok=1
+  assert_output_contains "$stage" "  - **ステージの前に作業ツリーの差分を読んでいても、省かない**。" || ok=1
   assert_output_contains "$stage" "同じファイルに前から残っていた未コミットの変更（以前の作業の残り、ほかのセッションが書いた行）は、ここにしか出ない" || ok=1
   assert_output_contains "$stage" "自分のものでない行があれば、そのファイルはコミットせず、ユーザーに伝える" || ok=1
-  assert_output_contains "$stage" "**メッセージ本文に書くファイル名と件数は、1 つ目の出力から写す**" || ok=1
-  assert_output_contains "$stage" "- [ ] **このあとで編集したら、ステージからやり直す**: パスを付けたコミットは、ステージした版ではなく、作業ツリーのいまの内容をコミットする。" || ok=1
-  in_order "$stage" "- [ ] **ステージ**:" "- [ ] **ステージしたものを見る**:" || ok=1
+  assert_output_contains "$stage" "全部は読まないファイル（ロックファイルなど、ツールが生成したもの）がある回は、その名前と理由を、コミットの報告に書く" || ok=1
+  assert_output_contains "$stage" "- [ ] **このあとで編集したら、\`stage\` からやり直す**" || ok=1
+  in_order "$stage" "- [ ] **ステージして、差分を出す**:" "- [ ] **差分を、最後の行まで読む**:" || ok=1
+  # The lines the table explains are lines the script prints.
+  for label in file other_staged not_given unchanged secret binary refused; do
+    assert_output_contains "$stage" "\`$label:\`" || ok=1
+    assert_file_contains "$KAIZEN_CLI_DIR/framework/bin/kaizen-project-commit.sh" "print_list \"$label\"" || ok=1
+  done
 
   # Before anything is staged: what another session staged is recognised and left alone.
   assert_file_contains "$SKILL" "- [ ] \`git status --short\` で変更対象を確認。**1 列目に印のあるファイル（既にステージされている変更）が、自分でステージしたものかを見る**。" || ok=1
   assert_file_contains "$SKILL" "触らない（ステージから外すこともしない）。" || ok=1
 
   msg="$(section "$SKILL" 'コミットメッセージ生成チェック')" || ok=1
-  assert_output_contains "$msg" "- [ ] body に書く件数と「含めた」「除いた」は、\`git diff --cached --name-status\` の出力と照合する。行数・サイズは、実行したコマンドの出力から写す（「約」で丸めた推定を書かない）" || ok=1
+  assert_output_contains "$msg" "- [ ] 差分を読み終えてから書く。body に書くファイル名・件数と「含めた」「除いた」は、\`stage\` の \`file:\` の行から写す。行数・サイズは、実行したコマンドの出力から写す（「約」で丸めた推定を書かない）" || ok=1
 
   teardown_test_env
   record_result "$test_name" "$ok"
@@ -247,7 +274,7 @@ test_reference_scan() {
   assert_file_contains "$SKILL" "  - **既存の記述を訂正・撤回・限定した変更**なら、\`--term <旧い記述の語>\` を足す（複数可）。渡すのは、消した側の値・名前である。" || ok=1
 
   # The skill does not bring a second gate: one script, read in one place.
-  if grep -nF -- '--staged' "$SKILL" "$CASES" >/dev/null 2>&1; then
+  if grep -nE 'check-refs[^`]*--staged' "$SKILL" "$CASES" >/dev/null 2>&1; then
     echo "  FAIL: the skill should not add a second reference gate (--staged); kaizen-ref-grep.py judges the same lines"
     ok=1
   fi
@@ -316,14 +343,14 @@ test_cases_wording() {
   assert_output_contains "$part" "プレースホルダを仮の値に置き換えてから通す" || ok=1
 
   part="$(section "$CASES" 'リネーム・移動・削除を含むコミット')" || ok=1
-  assert_output_contains "$part" "git add <new> <other-changed-files>" || ok=1
-  assert_output_contains "$part" "git commit -F <message-file> -- <old> <new> <other-changed-files>" || ok=1
+  assert_output_contains "$part" 'kaizen-project-commit.sh" stage -- <old> <new> <other-changed-files>' || ok=1
+  assert_output_contains "$part" "- **新しいパスだけを渡すと、旧パスの削除がステージに残る**" || ok=1
   assert_output_contains "$part" "| \`git add\` | **渡さない** |" || ok=1
   assert_output_contains "$part" "| \`git commit\` | **渡す** |" || ok=1
-  assert_output_contains "$part" "- \`git add\` の出力を \`2>/dev/null\` で捨てない。" || ok=1
 
   part="$(section "$CASES" 'ステージした版と作業ツリーの版が違うファイル')" || ok=1
   assert_output_contains "$part" "このパスを付けてコミットすると、削除が**黙って消える**。" || ok=1
+  assert_output_contains "$part" "スクリプトの \`stage\` は、このパスを拒否する" || ok=1
   assert_output_contains "$part" "1. \`git diff --cached --name-status\` を実行し、ステージされているのが、その削除だけであることを確かめる" || ok=1
   assert_output_contains "$part" "3. \`git ls-files <file>\` が何も返さないことを確かめる" || ok=1
   assert_output_contains "$part" "自分のものでなければ、コミットせず、ユーザーに伝える。" || ok=1
@@ -502,10 +529,10 @@ test_docs_both_languages() {
     "コミット用のスキル（\`kaizen-committing-project\`）は、プロジェクト自身のリポジトリにも同じ規則を当てる。" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "コミットには \`-- <paths>\` を付け" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "どの節をいつ読むかは \`SKILL.md\` の表が決める" || ok=1
-  assert_file_contains "$d/CUSTOMIZATION.md" "a look at what was staged, and a commit that names its paths." || ok=1
+  assert_file_contains "$d/CUSTOMIZATION.md" "a look at what was staged, in a call of its own (\`kaizen-project-commit.sh\`), and a commit that names its paths." || ok=1
   assert_file_contains "$d/CUSTOMIZATION.md" "are in its supporting file \`COMMIT_CASES.md\` |" || ok=1
-  assert_file_contains "$d/CUSTOMIZATION.md" "(renames, untracking, split commits, branch choice, merge commits, merging a pull request)" || ok=1
-  assert_file_contains "$d/CUSTOMIZATION.ja.md" "（リネーム、追跡の解除、コミットの分割、ブランチの選び方、マージコミット、プルリクエストのマージ）" || ok=1
+  assert_file_contains "$d/CUSTOMIZATION.md" "(renames, untracking, split commits, branch choice, merge commits, merging a pull request, a commit without the script)" || ok=1
+  assert_file_contains "$d/CUSTOMIZATION.ja.md" "（リネーム、追跡の解除、コミットの分割、ブランチの選び方、マージコミット、プルリクエストのマージ、スクリプトを使わないコミット）" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.md" "A merge commit is the one commit the checklist is not applied to" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.md" "git refuses a commit with paths while a merge is in progress" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "マージコミットだけは、チェックリストを当てない。" || ok=1
@@ -518,9 +545,16 @@ test_docs_both_languages() {
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "マージを、テストした版に結び付ける" || ok=1
   assert_file_contains "$d/QUICKSTART.md" "only the commit that was tested is merged" || ok=1
   assert_file_contains "$d/QUICKSTART.ja.md" "テストした版に限ってマージし" || ok=1
-  assert_file_contains "$d/CUSTOMIZATION.ja.md" "ステージしたものの確認・パスを付けたコミット。" || ok=1
+  assert_file_contains "$d/CUSTOMIZATION.ja.md" "呼び出しを分けた、ステージしたものの確認（\`kaizen-project-commit.sh\`）・パスを付けたコミット。" || ok=1
   assert_file_contains "$d/CUSTOMIZATION.ja.md" "は、分冊 \`COMMIT_CASES.md\` にある |" || ok=1
 
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "**A check that has to come before a step gets a call of its own.**" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "**ある手順の前に要る確認は、呼び出しを分ける。**" || ok=1
+  # What it does not prove is said where the reasons are, in both languages.
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "The id says which content was printed, not that anyone read it" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "値が示すのは、どの内容を出力したかで、読まれたことではない" || ok=1
+  assert_file_contains "$d/QUICKSTART.md" "a permission rule or a Claude Code hook written for \`git commit\` does not match this command" || ok=1
+  assert_file_contains "$d/QUICKSTART.ja.md" "\`git commit\` に合わせた権限の設定や Claude Code のフックは、このコマンドには当たりません" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.md" "A file with long lines is read as a diff by character" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "1 行の長いファイルは、文字単位の差分で読む。" || ok=1
 
@@ -740,7 +774,7 @@ test_git_append_only() {
 
 # --- Test 15: the search for secrets in the added lines, run as the skill writes it ---
 test_git_secret_search() {
-  local test_name="git: the secret search of the skill finds the words in staged lines, misses an unnamed value, and does not show a binary file"
+  local test_name="git: the secret search of the form without the script finds the words in staged lines, misses an unnamed value, and does not show a binary file"
   setup_test_env "$test_name"
   local ok=0 stage list cmd hits
 
@@ -748,18 +782,19 @@ test_git_secret_search() {
   list="$(section "$SKILL" 'コミット前チェックリスト')" || ok=1
   assert_output_contains "$list" "- [ ] **機密情報（ファイルの名前で）**: 名前から中身が鍵・認証情報と分かるファイル" || ok=1
   stage="$(section "$SKILL" 'ステージと確認')" || ok=1
-  in_order "$stage" "- [ ] **ステージしたものを見る**:" "- [ ] **機密情報を、足した行から探す**:" || ok=1
-  in_order "$stage" "- [ ] **機密情報を、足した行から探す**:" "- [ ] **このあとで編集したら、ステージからやり直す**:" || ok=1
   assert_output_contains "$stage" "差分を読む代わりにはならない" || ok=1
+  stage="$(section "$CASES" 'スクリプトを使えない回')" || ok=1
   assert_output_contains "$stage" "ヒットは、\`+++ \` で始まらない行である" || ok=1
   assert_output_contains "$stage" "行数の 2 列が \`-\` になるファイルがそれである" || ok=1
 
   # The command is taken from the skill, so the run below checks what is distributed.
-  cmd="$(grep -F '  git diff --cached -U0 -- <paths> | grep -iE ' "$SKILL" | head -1 | sed 's/^  //')"
+  cmd="$(grep -F '  git diff --cached -U0 -- <paths> | grep -iE ' "$CASES" | head -1 | sed 's/^ *//' || true)"
   if [ -z "$cmd" ]; then
-    echo "  FAIL: the search command is not in SKILL.md"
+    echo "  FAIL: the search command is not in COMMIT_CASES.md"
     ok=1
   fi
+  # The script searches for the same words.
+  assert_output_contains "$cmd" "($(sed -n "s/^SECRET_WORDS='\(.*\)'$/\1/p" "$KAIZEN_CLI_DIR/framework/bin/kaizen-project-commit.sh"))" || ok=1
   cmd="${cmd//<paths>/a.txt new.cfg key.bin}"
 
   new_repo secrets
@@ -1019,20 +1054,21 @@ test_git_long_lines() {
   stage="$(section "$SKILL" 'ステージと確認')" || ok=1
   assert_output_contains "$stage" "  - **1 行が長くて、どこが変わったかを読み取れないファイル**" || ok=1
   assert_output_contains "$stage" "節の全文を読むことでは代えない" || ok=1
-  assert_output_contains "$stage" "\`--word-diff-regex=.\` を外さない" || ok=1
+  assert_output_contains "$stage" "\`stage --chars -- <paths>\` で、同じ内容を文字単位の差分で読む" || ok=1
   assert_output_contains "$stage" "**改行だけの変更には、\`+\` も \`-\` も付かない**" || ok=1
-  assert_output_contains "$stage" "どちらも無いハンクは、上の 2 つ目のコマンドで読む" || ok=1
+  assert_output_contains "$stage" "どちらも無いハンクは、\`--chars\` を付けない差分で読む" || ok=1
+  stage="$(section "$CASES" 'スクリプトを使えない回')" || ok=1
+  assert_output_contains "$stage" "\`--word-diff-regex=.\` を外さない" || ok=1
   assert_output_contains "$stage" "\`locale charmap\` が \`UTF-8\` を返す環境で実行する" || ok=1
-  in_order "$stage" "  git diff --cached -- <paths>" "    git diff --cached --word-diff=porcelain" || ok=1
-  in_order "$stage" "    git diff --cached --word-diff=porcelain" "**機密情報を、足した行から探す**" || ok=1
+  in_order "$stage" "  git diff --cached -- <paths>" "   git diff --cached --word-diff=porcelain" || ok=1
 
   # The commands are taken from the skills, so the runs below check what is distributed.
-  cmd="$(grep -F 'git diff --cached --word-diff=porcelain ' "$SKILL" | head -1 | sed 's/^ *//')"
+  cmd="$(grep -F 'git diff --cached --word-diff=porcelain ' "$CASES" | head -1 | sed 's/^ *//' || true)"
   cmd="${cmd//<paths>/long.md}"
   del="$(grep -oE 'git diff --word-diff[^`]* -- <file>' "$EDITING/DELETION_MOVE.md" | head -1 || true)"
   del="${del//<file>/long.md}"
   if [ -z "$cmd" ] || [ -z "$del" ]; then
-    echo "  FAIL: the commands should be in SKILL.md and DELETION_MOVE.md (got '$cmd', '$del')"
+    echo "  FAIL: the commands should be in COMMIT_CASES.md and DELETION_MOVE.md (got '$cmd', '$del')"
     ok=1
   fi
 
