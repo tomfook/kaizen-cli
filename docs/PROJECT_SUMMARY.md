@@ -3,9 +3,9 @@ project:
   id: "kaizen-cli"
   name: "Kaizen-CLI"
   status: released          # planning | developing | released | completed | on-hold
-  keywords: [claude-code, knowledge, workflow, framework, kaizen, registry, i18n, templates, symlink, idempotent, git-init, project-registry, testing, subagent, verification, unregister, audit, auto-memory, cross-project-learning, promotion-marker, next-steps, link-sync, static-lint, section-extract, reference-check, pathspec-commit, commit-cases, reference-gate, derived-index, criteria-split, fact-payload, payload-file, knowledge-search, purpose-criteria, deliberate-lane, promotion-candidate, inventory-log, off-script-steps, docs-inventory, evidence, ref-grep, stale-reference, approval-range, completion-checklist, reading-scope, held-back-section, reading-range, issue-source, byte-size, audit-flow, skill-skeleton, verbatim-split, ledger-rotation, merge-commit, correction-request, reread-list, rule-review, decision-sorting, registry-sync, commit-range, secret-search, mirror-restore, observation-fold, pull-request-merge, mutation-check, item-number]
+  keywords: [claude-code, knowledge, workflow, framework, kaizen, registry, i18n, templates, symlink, idempotent, git-init, project-registry, testing, subagent, verification, unregister, audit, auto-memory, cross-project-learning, promotion-marker, next-steps, link-sync, static-lint, section-extract, reference-check, pathspec-commit, commit-cases, reference-gate, derived-index, criteria-split, fact-payload, payload-file, knowledge-search, purpose-criteria, deliberate-lane, promotion-candidate, inventory-log, off-script-steps, docs-inventory, evidence, ref-grep, stale-reference, approval-range, completion-checklist, reading-scope, held-back-section, reading-range, issue-source, byte-size, audit-flow, skill-skeleton, verbatim-split, ledger-rotation, merge-commit, correction-request, reread-list, rule-review, decision-sorting, registry-sync, commit-range, secret-search, mirror-restore, observation-fold, pull-request-merge, mutation-check, item-number, decision-record]
   created: "2026-02-18"
-  updated: "2026-12-26"
+  updated: "2026-12-27"
 ---
 
 # Kaizen-CLI
@@ -41,6 +41,8 @@ This section names the parts, and changes when a part is added, removed, or rena
 
 See [DESIGN_PRINCIPLES.md](./DESIGN_PRINCIPLES.md) for architecture decisions and knowledge management patterns.
 
+- **D1. The design of what is distributed is recorded in `DESIGN_PRINCIPLES`, not copied to `docs/decisions/`** — Reason: users read it in both languages and the rules in `CLAUDE.md` point there; a second copy goes stale / Scope: this repository, the design of the distributed files
+
 ## Notes
 
 - This repo is distribution-only (read-only). User knowledge lives in `$KAIZEN_KNOWLEDGE_DIR`.
@@ -52,6 +54,7 @@ See [DESIGN_PRINCIPLES.md](./DESIGN_PRINCIPLES.md) for architecture decisions an
 - `PROJECT_SUMMARY.md` - Project overview (this file)
 - [LEARNINGS.md](./LEARNINGS.md) - Project-specific lessons
 - [NEXT_STEPS.md](./NEXT_STEPS.md) - Open items and deferred work
+- [decisions/](./decisions/) - Decision records (`D<number>.md`, one file per decision)
 - [CONCEPT.md](./CONCEPT.md) - Methodology concept
 - [CONCEPT.ja.md](./CONCEPT.ja.md) - Methodology concept (Japanese)
 - [CUSTOMIZATION.md](./CUSTOMIZATION.md) - Customization guide
