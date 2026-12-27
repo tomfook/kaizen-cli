@@ -205,10 +205,10 @@ python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py" --project .
 Before deleting or migrating a document, search for references from other files, from the project root:
 
 ```bash
-bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --also docs --also .claude/skills "FILENAME.md"
+bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --also . "FILENAME.md"
 ```
 
-- A search of `knowledge/` alone misses the references from skills, commands, and the project's `docs/`
+- A search of `knowledge/` alone misses the references from skills, commands, and the project's `CLAUDE.md` and `docs/`
 - Zero hits does not prove that nothing refers to it. How to read the result, the search by heading, and the check after the deletion are in `.claude/skills/kaizen-editing-knowledge/DELETION_MOVE.md`
 
 ### Quality Checklist
