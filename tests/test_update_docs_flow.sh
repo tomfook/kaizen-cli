@@ -478,13 +478,13 @@ test_commit_step() {
   assert_output_contains "$step7" "順序は、更新 → レジストリ同期 → コミットである。" || ok=1
   assert_output_contains "$step7" "1. \`kaizen-committing-project\` スキルを発動する（Skill ツール）。" || ok=1
   assert_output_contains "$step7" "チェックリストを、覚えている内容で済ませない" || ok=1
-  assert_output_contains "$step7" "\`git add\` するのは、Step 3 に列挙したファイルと、選ばれた別枠の項目の「コミットに加わるファイル」だけである。" || ok=1
+  assert_output_contains "$step7" "スクリプトの \`stage\` に渡すのは、Step 3 に列挙したファイルと、選ばれた別枠の項目の「コミットに加わるファイル」だけである。" || ok=1
   assert_output_contains "$step7" "ほかの未コミットの変更が見えても、足さない（足すなら、ユーザーに確認する）" || ok=1
   assert_output_contains "$step7" "コミットの分け方は、Step 3 で決めたとおりにする。ここで分け直さない" || ok=1
   assert_output_contains "$step7" \
     "「レジストリのずれ確認」が \`drift\` を返したら、Step 5 のあとで \`docs/\` を編集し直している。Step 5〜6 をやり直してから、コミットする" || ok=1
   assert_output_contains "$step7" "（Step 5 で、同期しないと決まった回は、\`drift\` のまま進む）" || ok=1
-  assert_output_contains "$step7" "コミットのあとで \`git status --short\` を実行し、列挙したファイルが残っていないことを確かめる" || ok=1
+  assert_output_contains "$step7" "コミットの出力の \`remaining:\` の行に、列挙したファイルが残っていないことを確かめる" || ok=1
   assert_output_contains "$step7" "4. **push しない**（承認の範囲に無い）。" || ok=1
   assert_output_contains "$step7" \
     "最後の報告に書く: コミットのハッシュと件名（行わなかった回は、理由と、未コミットのファイル）、push していないこと、\`docs/NEXT_STEPS.md\` に起票した残件（番号と件名）。" || ok=1
@@ -526,7 +526,7 @@ test_two_way_link() {
 
   assert_file_contains "$COMMITTING" "### \`/kaizen-update-docs\` の Step 7 から来たとき" || ok=1
   assert_file_contains "$COMMITTING" "ここで決め直さない。" || ok=1
-  assert_file_contains "$COMMITTING" "- ステージするのは、Step 3 に列挙したファイルと、選ばれた別枠の項目の「コミットに加わるファイル」だけ。ほかの未コミットの変更が見えても、足さない" || ok=1
+  assert_file_contains "$COMMITTING" "- \`stage\` に渡すのは、Step 3 に列挙したファイルと、選ばれた別枠の項目の「コミットに加わるファイル」だけ。ほかの未コミットの変更が見えても、足さない" || ok=1
   assert_file_contains "$COMMITTING" "- コミットの分け方は、Step 3 で決めたとおりにする" || ok=1
   assert_file_contains "$COMMITTING" "- 「コミットは見送り」が選ばれた回は、コミットしない" || ok=1
   assert_file_contains "$COMMITTING" \
