@@ -1152,6 +1152,11 @@ test_command_evidence() {
   assert_output_contains "$step2" "節の最後までが、切れずに出たものだけである" || ok=1
   assert_output_contains "$step2" '判定を `重複なし（未読 N 節）` と書く' || ok=1
   assert_output_contains "$step2" "ヒットがあるのに 1 節も読んでいない教訓は、判定していないので、この形でも書けない" || ok=1
+  # Narrower words can lose the very section that already says it, so the
+  # headings of the first list come first (tests/test_suggest_next.sh has the
+  # same order for /kaizen-suggest-next).
+  assert_output_contains "$step2" '`more section(s)` が出た回（一覧が途中で切れている）と、件数が多くて読み切れない回は、先に、最初の一覧の見出しを最後まで見て、教訓に触れる節を読む（切れていたら、`--max-sections` を上げて出し直す）。そのあとで、広い語だけを教訓に固有の語に替えて再実行し、当たった節を読む。' || ok=1
+  assert_output_contains "$step2" "絞る前の語と件数、その一覧から読んだ節も添える" || ok=1
   assert_output_contains "$step2" "ヒットした節を 1 つも読んでいないエントリは、判定していないエントリである" || ok=1
   assert_output_contains "$step2" '3. `[R]` に並んだ節を読み、エントリの内容がそこに載っているかを判定する' || ok=1
   assert_file_contains "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" 'echo "[R] sections with a hit: $nsections in' \

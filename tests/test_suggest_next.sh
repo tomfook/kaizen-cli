@@ -415,6 +415,40 @@ test_reading_range() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 7b: a search with too many hits is asked again, and not blindly ---
+# Leaving most of 37 sections unread because there were 37 was within the
+# wording. Narrower words alone are no cure: on a rule known to be written they
+# took the list from 80 sections to 4 and lost every section that states it, so
+# the headings of the first list are looked through before the words are changed.
+test_too_many_hits() {
+  local test_name="too many hits: searched again with narrower words, after the headings of the first list"
+  local ok=0 s25 rest look change zero
+  s25="$(subtree 'Step 2.5: 既存規約との整合性チェック（必須）')"
+  rest="$(after_template)"
+
+  has_in "$s25" "**件数が多くて読み切れないときは、候補に固有の語に替えて引き直す**" || ok=1
+  has_in "$s25" "「件数が多い」だけでは、読まなかった理由にならない" || ok=1
+
+  # The order is the point: headings first, then the words.
+  look="$(line_of "$s25" '1. 替える前に、最初の一覧の見出しを最後まで見て、候補に触れる節を読む')"
+  change="$(line_of "$s25" '2. 広い語（`[K]` のファイル数が多い語）だけを替え、ほかの語は残して検索し、当たった節を読む')"
+  zero="$(line_of "$s25" '3. 引き直しが 0 件や数件でも、それだけで「既存規約なし」としない')"
+  if [ "$look" -eq 0 ] || [ "$change" -le "$look" ] || [ "$zero" -le "$change" ]; then
+    echo "  FAIL: the headings should come before the change of words, and the reading of the result last (lines: $look, $change, $zero)"
+    ok=1
+  fi
+
+  # A list that was cut has headings nobody saw. The script still says so in
+  # these words, and has the option that prints the rest.
+  has_in "$s25" '`more section(s)` と出ていたら、`--max-sections` を上げて出し直す' || ok=1
+  has_in "$(cat "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh")" 'more section(s) (narrow the keywords, or raise --max-sections)' || ok=1
+
+  # Both searches are in the output.
+  has_in "$rest" "語を替えて引き直した回は、元の検索と引き直しを 1 行ずつ書く" || ok=1
+
+  record_result "$test_name" "$ok"
+}
+
 # --- Test 8: the guard covers every candidate of the first track, and only that one ---
 test_guard_scope() {
   local test_name="guard: every candidate of the first track, no search for the second, and a rejection says what would overturn it"
@@ -509,6 +543,7 @@ test_proposal_wording
 test_no_conversation
 test_other_projects
 test_reading_range
+test_too_many_hits
 test_guard_scope
 test_unpushed_commits
 
