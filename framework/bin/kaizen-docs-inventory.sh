@@ -30,6 +30,9 @@
 #                             A file over 60KB / 100KB is named: each run reads
 #                             it in full, so its size is paid every time. A
 #                             file in a subdirectory is not, and is not judged.
+#                             The bytes of the files that are neither the
+#                             summary, the lessons, nor the next steps are added
+#                             up: over 60KB together, a subagent reads them.
 #   - the memory directory    number of files, MEMORY.md against the files
 #                             (not indexed / indexed but missing), [[links]]
 #                             that no memory answers to, and the references in
@@ -72,6 +75,7 @@
 #   docs=<n> file(s), <m> line(s) directly under docs/ | absent | not-counted (<why>)
 #   doc_large: consider docs/<file>.md <b> byte(s) (over 61440, <left> byte(s) left before 102400)
 #   doc_large: over docs/<file>.md <b> byte(s) (<past> byte(s) past 102400)
+#   docs_scan=<yes | no>; <n> file(s), <b> byte(s) directly under docs/ besides PROJECT_SUMMARY.md, LEARNINGS.md and NEXT_STEPS.md (<over 61440 | 61440 or less>)
 #   docs_subdir: docs/<dir>/ <n> file(s), <m> line(s)
 #   docs_other=<n> file(s) directly under docs/ that are not .md
 #   read_all=<n> file(s), <m> line(s) (CLAUDE.md and the .md files directly under docs/)
@@ -290,6 +294,8 @@ else
     DOC_FILES=0
     DOC_LINES=0
     DOC_LARGE=""
+    SCAN_FILES=0
+    SCAN_BYTES=0
     OTHER=0
     for f in docs/*; do
         # A link that points nowhere fails -e; it is still a file somebody expected to read.
@@ -302,6 +308,11 @@ else
                     echo "doc: $n line(s), $b byte(s) $f"
                     DOC_FILES=$((DOC_FILES + 1))
                     DOC_LINES=$((DOC_LINES + n))
+                    case "$f" in
+                        docs/PROJECT_SUMMARY.md|docs/LEARNINGS.md|"$NEXT_STEPS") ;;
+                        *) SCAN_FILES=$((SCAN_FILES + 1))
+                           SCAN_BYTES=$((SCAN_BYTES + b)) ;;
+                    esac
                     if [ "$b" -gt "$DOC_MUST_BYTES" ]; then
                         DOC_LARGE="${DOC_LARGE}doc_large: over $f $b byte(s) ($((b - DOC_MUST_BYTES)) byte(s) past $DOC_MUST_BYTES)"$'\n'
                         ATTENTION=1
@@ -318,6 +329,12 @@ else
     done
     echo "docs=$DOC_FILES file(s), $DOC_LINES line(s) directly under docs/"
     printf '%s' "$DOC_LARGE"
+    if [ "$SCAN_BYTES" -gt "$DOC_CONSIDER_BYTES" ]; then
+        scan="yes"; why="over $DOC_CONSIDER_BYTES"
+    else
+        scan="no"; why="$DOC_CONSIDER_BYTES or less"
+    fi
+    echo "docs_scan=$scan; $SCAN_FILES file(s), $SCAN_BYTES byte(s) directly under docs/ besides PROJECT_SUMMARY.md, LEARNINGS.md and NEXT_STEPS.md ($why)"
     for d in docs/*/; do
         [ -d "$d" ] || continue
         SUB_FILES=0
