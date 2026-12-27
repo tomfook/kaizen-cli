@@ -205,10 +205,10 @@ python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py" --project .
 ドキュメントの削除・移行前に、他ファイルからの参照を、プロジェクトルートで検索:
 
 ```bash
-bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --also docs --also .claude/skills "FILENAME.md"
+bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --also . "FILENAME.md"
 ```
 
-- `knowledge/` だけを探すと、スキル・コマンドと、プロジェクトの `docs/` からの参照を見落とす
+- `knowledge/` だけを探すと、スキル・コマンドと、プロジェクトの `CLAUDE.md`・`docs/` からの参照を見落とす
 - 0 件は「参照なし」の証明ではない。結果の読み方、見出しでの検索、削除したあとの検証は `.claude/skills/kaizen-editing-knowledge/DELETION_MOVE.md` にある
 
 ### 品質チェックリスト

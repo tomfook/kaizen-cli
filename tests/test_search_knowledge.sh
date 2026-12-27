@@ -575,6 +575,20 @@ test_links_met_on_the_way() {
   expect_rc 0 || ok=1
   assert_output_contains "$SK_OUT" "  knowledge/projects/learnings/p1.md" || ok=1
 
+  # The search before a deletion takes the whole project: with docs/ and the
+  # skills alone, a reference in CLAUDE.md is not found, and nothing says so.
+  printf 'See knowledge/aws/GONE.md\n' > "$PROJ/CLAUDE.md"
+  printf '## D\nknowledge/aws/GONE.md\n' > "$PROJ/docs/REF.md"
+  run_sk --also docs --also .claude/skills GONE.md
+  expect_rc 0 || ok=1
+  assert_output_not_contains "$SK_OUT" "CLAUDE.md" "docs/ and the skills do not cover CLAUDE.md" || ok=1
+  run_sk --also . GONE.md
+  expect_rc 0 || ok=1
+  assert_output_contains "$SK_OUT" "  ./CLAUDE.md" || ok=1
+  assert_output_contains "$SK_OUT" "  ./docs/REF.md" || ok=1
+  assert_file_contains "$FW/skills/kaizen-editing-knowledge/DELETION_MOVE.md" \
+    "kaizen-search-knowledge.sh\" --also . '<語>'" || ok=1
+
   # A link inside knowledge/ is where the script stops too, and it does not say
   # so in its output: the criteria have to.
   mkdir -p "$TEST_HOME/outside"
@@ -608,7 +622,7 @@ test_links_met_on_the_way() {
   assert_file_contains "$t/ja/knowledge/meta/GETTING_STARTED.md" '`.` を渡すと `knowledge/` の中が抜ける' || ok=1
   assert_file_contains "$t/en/knowledge/meta/GETTING_STARTED.md" 'a search of `.` leaves out everything in `knowledge/`' || ok=1
   for f in "$t/ja/knowledge/meta/DOCUMENTATION_GUIDELINES.md" "$t/en/knowledge/meta/DOCUMENTATION_GUIDELINES.md"; do
-    assert_file_contains "$f" 'kaizen-search-knowledge.sh" --also docs --also .claude/skills "FILENAME.md"' || ok=1
+    assert_file_contains "$f" 'kaizen-search-knowledge.sh" --also . "FILENAME.md"' || ok=1
     assert_file_contains "$f" '`.claude/skills/kaizen-editing-knowledge/DELETION_MOVE.md`' || ok=1
   done
   # The old example is nowhere: the form that does find something.

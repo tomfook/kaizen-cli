@@ -5,11 +5,12 @@ kaizen-editing-knowledge の分冊。ファイル・節を**削除／移動／�
 参照の検索は、すべて次のスクリプトで行う。`knowledge/` と `.claude/skills/<name>` は symlink で、素の再帰 grep は、走査の途中で出会った symlink を**エラーを出さずに**飛ばす（`.` や `.claude/skills/` を渡すと、共有側が丸ごと抜ける）:
 
 ```bash
-bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --also docs --also .claude/skills '<語>'
+bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --also . '<語>'
 ```
 
-- 1 回で、`knowledge/` の実体（`projects/` を除く）、配布物の skills / commands / agents、プロジェクトの `docs/`、プロジェクト独自のスキルを走査する。ほかのプロジェクトの教訓・概要からの参照も見るなら、`--also knowledge/projects` を足す（ヒットするのは写しである。写しは直さず、そのプロジェクトの `docs/` を直す）
+- 1 回で、`knowledge/` の実体（`projects/` を除く）、配布物の skills / commands / agents、プロジェクトの中のファイル（`CLAUDE.md`・`docs/`・独自のスキルのほか、Markdown でないファイルも入る。`.git` と `node_modules` は除く）を走査する。`--also docs` に絞らない（`CLAUDE.md` からの参照が出ない）。ほかのプロジェクトの教訓・概要からの参照も見るなら、`--also knowledge/projects` を足す（ヒットするのは写しである。写しは直さず、そのプロジェクトの `docs/` を直す）
 - 0 件は「参照なし」の証明ではない（読み方: `.claude/skills/kaizen-reflect-learning/CRITERIA.md § knowledge/ の検索方法`）。`status=partial` は、走査できなかった場所がある
+- ヒットした参照は、すべて直す対象の候補である。`[K]` にはファイルが全件出るが、`[H]`（ヒットした行）は途中で切れる。`the first N of M files` か `more line(s)` が出たら、`--max-files`・`--max-lines` を上げてやり直す
 
 ---
 
