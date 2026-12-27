@@ -49,14 +49,16 @@
 #                             header says 読む条件, and no agent definition names its
 #                             path. (That each section has a row, where the rows name
 #                             sections, is checked by the test of that skill.)
-#   hand-search               in any .md under .claude/: a search recipe instead of
+#   hand-search               in any .md under .claude/, and in templates/ (*.md and
+#                             *.md.template): a search recipe instead of
 #                             kaizen-search-knowledge.sh. Inside a code fence: a
 #                             recursive grep, rg, find with grep, or `git grep` in
 #                             knowledge/. In a code span: the same with knowledge/ as
 #                             the place and a word to search for (`grep -r knowledge/`
 #                             and `grep -r ... knowledge/` only talk about it).
-#   label-grep                in a code fence or a code span: grep, rg, awk or sed for a
-#                             marker label of docs/LEARNINGS.md. The one reader is
+#   label-grep                in the same files, in a code fence or a code span: grep,
+#                             rg, awk or sed for a marker label of
+#                             docs/LEARNINGS.md. The one reader is
 #                             kaizen-learnings-inventory.sh.
 #   heading-reader            in a script under bin/ that is not in HEADING_READERS: a
 #                             pattern of its own for a Markdown heading or a code fence.
@@ -433,7 +435,8 @@ while IFS= read -r file; do
       buf = ""
     }
   ' "$file")
-done < <(find "$ROOT/.claude" -type f -name '*.md' | sort)
+done < <({ find "$ROOT/.claude" -type f -name '*.md'
+           [ ! -d "$ROOT/templates" ] || find "$ROOT/templates" -type f \( -name '*.md' -o -name '*.md.template' \); } | sort)
 
 # --- no tool call written out as markup ---
 

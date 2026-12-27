@@ -539,6 +539,17 @@ mut_search_find() {
 mut_search_git_grep() { in_fence commands/kaizen-cmd.md 'git -C knowledge grep -n "$W"'; }
 mut_search_span() { echo 'Look for the word with `grep -rln <word> "$(readlink -f knowledge)"`.' | add_doc commands/kaizen-cmd.md; }
 
+# in_template <path under templates/> <command> — the same, in a template
+in_template() {
+  mkdir -p "$(dirname "$FX/templates/$1")"
+  printf '# T\n\n```bash\n%s\n```\n' "$2" > "$FX/templates/$1"
+}
+mut_search_template() { in_template en/knowledge/meta/GUIDE.md 'grep -r "FILENAME.md" knowledge/'; }
+mut_search_claude_template() { in_template ja/CLAUDE.md.template 'grep -r "FILENAME.md" knowledge/'; }
+mut_search_template_allowed() {
+  in_template en/knowledge/meta/GUIDE.md 'bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-tool.sh" --also docs "FILENAME.md"'
+}
+
 mut_search_allowed() {
   add_doc commands/kaizen-cmd.md <<'EOF'
 
@@ -777,6 +788,12 @@ run_case "hand-search: git grep in knowledge/" \
   mut_search_git_grep expect_only hand-search "commands/kaizen-cmd.md:"
 run_case "hand-search: a recipe in a code span" \
   mut_search_span expect_only hand-search "commands/kaizen-cmd.md:"
+run_case "hand-search: a template that is copied into a knowledge directory" \
+  mut_search_template expect_only hand-search "templates/en/knowledge/meta/GUIDE.md:4"
+run_case "hand-search: a *.md.template" \
+  mut_search_claude_template expect_only hand-search "templates/ja/CLAUDE.md.template:4"
+run_case "hand-search: a template that calls the script is allowed" \
+  mut_search_template_allowed expect_clean
 run_case "hand-search: naming the command, a search of the project, comments and other commands are allowed" \
   mut_search_allowed expect_clean
 

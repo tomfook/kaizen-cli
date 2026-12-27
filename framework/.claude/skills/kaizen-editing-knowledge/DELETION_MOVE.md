@@ -2,13 +2,13 @@
 
 kaizen-editing-knowledge の分冊。ファイル・節を**削除／移動／改名する**とき、節を**集約・圧縮・分割・再分類する**とき、監査ログの古いエントリを**切り出す**ときに読む（読む条件の表は [SKILL.md](SKILL.md) の冒頭）。各チェックの理由は [RATIONALE.md](RATIONALE.md)。
 
-参照の検索は、すべて次のスクリプトで行う。`knowledge/` と `.claude/skills/<name>` は symlink で、素の再帰 grep は symlink の先を辿らず、**エラーを出さずに**共有側を取りこぼす:
+参照の検索は、すべて次のスクリプトで行う。`knowledge/` と `.claude/skills/<name>` は symlink で、素の再帰 grep は、走査の途中で出会った symlink を**エラーを出さずに**飛ばす（`.` や `.claude/skills/` を渡すと、共有側が丸ごと抜ける）:
 
 ```bash
 bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --also docs --also .claude/skills '<語>'
 ```
 
-- 1 回で、`knowledge/` の実体（`projects/` を除く）、配布物の skills / commands / agents、プロジェクトの `docs/`、プロジェクト独自のスキルを走査する
+- 1 回で、`knowledge/` の実体（`projects/` を除く）、配布物の skills / commands / agents、プロジェクトの `docs/`、プロジェクト独自のスキルを走査する。ほかのプロジェクトの教訓・概要からの参照も見るなら、`--also knowledge/projects` を足す（ヒットするのは写しである。写しは直さず、そのプロジェクトの `docs/` を直す）
 - 0 件は「参照なし」の証明ではない（読み方: `.claude/skills/kaizen-reflect-learning/CRITERIA.md § knowledge/ の検索方法`）。`status=partial` は、走査できなかった場所がある
 
 ---

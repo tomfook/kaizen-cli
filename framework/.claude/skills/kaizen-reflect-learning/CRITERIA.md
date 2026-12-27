@@ -196,7 +196,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" <識別語> [<�
 
 | # | 0 件になる原因 | 対処 |
 |---|---|---|
-| 1 | **symlink の取りこぼし**: `grep -r ... knowledge/` は、symlink の先を辿らずに 0 件を返すことがある | 上のスクリプトを使う（実体パスを走査する）。自分で `grep -r` を組まない |
+| 1 | **symlink の取りこぼし**: `grep -r` は、走査の途中で出会った symlink を、エラーを出さずに飛ばす。`grep -r ... .` では、`knowledge/` の中が 1 件も返らない。symlink そのものを渡した形（`grep -r ... knowledge`）で辿るかは、grep の実装で違う | 上のスクリプトを使う（実体パスを走査する）。自分で `grep -r` を組まない。`knowledge/` の中に置いた symlink の先は、スクリプトも走査しない |
 | 2 | **走査範囲の不足**: `knowledge/` だけを見て、skills / commands / agents に書かれた規約を見ない | 同上（3 つとも走査する）。プロジェクトの `docs/` も見るなら `--also docs` を足す |
 | 3 | **表記揺れ**: スペースの有無、全角と半角、英語と日本語のどちらで書くか | 表記を変えた語を並べて渡す（`"S3 コネクタ" "S3コネクタ" "S3 connector"`）。大文字と小文字の違いは `-i` |
 | 4 | **実装形式を仮定した検索語**: `register()` で探すと、`case` 分岐の `register)` や別名の定義に当たらない | 識別子だけ（`register`）で探す。絞り込みは結果を見てから行う |
