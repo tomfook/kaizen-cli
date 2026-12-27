@@ -863,6 +863,26 @@ test_incomplete() {
   has "incomplete=the memory directory does not exist" || ok=1
   has "status=incomplete" || ok=1
 
+  # A memory directory, or one below it, that cannot be listed: not "0 files".
+  mkdir -p "$M/sub"
+  chmod 000 "$M/sub"
+  if [ -r "$M/sub" ]; then
+    echo "  (skipped: cannot create an unreadable directory here, e.g. running as root)"
+  else
+    run_rg --project "$P" --memory "$M"
+    rc_is 2 || ok=1
+    has "memory=1 file(s)" || ok=1
+    has "unread: memory/sub (the directory could not be listed: PermissionError)" || ok=1
+    chmod 000 "$M"
+    run_rg --project "$P" --memory "$M"
+    chmod 755 "$M"
+    rc_is 2 || ok=1
+    has "memory=not-counted (the directory could not be listed" || ok=1
+    has "status=incomplete" || ok=1
+  fi
+  chmod 755 "$M/sub"
+  rmdir "$M/sub"
+
   # The reference check could not finish (a referenced file is not text): d4 is "not judged", not "none".
   make_repo
   printf '# Bad\n\n\377\376 not utf-8\n' > "$P/docs/BAD.md"
@@ -879,7 +899,7 @@ test_incomplete() {
   # The checker is not next to the script: no direction runs, and it does not look like a clean run.
   make_repo
   mkdir -p "$TEST_HOME/alone"
-  cp "$REF_GREP" "$TEST_HOME/alone/kaizen-ref-grep.py"
+  cp "$REF_GREP" "$KAIZEN_CLI_DIR/framework/bin/kaizen-git-state.sh" "$TEST_HOME/alone/"
   swap_line "$P/docs/GUIDE.md" "## Old name" "## New name" || ok=1
   RG_RC=0
   RG_OUT=$(python3 "$TEST_HOME/alone/kaizen-ref-grep.py" --project "$P" 2>/dev/null) || RG_RC=$?

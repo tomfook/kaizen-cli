@@ -48,11 +48,17 @@
 #   0 = committed / nothing to commit in the given paths / not a git repository
 #       (status=committed | nothing | skipped)
 #   1 = blocked by the reference gate; nothing was committed, the paths stay staged
-#   2 = git failed (add or commit); the knowledge files themselves are untouched
+#   2 = git failed (add or commit), or there is a .git that cannot be used: git
+#       does not open it, there is no git command, or GIT_DIR makes git answer for
+#       another repository (not the same as no repository); the knowledge files
+#       themselves are untouched
 #   3 = usage error, or a path that cannot be committed from here (outside the
 #       knowledge directory, a directory); nothing was staged
 
 set -uo pipefail
+# In a hook, this names an index of the project, not the one of knowledge/
+# (kaizen-git-state.sh says more).
+unset GIT_INDEX_FILE
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CHECK_REFS="$SCRIPT_DIR/kaizen-check-refs.py"
@@ -183,14 +189,21 @@ KROOT="$(cd "$KROOT" && pwd -P)" || die "cannot enter the knowledge directory"
 
 # --- Is it a git repository? ---
 
-if ! command -v git >/dev/null 2>&1; then
+state=0
+why="$(bash "$SCRIPT_DIR/kaizen-git-state.sh" "$KROOT" 2>&1)" || state=$?
+TOP=""
+if [ "$state" -eq 0 ]; then
+  TOP="$(git -C "$KROOT" rev-parse --show-toplevel 2>/dev/null)" || TOP=""
+  [ -n "$TOP" ] || { state=2; why="git rev-parse --show-toplevel failed"; }
+fi
+if [ "$state" -gt 1 ]; then
   echo "[$TAG]"
   echo "knowledge_dir=$KROOT"
-  echo "reason=git not found"
-  finish skipped 0
+  print_list "git" "${why:-kaizen-git-state.sh exited $state}"
+  echo "error=the repository of the knowledge directory cannot be read; nothing was committed"
+  finish error 2
 fi
-TOP="$(git -C "$KROOT" rev-parse --show-toplevel 2>/dev/null)" || TOP=""
-if [ -z "$TOP" ]; then
+if [ "$state" -eq 1 ]; then
   echo "[$TAG]"
   echo "knowledge_dir=$KROOT"
   echo "reason=not a git repository"
@@ -262,8 +275,9 @@ fi
 
 EXCLUDES=()
 for rel in "${RELS[@]}"; do EXCLUDES+=(":(exclude,literal)$rel"); done
-OTHER="$(git -C "$TOP" status --short --untracked-files=all -- . "${EXCLUDES[@]}" 2>/dev/null)" || OTHER=""
-if [ -n "$OTHER" ]; then
+if ! OTHER="$(git -C "$TOP" status --short --untracked-files=all -- . "${EXCLUDES[@]}" 2>/dev/null)"; then
+  echo "other_changes=not counted (git status failed)"
+elif [ -n "$OTHER" ]; then
   echo "other_changes=$(printf '%s\n' "$OTHER" | wc -l | tr -d ' ')"
   print_list "other" "$OTHER"
 else

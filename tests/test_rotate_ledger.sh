@@ -429,6 +429,111 @@ test_bytes_kept() {
   teardown_test_env
 }
 
+# --- Test 9: fences are read the way kaizen-check-refs.py reads them ---
+
+test_nested_fences() {
+  local test_name="rotate-ledger: quoted entries and headings inside a longer fence are text; the entries, the lists and the origin agree with the mechanical check"
+  setup_test_env "$test_name"
+  local ok=0 out n A
+  K="$TEST_HOME/kn"; mkdir -p "$K/meta"; L="$K/meta/AUDIT_HISTORY.md"
+  A="$K/meta/archive/AUDIT_HISTORY_2026-01-10-2026-01-10.md"
+
+  # The header quotes, inside four backticks, a fence of three, an H1, a list
+  # of archives, a log and an entry; the old entry and the new one quote entries too.
+  cat > "$L" <<'EOF'
+````markdown
+```bash
+true
+```
+# Quoted title
+## Archives
+
+- [archive/quoted.md](./archive/quoted.md)
+
+### 2026-05-01 — quoted in the header
+````
+
+# Ledger
+
+## Log
+
+### 2026-01-10 — knowledge/
+
+- ```text
+  quoted
+  ```
+
+~~~~
+~~~
+### 2026-04-10 — quoted in the old entry
+~~~~
+
+### 2026-03-05 — knowledge/
+
+````markdown
+```
+## Quoted section
+### 2026-04-20 — quoted in the new entry
+```
+### 2026-04-21 — quoted in the new entry
+````
+
+- new
+EOF
+  cp "$L" "$TEST_HOME/orig.md"
+  git -C "$K" -c init.defaultBranch=main init -q
+  git -C "$K" add -A
+  git -C "$K" commit -q -m init
+
+  run_rot --file "$L"
+  assert_rc 0 || ok=1
+  has "2 entries, oldest first)" || ok=1
+  hasnt "quoted in" "a quoted entry is not listed" || ok=1
+
+  run_rot --file "$L" --to 2026-01-10 --trigger-bytes 0 --date 2026-12-14 --apply
+  assert_rc 0 || ok=1
+  has "entries 2 = 1 kept + 1 archived" || ok=1
+  has "origin=2026-03-05" || ok=1
+  has '("## Archives" created)' "a quoted list of archives is not the list" || ok=1
+  assert_file_contains "$A" "# Ledger (archive: 2026-01-10 to 2026-01-10)" "the title is not the quoted one" || ok=1
+  assert_file_contains "$A" "### 2026-04-10 — quoted in the old entry" "the quoted text moves with its entry" || ok=1
+  out=$(KAIZEN_KNOWLEDGE_DIR="$K" bash "$KAIZEN_CHECK" 2>&1) || true
+  assert_output_contains "$out" "- **origin**: 2026-03-05 (" "the mechanical check names the same origin" || ok=1
+
+  # A quoted entry in an archive is not an archived entry; a real one is.
+  cp "$TEST_HOME/orig.md" "$L"
+  mkdir -p "$K/meta/archive"
+  printf '# Other\n\n````\n```\n### 2026-01-10 — knowledge/\n```\n````\n' > "$K/meta/archive/other.md"
+  rm -f "$A"
+  run_rot --file "$L" --to 2026-01-10 --trigger-bytes 0
+  assert_rc 0 "a quotation in another archive" || ok=1
+  printf '\n### 2026-01-10 — knowledge/\n' >> "$K/meta/archive/other.md"
+  run_rot --file "$L" --to 2026-01-10 --trigger-bytes 0
+  assert_rc 1 || ok=1
+  has "the archive other.md already holds an entry that would be cut" || ok=1
+
+  # A fence that a shorter one does not close stays open: refused.
+  printf '# Ledger\n\n## Log\n\n### 2026-01-10 — knowledge/\n\n````\n```\n' > "$L"
+  run_rot --file "$L"
+  assert_rc 1 || ok=1
+  has "refused=a code fence is not closed" || ok=1
+
+  # The reader is borrowed: without it nothing is guessed, and none is left behind.
+  mkdir -p "$TEST_HOME/bin"
+  cp "$ROTATE" "$TEST_HOME/bin/"
+  cp "$TEST_HOME/orig.md" "$L"
+  RO_RC=0; RO_OUT=$(python3 "$TEST_HOME/bin/kaizen-rotate-ledger.py" --file "$L" 2>&1) || RO_RC=$?
+  assert_rc 3 || ok=1
+  has "error=kaizen-check-refs.py not found next to this script" || ok=1
+  cp "$KAIZEN_CLI_DIR/framework/bin/kaizen-check-refs.py" "$TEST_HOME/bin/"
+  python3 "$TEST_HOME/bin/kaizen-rotate-ledger.py" --file "$L" >/dev/null 2>&1 || { echo "  FAIL: the copy with its reader should run"; ok=1; }
+  n=$(find "$TEST_HOME/bin" -name '*.pyc' | wc -l | tr -d ' ')
+  [ "$n" -eq 0 ] || { echo "  FAIL: $n bytecode file(s) left in bin/"; ok=1; }
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Run all tests ---
 
 echo "=== kaizen-rotate-ledger.py tests ==="
@@ -442,5 +547,6 @@ test_bad_arguments
 test_agrees_with_mechanical_check
 test_commit_after_rotation
 test_bytes_kept
+test_nested_fences
 
 print_results

@@ -47,7 +47,9 @@
 #   LEARNINGS.md is copied once it has an entry (a `### ` heading outside code
 #   fences, as kaizen-learnings-inventory.sh counts it), and from then on every
 #   time, so the mirror never keeps entries the source dropped.
-#   The `learnings=` line always says what happened and why.
+#   The `learnings=` line always says what happened and why. When there is no
+#   entry before a code fence that is never closed, a `warning:` names its line
+#   (register and status): the lessons after it are not seen.
 #   Stops before writing (status=needs-confirmation, exit code 4) when a copy
 #   would erase text that is only in the mirror: the mirror differs from the
 #   project file, is not committed, and is not a version that the project's own
@@ -90,6 +92,23 @@
 #   `project:` for sync-index to give the same cells back. An empty cell has no
 #   line.
 #
+# A place that cannot be read (every subcommand)
+#   A directory of the registry, or docs/ of the project, that cannot be listed
+#   or entered is an error that names it, before anything is written — not a
+#   mirror that is missing: whether a file is there cannot be told. The same
+#   holds for INDEX.md, the project's two files, and its two mirrors.
+#   `source_lost=unknown` (register, status, sync) says that the project file
+#   was not found and that either side cannot be read, so whether a mirror is
+#   the last copy is not known. `source_lost=projects/details/<id>.md` names one.
+#   A mirror of another project that cannot be read is a warning of sync-index,
+#   and its row is carried over.
+#   A .git of the registry that git does not open is an error too (sync,
+#   register, sync-index, status): what is uncommitted cannot be told, a mirror
+#   could be written over that no commit holds, and nothing could be committed.
+#   So is a .git where there is no git command, and a GIT_DIR that makes git
+#   answer for another repository (a hook of a worktree has one). None of them
+#   is "not a git repository" (kaizen-git-state.sh tells them apart).
+#
 # Frontmatter: a restricted reader, not a YAML parser. It reads the scalar
 # keys id, name, status, created, updated, registry and the list `keywords`
 # (flow `[a, b]` or block `- a`) directly under a top-level `project:` key.
@@ -114,6 +133,9 @@
 
 set -uo pipefail
 export LC_ALL=C
+# In a hook, this names an index of the project, not the one of knowledge/
+# (kaizen-git-state.sh says more).
+unset GIT_INDEX_FILE
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 KAIZEN_CLI_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -136,7 +158,8 @@ EOF
 
 # --- awk: frontmatter reader -------------------------------------------------
 # Prints one line: state, id, name, status, keywords, created, updated,
-# registry — separated by 0x1f. state is ok | no-frontmatter | no-project.
+# registry — separated by 0x1f. state is ok | no-frontmatter | no-project
+# (UNREAD_RECORD stands in, with the state `unreadable`, when awk gave nothing).
 IFS= read -r -d '' PARSE_AWK <<'AWK' || true
 function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
 function clean(s) { gsub(/[\t\r\037]/, " ", s); return trim(s) }
@@ -353,6 +376,11 @@ mode == "recs" {
   split($0, f, "\037")
   base = f[1]
   if (f[2] != "ok") {
+    if (f[2] == "unreadable") {
+      warn("details/" base ".md: could not be read — not used for the table")
+      unread[base] = 1
+      next
+    }
     warn("details/" base ".md: " (f[2] == "no-project" ? "no `project:` mapping in the frontmatter" : "no frontmatter") " — not used for the table")
     unusable[base] = 1
     next
@@ -420,6 +448,11 @@ END {
     kept[++nkept] = oid
     skey[oid] = oid ""
     why[oid] = (oid in unusable) ? "details/" oid ".md has no usable frontmatter" : "no details/" oid ".md"
+    advice[oid] = "register the project, or unregister it to remove the row"
+    if (oid in unread) {
+      why[oid] = "details/" oid ".md could not be read"
+      advice[oid] = "make the file readable, then run sync-index again"
+    }
   }
   sort_ids(kept, nkept)
   if (drop != "" && (drop in wbase)) warn("--drop " drop " ignored: details/" wbase[drop] ".md still declares that id")
@@ -445,7 +478,7 @@ END {
   if (nadd) print "added_ids=" join_ids(added, nadd)
   if (nupd) print "updated_ids=" join_ids(updated, nupd)
   if (nrem) print "removed_ids=" join_ids(removed, nrem)
-  for (i = 1; i <= nkept; i++) print "kept: " kept[i] " (" why[kept[i]] "; row carried over as is — register the project, or unregister it to remove the row)"
+  for (i = 1; i <= nkept; i++) print "kept: " kept[i] " (" why[kept[i]] "; row carried over as is — " advice[kept[i]] ")"
   for (i = 1; i <= nwarn; i++) print "warning: " warns[i]
 }
 AWK
@@ -469,11 +502,50 @@ fail() {
 # resolve_dir <dir> — physical path, or empty.
 resolve_dir() { (cd "$1" 2>/dev/null && pwd -P) || true; }
 
+# shut <path>... — the first of the paths that is there but cannot be read: a
+# file without the permission, a directory that cannot be listed or entered.
+# Nothing, and 1, when there is none. A glob over such a directory and [ -f ] on
+# what is in it both say "no file", without an error. Name a directory before
+# what is in it: a path in a closed directory looks like one that is not there.
+shut() {
+  local p
+  for p in "$@"; do
+    [ -e "$p" ] || continue
+    if [ ! -r "$p" ] || { [ -d "$p" ] && [ ! -x "$p" ]; }; then
+      printf '%s\n' "$p"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# require_sight <exit code> <path>... — goes on when each of the paths can be
+# read or is not there; closes the block with an error that names the first one
+# that is shut. Used before the first write.
+require_sight() {
+  local code="$1" p
+  shift
+  p="$(shut "$@")" || return 0
+  p="${p#"$REG"/}"
+  [ -z "$PROJECT" ] || p="${p#"$PROJECT"/}"
+  echo "error=$p cannot be read (check its permissions): what is there was not judged, and nothing was written"
+  close_block error "$code"
+}
+
+# require_sources <exit code> — the same for the registry and the project's files.
+require_sources() {
+  if [ ! -f "$PROJECT/docs/PROJECT_SUMMARY.md" ] && shut "${PLACES[@]}" "$PROJECT/docs" >/dev/null; then
+    echo "source_lost=unknown"
+  fi
+  require_sight "$1" "${PLACES[@]}" "$PROJECT/docs" "$PROJECT/docs/PROJECT_SUMMARY.md" "$PROJECT/docs/LEARNINGS.md"
+}
+
+UNREAD_RECORD="unreadable${SEP}${SEP}${SEP}${SEP}${SEP}${SEP}${SEP}true"
+
 # parse_fm <file> — sets FM_STATE FM_ID FM_NAME FM_STATUS FM_KEYWORDS FM_CREATED FM_UPDATED FM_REGISTRY
 parse_fm() {
   local line
-  line="$(awk "$PARSE_AWK" "$1" 2>/dev/null)" || line=""
-  [ -n "$line" ] || line="no-frontmatter${SEP}${SEP}${SEP}${SEP}${SEP}${SEP}${SEP}true"
+  line="$(awk "$PARSE_AWK" "$1" 2>/dev/null)" || line="$UNREAD_RECORD"
   IFS="$SEP" read -r FM_STATE FM_ID FM_NAME FM_STATUS FM_KEYWORDS FM_CREATED FM_UPDATED FM_REGISTRY <<EOF
 $line
 EOF
@@ -488,8 +560,7 @@ scan_details() {
     [ -f "$f" ] || continue
     base="${f##*/}"
     base="${base%.md}"
-    line="$(awk "$PARSE_AWK" "$f" 2>/dev/null)" || line=""
-    [ -n "$line" ] || line="no-frontmatter${SEP}${SEP}${SEP}${SEP}${SEP}${SEP}${SEP}true"
+    line="$(awk "$PARSE_AWK" "$f" 2>/dev/null)" || line="$UNREAD_RECORD"
     printf '%s%s%s\n' "$base" "$SEP" "$line" >> "$out"
   done
 }
@@ -507,17 +578,24 @@ print_list() {
 
 is_safe_id() { grep -qE '^[A-Za-z0-9][A-Za-z0-9._-]*$' <<<"$1"; }
 
-# entry_count <LEARNINGS.md> <registry_dir> — the number of entries, or `unknown`.
+# count_entries <LEARNINGS.md> <registry_dir> — sets ENTRIES (the number of
+# entries, or `unknown`) and FENCE_WARNING.
 # The count is the `entries=` line of kaizen-learnings-inventory.sh (a `### `
 # heading outside code fences): the example in the entry format is not an entry,
 # and a second way of counting would drift from the first. `unknown` (the script
 # is missing, or it could not read the file) is not zero — the callers go on as
 # if there were an entry, and say that nothing was counted.
-entry_count() {
-  local out n
+# FENCE_WARNING is that script's warning about a code fence that is never closed
+# (empty without one): a zero then says nothing about the lessons after it. Its
+# other warnings are about the markers, not about what is mirrored.
+ENTRIES=""
+FENCE_WARNING=""
+count_entries() {
+  local out
   out="$(bash "$SCRIPT_DIR/kaizen-learnings-inventory.sh" --file "$1" --knowledge "$2" 2>/dev/null)" || true
-  n="$(printf '%s\n' "$out" | sed -n 's/^entries=\([0-9][0-9]*\) .*/\1/p' | head -n 1)"
-  echo "${n:-unknown}"
+  ENTRIES="$(sed -n 's/^entries=\([0-9][0-9]*\) .*/\1/p' <<<"$out")"
+  ENTRIES="${ENTRIES:-unknown}"
+  FENCE_WARNING="$(sed -n 's|^warning: \(L[0-9][0-9]*: a code fence opened here is never closed\)|warning: docs/LEARNINGS.md \1|p' <<<"$out")"
 }
 NOT_COUNTED="warning: the entries of docs/LEARNINGS.md were not counted (kaizen-learnings-inventory.sh gave no entries= line) — handled as a file that has an entry"
 
@@ -588,19 +666,28 @@ registry_warnings() {
   done
 }
 
-# uncommitted <registry_dir> <pathspec>... — `git status --short` lines, or nothing without git.
-uncommitted() {
-  local reg="$1"
-  shift
-  command -v git >/dev/null 2>&1 || return 0
-  git -C "$reg" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
-  git -C "$reg" status --short --untracked-files=all -- "$@" 2>/dev/null || true
+# require_git <exit code> — sets IN_GIT (yes | no: is REG in a git work tree?),
+# or closes the block when that cannot be told. Call it before anything is written.
+IN_GIT="no"
+require_git() {
+  local why rc=0
+  IN_GIT="no"
+  why="$(bash "$SCRIPT_DIR/kaizen-git-state.sh" "$REG" 2>&1)" || rc=$?
+  case "$rc" in
+    0) IN_GIT="yes" ;;
+    1) ;;
+    *)
+      echo "error=what is uncommitted in the registry cannot be told, and nothing could be committed: ${why:-kaizen-git-state.sh exited $rc}"
+      close_block error "$1" ;;
+  esac
 }
 
-# registry_in_git — is the registry ($REG) inside a git work tree?
-registry_in_git() {
-  command -v git >/dev/null 2>&1 || return 1
-  git -C "$REG" rev-parse --is-inside-work-tree >/dev/null 2>&1
+# uncommitted <pathspec>... — `git status --short` lines of the registry, or
+# nothing where it is not a git repository. Returns 1 when git failed: that is
+# not "nothing".
+uncommitted() {
+  [ "$IN_GIT" = "yes" ] || return 0
+  git -C "$REG" status --short --untracked-files=all -- "$@" 2>/dev/null
 }
 
 # only_in_mirror <project file> <mirror> — would copying the project file over
@@ -612,7 +699,7 @@ only_in_mirror() {
   local src="$1" dst="$2" pending blob
   [ -f "$src" ] && [ -f "$dst" ] || return 1
   if cmp -s "$src" "$dst"; then return 1; fi
-  registry_in_git || return 1
+  [ "$IN_GIT" = "yes" ] || return 1
   if pending="$(git -C "$REG" --literal-pathspecs status --porcelain --ignored --untracked-files=all -- "$dst" 2>/dev/null)"; then
     [ -n "$pending" ] || return 1
   fi
@@ -623,10 +710,28 @@ only_in_mirror() {
   return 0
 }
 
-# require_registry <arg> — sets REG (physical path) or exits with a usage error.
+# require_registry <arg> — sets REG (physical path; empty when there is none)
+# and PLACES (what every subcommand looks into), or exits with a usage error.
+PROJECT=""
+PLACES=()
 require_registry() {
   if [ -z "${1:-}" ]; then usage; exit 2; fi
   REG="$(resolve_dir "$1")"
+  PLACES=("$REG" "$REG/projects" "$REG/projects/INDEX.md" "$REG/projects/details" "$REG/projects/learnings")
+}
+NO_PROJECT="project directory does not exist, or cannot be entered"
+
+# no_registry <exit code> <arg> [<project>] — closes the block when REG is empty.
+# With a project whose file is not found either, a registry that is there and
+# cannot be entered may hold its last copy.
+no_registry() {
+  if shut "$2" >/dev/null; then
+    [ -z "${3:-}" ] || [ -f "$3/docs/PROJECT_SUMMARY.md" ] || echo "source_lost=unknown"
+    echo "error=registry directory cannot be read (check its permissions): $2"
+  else
+    echo "error=registry directory does not exist, or cannot be reached: $2"
+  fi
+  close_block error "$1"
 }
 
 # --- register ----------------------------------------------------------------
@@ -652,11 +757,13 @@ do_register() {
   done
   require_registry "$reg_arg"
   open_block register
-  [ -n "$REG" ] || fail "registry directory does not exist: $reg_arg"
+  [ -n "$REG" ] || no_registry 1 "$reg_arg" "${project_arg:-.}"
 
   local project summary learnings
   project="$(resolve_dir "${project_arg:-.}")"
-  [ -n "$project" ] || fail "project directory does not exist: ${project_arg:-.}"
+  [ -n "$project" ] || fail "$NO_PROJECT: ${project_arg:-.}"
+  PROJECT="$project"
+  require_sources 1
   summary="$project/docs/PROJECT_SUMMARY.md"
   learnings="$project/docs/LEARNINGS.md"
 
@@ -670,6 +777,7 @@ do_register() {
   fi
 
   parse_fm "$summary"
+  [ "$FM_STATE" != "unreadable" ] || fail "docs/PROJECT_SUMMARY.md could not be read"
   if [ "$FM_STATE" != "ok" ]; then
     fail "docs/PROJECT_SUMMARY.md has no frontmatter with a \`project:\` mapping (see framework/templates/*/docs/PROJECT_SUMMARY.md.template)"
   fi
@@ -683,7 +791,7 @@ do_register() {
 
   local details_dst="$REG/projects/details/$id.md"
   local learnings_dst="$REG/projects/learnings/$id.md"
-  local entries=""
+  require_sight 1 "$details_dst" "$learnings_dst"
 
   if [ "$FM_REGISTRY" = "false" ]; then
     echo "reason=registry: false in the frontmatter"
@@ -692,6 +800,8 @@ do_register() {
     fi
     close_block skipped 0
   fi
+
+  require_git 1
 
   # What the user has to decide, all of it before the first write.
   local stop=0
@@ -725,11 +835,12 @@ do_register() {
       echo "learnings=not-synced"
       echo "learnings_reason=no docs/LEARNINGS.md"
     fi
-  elif [ ! -f "$learnings_dst" ] && entries="$(entry_count "$learnings" "$REG")" && [ "$entries" = "0" ]; then
+  elif [ ! -f "$learnings_dst" ] && count_entries "$learnings" "$REG" && [ "$ENTRIES" = "0" ]; then
     echo "learnings=not-synced"
     echo "learnings_reason=docs/LEARNINGS.md has no entry yet (no \`### \` heading outside code fences)"
+    [ -z "$FENCE_WARNING" ] || echo "$FENCE_WARNING"
   else
-    [ "${entries:-}" = "unknown" ] && echo "$NOT_COUNTED"
+    [ "$ENTRIES" = "unknown" ] && echo "$NOT_COUNTED"
     result="$(copy_mirror "$learnings" "$learnings_dst")" || fail "cannot write projects/learnings/$id.md"
     echo "learnings=$result"
   fi
@@ -768,7 +879,9 @@ do_sync_index() {
   done
   require_registry "$reg_arg"
   open_block sync-index
-  [ -n "$REG" ] || fail "registry directory does not exist: $reg_arg"
+  [ -n "$REG" ] || no_registry 1 "$reg_arg"
+  require_sight 1 "${PLACES[@]}"
+  require_git 1
 
   WORK="$(mktemp -d)" || fail "cannot create a temporary directory"
   if ! build_index "$REG" "$drop"; then
@@ -798,7 +911,8 @@ do_sync_index() {
   cat "$WORK/report"
   registry_warnings "$REG"
   local wip
-  wip="$(uncommitted "$REG" projects/details)"
+  wip="$(uncommitted projects/details)" ||
+    echo "warning: git status failed in the registry — whether a mirror is uncommitted was not judged"
   if [ -n "$wip" ]; then
     echo "uncommitted_details=$(printf '%s\n' "$wip" | wc -l | tr -d ' ')"
     print_list "uncommitted" "$wip"
@@ -831,7 +945,7 @@ do_sync() {
   local self="$SCRIPT_DIR/kaizen-registry.sh" out rc id
   if [ -z "$REG" ]; then
     open_block sync
-    fail "registry directory does not exist: $reg_arg"
+    no_registry 1 "$reg_arg" "${project_arg:-.}"
   fi
 
   # A table that cannot be rebuilt would leave the mirrors written and the
@@ -839,7 +953,7 @@ do_sync() {
   if ! out="$(bash "$self" sync-index "$REG" --dry-run 2>&1)"; then
     printf '%s\n\n' "$out"
     open_block sync
-    fail "projects/INDEX.md cannot be rebuilt (see error= above); nothing was written"
+    fail "projects/INDEX.md cannot be rebuilt, or the registry cannot be judged (see error= above); nothing was written"
   fi
 
   local args
@@ -906,16 +1020,15 @@ do_status() {
   if [ $# -gt 2 ]; then usage; exit 2; fi
   require_registry "$reg_arg"
   open_block status
-  if [ -z "$REG" ]; then
-    echo "error=registry directory does not exist: $reg_arg"
-    close_block error 3
-  fi
+  [ -n "$REG" ] || no_registry 3 "$reg_arg" "${project_arg:-.}"
   local project summary learnings
   project="$(resolve_dir "${project_arg:-.}")"
   if [ -z "$project" ]; then
-    echo "error=project directory does not exist: ${project_arg:-.}"
+    echo "error=$NO_PROJECT: ${project_arg:-.}"
     close_block error 3
   fi
+  PROJECT="$project"
+  require_sources 3
   summary="$project/docs/PROJECT_SUMMARY.md"
   learnings="$project/docs/LEARNINGS.md"
 
@@ -930,6 +1043,10 @@ do_status() {
     close_block error 3
   fi
   parse_fm "$summary"
+  if [ "$FM_STATE" = "unreadable" ]; then
+    echo "error=docs/PROJECT_SUMMARY.md could not be read"
+    close_block error 3
+  fi
   if [ "$FM_STATE" != "ok" ] || [ -z "$FM_ID" ] || ! is_safe_id "$FM_ID"; then
     echo "error=docs/PROJECT_SUMMARY.md has no usable project.id in its frontmatter"
     close_block error 3
@@ -938,7 +1055,7 @@ do_status() {
   echo "project_id=$id"
   local details_dst="$REG/projects/details/$id.md"
   local learnings_dst="$REG/projects/learnings/$id.md"
-  local entries=""
+  require_sight 3 "$details_dst" "$learnings_dst"
 
   if [ "$FM_REGISTRY" = "false" ]; then
     echo "registered=no (registry: false in the frontmatter)"
@@ -947,6 +1064,8 @@ do_status() {
     fi
     close_block ok 0
   fi
+
+  require_git 3
 
   local stale=0
   if [ ! -f "$details_dst" ]; then
@@ -965,11 +1084,12 @@ do_status() {
       echo "learnings=not-synced (no docs/LEARNINGS.md)"
     fi
   elif [ ! -f "$learnings_dst" ]; then
-    entries="$(entry_count "$learnings" "$REG")"
-    if [ "$entries" = "0" ]; then
+    count_entries "$learnings" "$REG"
+    if [ "$ENTRIES" = "0" ]; then
       echo "learnings=not-synced (no entry yet)"
+      [ -z "$FENCE_WARNING" ] || echo "$FENCE_WARNING"
     else
-      [ "$entries" = "unknown" ] && echo "$NOT_COUNTED"
+      [ "$ENTRIES" = "unknown" ] && echo "$NOT_COUNTED"
       echo "learnings=missing"; drift=1
     fi
   elif cmp -s "$learnings" "$learnings_dst"; then
@@ -991,7 +1111,11 @@ do_status() {
   fi
 
   local wip
-  wip="$(uncommitted "$REG" projects/INDEX.md "projects/details/$id.md" "projects/learnings/$id.md")"
+  if ! wip="$(uncommitted projects/INDEX.md "projects/details/$id.md" "projects/learnings/$id.md")"; then
+    echo "uncommitted=unknown"
+    echo "error=git status failed in the registry: whether the mirrors are committed cannot be told"
+    close_block error 3
+  fi
   if [ -n "$wip" ]; then
     echo "uncommitted=$(printf '%s\n' "$wip" | wc -l | tr -d ' ')"
     print_list "uncommitted" "$wip"
@@ -1003,7 +1127,7 @@ do_status() {
   if [ "$drift" -eq 1 ]; then
     if only_in_mirror "$summary" "$details_dst" || only_in_mirror "$learnings" "$learnings_dst"; then
       echo "note=a mirror has uncommitted text that the project file and its history do not have: a sync stops there and asks, instead of erasing it"
-    elif [ "$stale" -eq 1 ] && ! registry_in_git; then
+    elif [ "$stale" -eq 1 ] && [ "$IN_GIT" = "no" ]; then
       echo "note=before syncing, diff the project file against its mirror: text that exists only in the mirror was written there directly, and is lost when the project file is copied over it (the knowledge directory is not a git repository, so this cannot be checked)"
     fi
     echo "fix=kaizen-registry.sh sync (copies the project's files, rebuilds INDEX.md, commits the registry files of this project; stops before writing when the user has to be asked)"
@@ -1019,10 +1143,8 @@ do_lookup() {
   require_registry "$1"
   local id="$2" index out
   open_block lookup
-  if [ -z "$REG" ]; then
-    echo "error=registry directory does not exist: $1"
-    close_block error 3
-  fi
+  [ -n "$REG" ] || no_registry 3 "$1"
+  require_sight 3 "${PLACES[@]}"
   if ! is_safe_id "$id"; then
     echo "error=project id '$id' cannot be used as a file name"
     close_block error 3

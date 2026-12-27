@@ -733,12 +733,26 @@ test_entry_count_not_counted() {
   assert_rc 0 || ok=1
   has "learnings=not-synced" || ok=1
   has "no entry yet" || ok=1
+  # ... and why: the zero may be hiding lessons.
+  local fence="warning: docs/LEARNINGS.md L3: a code fence opened here is never closed"
+  has "$fence" || ok=1
+  run_reg status "$R" "$P"
+  has "learnings=not-synced (no entry yet)" || ok=1
+  has "$fence" || ok=1
+  # Another warning of the same reader is not about what is mirrored.
+  printf '# Learnings\n\n- **Inventory**: no date\n' > "$P/docs/LEARNINGS.md"
+  assert_output_contains "$(bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-learnings-inventory.sh" --file "$P/docs/LEARNINGS.md" --knowledge "$R")" \
+    "warning: L3: an inventory line without a date" "the reader does warn" || ok=1
+  run_reg status "$R" "$P"
+  has "learnings=not-synced (no entry yet)" || ok=1
+  hasnt "warning:" || ok=1
+  printf '# Learnings\n\n```markdown\n### Example\n' > "$P/docs/LEARNINGS.md"
 
   # The counter is missing (a partial copy of framework/bin): the file is
   # mirrored and a warning says the entries were not counted.
   local bin="$TEST_HOME/cli/framework/bin"
   mkdir -p "$bin"
-  cp "$REGISTRY" "$bin/"
+  cp "$REGISTRY" "$KAIZEN_CLI_DIR/framework/bin/kaizen-git-state.sh" "$bin/"
   REG_RC=0
   REG_OUT=$(bash "$bin/kaizen-registry.sh" register "$R" "$P" 2>&1) || REG_RC=$?
   assert_rc 0 || ok=1
@@ -1209,6 +1223,228 @@ test_lookup_not_judged() {
   teardown_test_env
 }
 
+# --- A place that cannot be read is not an empty one ---
+
+test_registry_out_of_sight() {
+  local test_name="registry: a directory that cannot be read is an error, not 'no mirror'"
+  setup_sync "$test_name"
+  local ok=0 d mode before what
+  # A second project, and something for every command to do.
+  write_summary "$R/projects/details/other.md" other "Other" planning 2026-01-01 2026-01-02
+  bash "$REGISTRY" sync-index "$R" >/dev/null
+  git -C "$K" add -A
+  git -C "$K" commit -q -m other
+  echo "more" >> "$P/docs/PROJECT_SUMMARY.md"
+  before="$(snap)"
+
+  chmod 000 "$R/projects/details"
+  if [ -r "$R/projects/details" ]; then
+    echo "  (skipped: cannot create an unreadable directory here, e.g. running as root)"
+    chmod 755 "$R/projects/details"
+    record_result "$test_name" "$ok"
+    teardown_test_env
+    return 0
+  fi
+  chmod 755 "$R/projects/details"
+
+  for d in projects/details projects/learnings projects; do
+    for mode in 000 444 311; do
+      what="$d $mode"
+      chmod "$mode" "$R/$d"
+
+      run_reg status "$R" "$P"
+      assert_rc 3 || { echo "    ($what)"; ok=1; }
+      has "error=$d cannot be read" "$what: status names the place" || ok=1
+      has "status=error" "$what" || ok=1
+      hasnt "=missing" "$what: status" || ok=1
+      hasnt "fix=" "$what: a sync is not the remedy" || ok=1
+      hasnt "source_lost" "$what: the project file is there" || ok=1
+
+      run_reg sync-index "$R"
+      assert_rc 1 || { echo "    ($what)"; ok=1; }
+      has "error=$d cannot be read" "$what: sync-index names the place" || ok=1
+      hasnt "kept" "$what: no row is reported as one without a mirror" || ok=1
+      hasnt "index=" "$what: sync-index" || ok=1
+
+      run_reg register "$R" "$P"
+      assert_rc 1 || { echo "    ($what)"; ok=1; }
+      has "error=$d cannot be read" "$what: register names the place" || ok=1
+      hasnt "details=" "$what: register" || ok=1
+
+      run_reg sync "$R" "$P"
+      assert_rc 1 || { echo "    ($what)"; ok=1; }
+      has "error=$d cannot be read" "$what: sync shows the reason" || ok=1
+      assert_output_contains "$(last_block)" "status=error" "$what: sync" || ok=1
+      hasnt "confirm:" "$what: the user has nothing to decide" || ok=1
+      hasnt "never registered" "$what" || ok=1
+
+      run_reg lookup "$R" demo
+      assert_rc 3 || { echo "    ($what)"; ok=1; }
+      has "error=$d cannot be read" "$what: lookup names the place" || ok=1
+      hasnt "=none" "$what: lookup" || ok=1
+
+      chmod 755 "$R/$d"
+    done
+  done
+  assert_eq "$(snap)" "$before" "nothing was written" || ok=1
+
+  # The registry itself, and the table.
+  for mode in 000 444; do
+    chmod "$mode" "$R"
+    run_reg lookup "$R" demo
+    assert_rc 3 || ok=1
+    has "error=registry directory cannot be read" "$mode: the registry is there" || ok=1
+    hasnt "source_lost" "$mode: lookup knows no project" || ok=1
+    for what in status register sync; do
+      run_reg "$what" "$R" "$P"
+      has "error=registry directory cannot be read" "$mode $what" || ok=1
+      hasnt "source_lost" "$mode $what: the project file is there" || ok=1
+      run_reg "$what" "$R" "$TEST_HOME"
+      has "source_lost=unknown" "$mode $what: a project without its file" || ok=1
+    done
+    chmod 755 "$R"
+  done
+  chmod 000 "$R/projects/INDEX.md"
+  for what in "status $R $P" "sync-index $R" "lookup $R nobody"; do
+    # shellcheck disable=SC2086
+    run_reg $what
+    has "error=projects/INDEX.md cannot be read" "$what" || ok=1
+    has "status=error" "$what" || ok=1
+  done
+  chmod 644 "$R/projects/INDEX.md"
+
+  run_reg sync "$R" "$P"
+  assert_rc 0 "readable again" || ok=1
+  assert_output_contains "$(last_block)" "status=synced" "readable again" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+test_project_out_of_sight() {
+  local test_name="registry: docs/ that cannot be read does not mean the project file is lost"
+  setup_sync "$test_name"
+  local ok=0 mode sub before
+  before="$(snap)"
+  chmod 000 "$P/docs"
+  if [ -r "$P/docs" ]; then
+    echo "  (skipped: cannot create an unreadable directory here, e.g. running as root)"
+    chmod 755 "$P/docs"
+    record_result "$test_name" "$ok"
+    teardown_test_env
+    return 0
+  fi
+
+  for mode in 000 444; do
+    chmod "$mode" "$P/docs"
+    for sub in status register sync; do
+      run_reg "$sub" "$R" "$P"
+      if [ "$sub" = status ]; then assert_rc 3 || ok=1; else assert_rc 1 || ok=1; fi
+      has "source_lost=unknown" "$mode $sub" || ok=1
+      hasnt "source_lost=projects" "$mode $sub: nobody is told to restore it" || ok=1
+      has "error=docs cannot be read" "$mode $sub" || ok=1
+      hasnt "not found" "$mode $sub" || ok=1
+    done
+  done
+  chmod 755 "$P/docs"
+
+  # The mirror cannot be seen, and the project file is really gone: whether the
+  # mirror is the last copy is not known.
+  mv "$P/docs/PROJECT_SUMMARY.md" "$TEST_HOME/summary.md"
+  chmod 000 "$R/projects/details"
+  run_reg status "$R" "$P"
+  chmod 755 "$R/projects/details"
+  assert_rc 3 || ok=1
+  has "source_lost=unknown" "an unreadable details/" || ok=1
+  run_reg status "$R" "$P"
+  has "source_lost=projects/details/demo.md" "readable: the mirror is named" || ok=1
+  hasnt "unknown" || ok=1
+  mv "$TEST_HOME/summary.md" "$P/docs/PROJECT_SUMMARY.md"
+
+  # A single file.
+  chmod 000 "$P/docs/PROJECT_SUMMARY.md"
+  for sub in status register; do
+    run_reg "$sub" "$R" "$P"
+    has "error=docs/PROJECT_SUMMARY.md cannot be read" "$sub" || ok=1
+    hasnt "frontmatter" "$sub: nobody is told to add one" || ok=1
+    hasnt "source_lost" "$sub: the file is there" || ok=1
+  done
+  chmod 644 "$P/docs/PROJECT_SUMMARY.md"
+  chmod 000 "$P/docs/LEARNINGS.md"
+  echo "more" >> "$P/docs/PROJECT_SUMMARY.md"
+  for sub in status register; do
+    run_reg "$sub" "$R" "$P"
+    has "error=docs/LEARNINGS.md cannot be read" "$sub" || ok=1
+    hasnt "details=" "$sub: stopped before the first copy" || ok=1
+  done
+  chmod 644 "$P/docs/LEARNINGS.md"
+  for sub in details learnings; do
+    chmod 000 "$R/projects/$sub/demo.md"
+    run_reg status "$R" "$P"
+    assert_rc 3 || ok=1
+    has "error=projects/$sub/demo.md cannot be read" "status" || ok=1
+    hasnt "=stale" "status: $sub" || ok=1
+    run_reg register "$R" "$P"
+    assert_rc 1 || ok=1
+    has "error=projects/$sub/demo.md cannot be read" "register" || ok=1
+    chmod 644 "$R/projects/$sub/demo.md"
+  done
+  assert_eq "$(snap)" "$before" "nothing was written" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# One unreadable mirror of another project does not stop everybody else.
+test_details_file_unreadable() {
+  local test_name="registry: a details file that cannot be read is not one without frontmatter"
+  setup_registry "$test_name"
+  local ok=0 D="$R/projects/details" awk_bin
+  mkdir -p "$D"
+  write_summary "$D/demo.md" demo "Demo" planning 2026-01-01 2026-01-02
+  write_summary "$D/shy.md" shy "Shy" planning 2026-01-03 2026-01-04
+  bash "$REGISTRY" sync-index "$R" >/dev/null
+  chmod 000 "$D/shy.md"
+  if [ -r "$D/shy.md" ]; then
+    echo "  (skipped: cannot create an unreadable file here, e.g. running as root)"
+  else
+    run_reg sync-index "$R"
+    assert_rc 0 || ok=1
+    has "index=unchanged" "the row is carried over" || ok=1
+    has "warning: details/shy.md: could not be read" || ok=1
+    has "kept: shy (details/shy.md could not be read; row carried over as is — make the file readable, then run sync-index again)" || ok=1
+    hasnt "frontmatter" || ok=1
+    hasnt "unregister" "it is registered" || ok=1
+  fi
+  chmod 644 "$D/shy.md"
+
+  # A row that has no details file at all still gets the old advice.
+  rm "$D/shy.md"
+  run_reg sync-index "$R"
+  has "kept: shy (no details/shy.md; row carried over as is — register the project, or unregister it to remove the row)" || ok=1
+
+  # The reader fails on a file that is readable.
+  awk_bin="$(type -P awk)"
+  mkdir -p "$TEST_HOME/shim"
+  cat > "$TEST_HOME/shim/awk" <<EOF
+#!/bin/bash
+case "\${*: -1}" in *PROJECT_SUMMARY.md) exit 2 ;; esac
+exec "$awk_bin" "\$@"
+EOF
+  chmod +x "$TEST_HOME/shim/awk"
+  REG_RC=0
+  REG_OUT=$(PATH="$TEST_HOME/shim:$PATH" bash "$REGISTRY" status "$R" "$P" 2>&1) || REG_RC=$?
+  assert_rc 3 || ok=1
+  has "error=docs/PROJECT_SUMMARY.md could not be read" "status" || ok=1
+  REG_RC=0
+  REG_OUT=$(PATH="$TEST_HOME/shim:$PATH" bash "$REGISTRY" register "$R" "$P" 2>&1) || REG_RC=$?
+  assert_rc 1 || ok=1
+  has "error=docs/PROJECT_SUMMARY.md could not be read" "register" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Run all tests ---
 
 echo "=== kaizen-registry.sh tests ==="
@@ -1232,5 +1468,8 @@ test_sync_keeps_text_of_the_mirror
 test_sync_failures
 test_lookup
 test_lookup_not_judged
+test_registry_out_of_sight
+test_project_out_of_sight
+test_details_file_unreadable
 
 print_results

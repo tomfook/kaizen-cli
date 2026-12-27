@@ -97,10 +97,11 @@ Step 1 の `initialized` の値で分岐する（判定はスクリプトが行�
    bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" status knowledge
    ```
 
-   見るのは `source_lost=` の行の有無だけである。まだ初期化していないプロジェクトでは `status=error`（終了コード `3`）になるが、異常ではないので、ユーザーに表示しない。
+   見るのは `source_lost=` の行だけである。まだ初期化していないプロジェクトでは `status=error`（終了コード `3`）になるが、`source_lost=unknown` の回を除いて、異常ではないので、ユーザーに表示しない。
 
    - `source_lost=` の行が無い → Step 2 へ
    - `source_lost=projects/details/<id>.md` がある → 手順 2 へ
+   - `source_lost=unknown` がある → 写しが残っているかを判定できていない。`error=` の内容をユーザーに表示して終了する（レジストリか `docs/` に、読めない場所がある。写しが無いと読んで先へ進まない）
 
 2. `knowledge/projects/details/<id>.md` と、あれば `knowledge/projects/learnings/<id>.md` を Read し、ユーザーに次を示して、2 択を提示する。**答えを得るまで、何も書き込まない**:
    - `docs/PROJECT_SUMMARY.md` が無く、レジストリに写しが残っていること。写しの `project.name` と目的（同じディレクトリ名の、別のプロジェクトのものでないかを、ユーザーが判断できるように）
@@ -230,7 +231,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" validate-registry-name "$REG
    | `details=none` と `row=none` | 衝突なし。質問せずにチェック完了 |
    | `details=exists` | 下の「写しがある」 |
    | `details=none` と `row=exists` | 下の「一覧に手書きの行だけがある」 |
-   | `status=error`（終了コード `3`） | `error` の内容をユーザーに表示して終了する。一覧の表を読めないときは、Step 9 の `sync-index` も同じ理由で止まるので、表を直してから再実行してもらう |
+   | `status=error`（終了コード `3`） | `error` の内容をユーザーに表示して終了する。一覧の表を読めないとき、レジストリに読めない場所があるときは、Step 9 も同じ理由で止まるので、表か権限を直してから再実行してもらう |
 
    **写しがある**（`projects/details/$PROJECT_ID.md` が存在する）:
 
@@ -277,7 +278,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" sync-links
 | `0` | `synced` | `linked:` / `removed:` の行を Step 10 の完了確認で報告する |
 | `0` | `unchanged` | 変更なし。そのまま続行 |
 | `1` | `error` | `failed:` の行と `error` をユーザーに表示して終了（権限・ファイルシステムの問題） |
-| `3` | `error` | `error` の内容をユーザーに表示して終了（配布側を読めていない） |
+| `3` | `error` | `error` の内容をユーザーに表示して終了（配布側か、プロジェクトの `.claude/` を読めていない） |
 
 `foreign:` の行がある場合（配布名と同じ場所に、配布物へのリンクでない実体や別の場所へのリンクがある）: スクリプトは触れない。該当項目をユーザーに示し、意図した複製かどうかを確認する。意図しないものなら、ユーザーが削除したあとで `sync-links` を再実行すると配布版に戻る。
 
@@ -345,7 +346,7 @@ mkdir -p docs
 **置換対象**:
 - `{{PROJECT_NAME}}`: Step 3で取得したプロジェクト名
 
-> **NEXT_STEPS.md は scaffold しない**: `docs/NEXT_STEPS.md` は任意・必要時作成のため init では生成しない（空ファイルの量産を避ける）。`$LANG/docs/NEXT_STEPS.md.template` は `/kaizen-update-docs` や手動での新規作成時に参照するスケルトン。詳細は `knowledge/meta/DOCUMENTATION_GUIDELINES.md` § Document Role Boundaries。
+> **NEXT_STEPS.md は scaffold しない**: `docs/NEXT_STEPS.md` は任意・必要時作成のため init では生成しない（空ファイルの量産を避ける）。`$LANG/docs/NEXT_STEPS.md.template` は `/kaizen-update-docs` や手動での新規作成時に参照するスケルトン。`docs/decisions/` も作らない（最初の決定を書くときに、`/kaizen-update-docs` が作る）。詳細は `knowledge/meta/DOCUMENTATION_GUIDELINES.md` § Document Role Boundaries。
 
 ### 9. プロジェクトレジストリへの登録
 

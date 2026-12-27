@@ -7,8 +7,8 @@
 # knowledge directory does not count — for the script and for the file list
 # of the knowledge-auditor definition; size in bytes beside the line count; the
 # ledger label; long lines; freshness from git log, with the footer line as
-# the fallback outside git; changes since the last audit; broken and outward
-# links; --links-only; exit codes and arguments.
+# the fallback outside git; the INDEX deviation; changes since the last audit;
+# broken and outward links; --links-only; exit codes and arguments.
 # Runs in isolated temp directories — does not affect the real environment.
 
 source "$(cd "$(dirname "$0")" && pwd)/helper.sh"
@@ -373,6 +373,38 @@ test_archive_left_out() {
   teardown_test_env
 }
 
+# --- Test: the INDEX deviation reads links to other directories too ---
+
+test_index_deviation_parent_links() {
+  local test_name="check-knowledge: the INDEX deviation reads ./ and ../ links"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" out sec
+  mkdir -p "$kn/meta" "$kn/debugging"
+  seq 1 100 > "$kn/debugging/FAR.md"
+  seq 1 100 > "$kn/debugging/NEAR.md"
+  seq 1 100 > "$kn/meta/HERE.md"
+  {
+    echo "# INDEX"
+    echo ""
+    echo "| [../debugging/FAR.md](../debugging/FAR.md) | off by more than 50 | ~49 |"
+    echo "| [../debugging/NEAR.md](../debugging/NEAR.md) | off by exactly 50 | ~50 |"
+    echo "| [../debugging/GONE.md](../debugging/GONE.md) | no such file | ~10 |"
+    echo "| [HERE.md](./HERE.md) | same directory | ~10 |"
+    echo "| [HERE.md](./HERE.md), [FAR.md](../debugging/FAR.md) | first link counts | ~200 |"
+  } > "$kn/meta/INDEX.md"
+
+  out=$(run_check "$kn") || ok=1
+  sec=$(section_of "$out" "### INDEX.md line-count deviation")
+  assert_output_contains "$sec" '- meta/INDEX.md: `../debugging/FAR.md` listed ~49 vs actual 100 (+51)' "a ../ row is judged" || ok=1
+  assert_output_not_contains "$sec" 'NEAR.md' "a ../ row within 50 lines is not reported" || ok=1
+  assert_output_contains "$sec" '- meta/INDEX.md: `../debugging/GONE.md` missing from link target' "a ../ row without its file is reported" || ok=1
+  assert_output_contains "$sec" '- meta/INDEX.md: `HERE.md` listed ~10 vs actual 100 (+90)' "a ./ row reads as before" || ok=1
+  assert_output_contains "$sec" '- meta/INDEX.md: `HERE.md` listed ~200 vs actual 100 (-100)' "the first link of a row counts" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Test 7: long lines are listed (information only) ---
 
 test_long_lines() {
@@ -541,6 +573,137 @@ test_origin_unknown_on_template_ledger() {
   teardown_test_env
 }
 
+# --- Test 10b: the ledger's headings are read like everywhere else ---
+
+test_origin_with_nested_fences() {
+  local test_name="check-knowledge: a quoted entry inside a longer fence, a fence in a list item and CRLF do not move the origin"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_HOME/kn" bin="$TEST_HOME/bin" out rc sect title f d3 d5 d20 d40
+  d3=$(days_ago 3); d5=$(days_ago 5); d20=$(days_ago 20); d40=$(days_ago 40)
+  mkdir -p "$kn/meta" "$bin"
+
+  # Four backticks quote an example that holds a fence of three: the inner
+  # lines do not close the outer fence.
+  cat > "$TEST_HOME/nested" <<EOF
+# AUDIT_HISTORY
+
+## Log
+
+### $d40 — meta/
+
+\`\`\`\`markdown
+\`\`\`bash
+true
+### $d3 — quoted example
+\`\`\`
+### $d5 — quoted example
+\`\`\`\`
+
+### $d20 — meta/
+EOF
+  # A fence opened right after a list marker: its closing line opens nothing,
+  # and the entry below it is an entry.
+  cat > "$TEST_HOME/list" <<EOF
+# AUDIT_HISTORY
+
+## Log
+
+### $d40 — meta/
+
+- \`\`\`text
+  quoted
+  \`\`\`
+
+### $d20 — meta/
+EOF
+  # CRLF: the audit of one file is recognized by the end of its heading.
+  printf '# AUDIT_HISTORY\r\n\r\n## Log\r\n\r\n### %s — meta/BIG.md\r\n\r\n### %s — meta/\r\n' "$d3" "$d20" > "$TEST_HOME/crlf"
+
+  git -C "$kn" init -q
+  for f in nested list crlf; do
+    cp "$TEST_HOME/$f" "$kn/meta/AUDIT_HISTORY.md"
+    git -C "$kn" add meta
+    commit_at "$kn" "$(days_ago 2)" "$f"
+    out=$(run_check "$kn") || ok=1
+    for title in "### Changes since the last audit" "### Growth of files over 60KB"; do
+      sect=$(section_of "$out" "$title")
+      assert_output_contains "$sect" "- **origin**: $d20 (" "$f: the origin is the latest real entry ($title)" || ok=1
+    done
+  done
+
+  # The reader is missing: that is not "no entry".
+  cp "$KAIZEN_CHECK" "$KAIZEN_CLI_DIR/framework/bin/kaizen-check-refs.py" "$KAIZEN_CLI_DIR/framework/bin/kaizen-git-state.sh" "$bin/"
+  rc=0; out=$(KAIZEN_KNOWLEDGE_DIR="$kn" bash "$bin/$(basename "$KAIZEN_CHECK")" 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || { echo "  FAIL: headings not read: exit $rc, expected 2"; ok=1; }
+  for title in "### Changes since the last audit" "### Growth of files over 60KB"; do
+    sect=$(section_of "$out" "$title")
+    assert_output_contains "$sect" 'not run (the headings of `meta/AUDIT_HISTORY.md` could not be read)' "$title" || ok=1
+  done
+  assert_output_not_contains "$out" "origin unknown" "an unread ledger is not a ledger without entries" || ok=1
+  sect=$(tail -n 1 <<<"$out")
+  assert_output_contains "$sect" "changes since the last audit: headings of the ledger not read" || ok=1
+  assert_output_contains "$sect" "growth since the last audit: headings of the ledger not read" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# --- Test 10c: a ledger whose code fence is never closed has no origin that can be told ---
+
+test_origin_with_unclosed_fence() {
+  local test_name="check-knowledge: a code fence left open in the ledger gives no origin, and the run is incomplete"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_HOME/kn" out rc sect title d3 d20 d40
+  d3=$(days_ago 3); d20=$(days_ago 20); d40=$(days_ago 40)
+  mkdir -p "$kn/meta"
+  # The entry of $d20 is below the open fence: taking $d40 for the last audit
+  # would be a wrong origin, stated as a fact.
+  cat > "$kn/meta/AUDIT_HISTORY.md" <<EOF
+# AUDIT_HISTORY
+
+## Log
+
+### $d40 — meta/
+
+\`\`\`text
+quoted
+
+### $d20 — meta/
+EOF
+  git -C "$kn" init -q
+  git -C "$kn" add meta
+  commit_at "$kn" "$(days_ago 2)" "ledger"
+
+  rc=0; out=$(run_check "$kn") || rc=$?
+  [ "$rc" -eq 2 ] || { echo "  FAIL: an open fence: exit $rc, expected 2"; ok=1; }
+  for title in "### Changes since the last audit" "### Growth of files over 60KB"; do
+    sect=$(section_of "$out" "$title")
+    assert_output_contains "$sect" 'not run (a code fence opened at line 7 of `meta/AUDIT_HISTORY.md` is never closed' "$title" || ok=1
+    assert_output_not_contains "$sect" "**origin**" "no origin is stated ($title)" || ok=1
+  done
+  sect=$(tail -n 1 <<<"$out")
+  assert_output_contains "$sect" "changes since the last audit: headings of the ledger not read" || ok=1
+  assert_output_contains "$sect" "growth since the last audit: headings of the ledger not read" || ok=1
+
+  # --since gives the origin of the changes; only the growth needs the ledger.
+  rc=0; out=$(run_check "$kn" --since "$d3") || rc=$?
+  [ "$rc" -eq 2 ] || { echo "  FAIL: an open fence with --since: exit $rc, expected 2"; ok=1; }
+  sect=$(section_of "$out" "### Changes since the last audit")
+  assert_output_contains "$sect" "- **origin**: $d3 (given by --since)" || ok=1
+  sect=$(section_of "$out" "### Growth of files over 60KB")
+  assert_output_contains "$sect" "is never closed" || ok=1
+
+  # Closed, the same ledger has its origin back.
+  printf '%s\n' '```' >> "$kn/meta/AUDIT_HISTORY.md"
+  printf '\n### %s — meta/\n' "$d20" >> "$kn/meta/AUDIT_HISTORY.md"
+  rc=0; out=$(run_check "$kn") || rc=$?
+  [ "$rc" -eq 0 ] || { echo "  FAIL: a closed fence: exit $rc, expected 0"; ok=1; }
+  assert_output_contains "$out" "- **origin**: $d20 (" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Test 11: links — a missing target, a target outside knowledge/, --links-only ---
 
 test_links_and_links_only() {
@@ -579,6 +742,82 @@ test_links_and_links_only() {
   # Order of the arguments does not matter.
   out=$(run_check "$kn" guides --links-only) || ok=1
   assert_output_contains "$out" '`./MISSING.md` not found' "subdir before the option" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# --- Test 11b: links in a file with quoted examples ---
+
+test_links_and_fences() {
+  local test_name="check-knowledge: a link is read outside code fences only, whatever the fence looks like"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" out sect n
+  mkdir -p "$kn/guides"
+
+  # One file per kind of fence: a fence read wrongly in one of them would be
+  # evened out by the next one. A QUOTED link is in the example, a REAL one below.
+  printf '%s\n' '# F' '````text' '```' '[x](./QUOTED1.md)' '````' '[x](./REAL1.md)' > "$kn/guides/nested.md"
+  printf '%s\n' '# F' '~~~' '[x](./QUOTED2.md)' '~~~' '[x](./REAL2.md)' > "$kn/guides/tilde.md"
+  printf '%s\n' '# F' '- ```' '  [x](./QUOTED3.md)' '  ```' '[x](./REAL3.md)' > "$kn/guides/list.md"
+  printf '%s\r\n' '# F' '```' '[x](./QUOTED4.md)' '```' '[x](./REAL4.md)' > "$kn/guides/crlf.md"
+  printf '%s\n' '# F' '```x``` [x](../../out/REAL5.md)' '[x](./REAL6.md)' > "$kn/guides/inline.md"
+
+  out=$(run_check "$kn" --links-only) || ok=1
+  sect=$(section_of "$out" "### Broken relative links")
+  assert_output_not_contains "$out" "QUOTED" "an example inside a fence is not a link" || ok=1
+  for n in 1 2 3 4 6; do
+    assert_output_contains "$sect" "\`./REAL$n.md\` not found" "a link below the fence is read" || ok=1
+  done
+  sect=$(section_of "$out" "### Relative links resolving outside knowledge/")
+  assert_output_contains "$sect" 'guides/inline.md: `../../out/REAL5.md`' "a line that opens with inline code is read" || ok=1
+  assert_output_not_contains "$out" "not read" "every file was read to its end" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# --- Test 11c: a fence that is never closed hides the links below it ---
+
+test_links_below_unclosed_fence() {
+  local test_name="check-knowledge: links below a code fence left open are 'not read', and the run is incomplete"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" out rc sect title last
+  mkdir -p "$kn/guides"
+  printf '# Open\n\n```text\nquoted\n\n[x](./HIDDEN.md)\n' > "$kn/guides/open.md"
+
+  # Nothing broken is found: that is not "none".
+  rc=0; out=$(run_check_raw "$kn" --links-only) || rc=$?
+  [ "$rc" -eq 2 ] || { echo "  FAIL: an open fence: exit $rc, expected 2"; ok=1; }
+  for title in "### Broken relative links" "### Relative links resolving outside"; do
+    sect=$(section_of "$out" "$title")
+    assert_output_contains "$sect" '- not read: `guides/open.md` below line 3 (a code fence opened there is never closed' "$title" || ok=1
+    if grep -qx "none" <<<"$sect"; then echo "  FAIL: '$title' says none"; ok=1; fi
+  done
+  last=$(tail -n 1 <<<"$out")
+  assert_output_contains "$last" "==== result: incomplete" || ok=1
+  assert_output_contains "$last" "links and references: 1 file(s) not read to the end" || ok=1
+
+  # What is above the open fence, and the other files, are still read.
+  # (The missing target is not the file's own name in capitals: on macOS that
+  # is the same file.)
+  printf '# Above\n[x](./GONE.md)\n~~~\n[x](./HIDDEN2.md)\n' > "$kn/guides/above.md"
+  printf '# Other\n[x](./OTHER.md)\n' > "$kn/guides/zother.md"
+  rc=0; out=$(run_check_raw "$kn" --links-only) || rc=$?
+  [ "$rc" -eq 2 ] || { echo "  FAIL: two open fences: exit $rc, expected 2"; ok=1; }
+  sect=$(section_of "$out" "### Broken relative links")
+  assert_output_contains "$sect" '- guides/above.md: `./GONE.md` not found' || ok=1
+  assert_output_contains "$sect" '- guides/zother.md: `./OTHER.md` not found' || ok=1
+  assert_output_contains "$sect" '- not read: `guides/above.md` below line 3' || ok=1
+  assert_output_contains "$(tail -n 1 <<<"$out")" "links and references: 2 file(s) not read to the end" || ok=1
+
+  # Closed, the links below are read again and nothing is held back.
+  printf '~~~\n' >> "$kn/guides/above.md"
+  printf '```\n[x](./HIDDEN.md)\n' >> "$kn/guides/open.md"
+  rc=0; out=$(run_check "$kn" --links-only) || rc=$?
+  [ "$rc" -eq 0 ] || { echo "  FAIL: closed fences: exit $rc, expected 0"; ok=1; }
+  assert_output_contains "$out" '- guides/open.md: `./HIDDEN.md` not found' || ok=1
+  assert_output_not_contains "$out" "not read" || ok=1
 
   record_result "$test_name" "$ok"
   teardown_test_env
@@ -627,6 +866,281 @@ test_exit_codes_and_arguments() {
   teardown_test_env
 }
 
+# --- Test 12b: a file list that is not complete is not an empty one ---
+
+# says_none <output> <heading prefix> — true when that section answers "none"
+says_none() { grep -qx "none" <<<"$(section_of "$1" "$2")"; }
+
+test_unreadable_directory() {
+  local test_name="check-knowledge: a directory that cannot be listed makes the run incomplete, and what lies in it is not called missing"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" out rc mode sect title last
+  create_test_knowledge "$kn"
+  mkdir -p "$kn/locked/sub" "$kn/guides"
+  printf '# Hidden\n\n- [x](./NOPE.md)\n' > "$kn/locked/hidden.md"
+  printf '# Deep\n' > "$kn/locked/sub/deep.md"
+  printf '# Ref\n\n- [a](../locked/hidden.md)\n- [b](../locked/sub/deep.md)\n- [c](./GONE.md)\n' > "$kn/guides/ref.md"
+  printf '| [hidden](../locked/hidden.md) | x | ~900 |\n' >> "$kn/meta/INDEX.md"
+  chmod 000 "$kn/locked"
+  if [ -r "$kn/locked" ]; then
+    echo "  (skipped: cannot create an unreadable directory here, e.g. running as root)"
+  else
+    for mode in "" --links-only; do
+      rc=0; out=$(run_check_raw "$kn" $mode) || rc=$?
+      [ "$rc" -eq 2 ] || { echo "  FAIL: unreadable directory $mode: exit $rc, expected 2"; ok=1; }
+      last=$(tail -n 1 <<<"$out")
+      assert_output_contains "$last" "==== result: incomplete" || ok=1
+      assert_output_contains "$last" "file list: find exited 1" "the last line names the list" || ok=1
+      assert_output_contains "$out" "- **not listed**: " "the header says that files are missing from the list" || ok=1
+      assert_output_contains "$(grep '^  - ' <<<"$out")" "locked" "and names the directory" || ok=1
+      assert_output_not_contains "$(grep '^  - ' <<<"$out")" "$kn" "below the knowledge directory, not as an absolute path" || ok=1
+      sect=$(section_of "$out" "### Broken relative links")
+      assert_output_contains "$sect" '- guides/ref.md: `./GONE.md` not found' "a link that can be judged is judged" || ok=1
+      assert_output_contains "$sect" '- not judged: guides/ref.md: `../locked/hidden.md`' || ok=1
+      assert_output_contains "$sect" '- not judged: guides/ref.md: `../locked/sub/deep.md`' "the nearest directory that exists decides" || ok=1
+      assert_output_not_contains "$sect" 'hidden.md` not found' "a file that may be there is not reported as missing" || ok=1
+      if says_none "$out" "### Relative links resolving outside"; then echo "  FAIL: $mode: the outward links say none"; ok=1; fi
+    done
+    out=$(run_check_raw "$kn") || true
+    assert_output_contains "$out" "| meta/SOME.md |" "the files that were listed are still measured" || ok=1
+    for title in "### Long lines" "### No last-updated date" "### INDEX.md line-count"; do
+      if says_none "$out" "$title"; then echo "  FAIL: '$title' says none"; ok=1; fi
+    done
+    assert_output_contains "$(section_of "$out" "### INDEX.md line-count")" 'not judged: meta/INDEX.md: `../locked/hidden.md`' || ok=1
+    assert_output_not_contains "$out" "missing from link target" || ok=1
+
+    # The list of this subdirectory is complete; two of its links still lead into the closed one.
+    rc=0; out=$(run_check_raw "$kn" guides) || rc=$?
+    [ "$rc" -eq 2 ] || { echo "  FAIL: links into an unreadable directory: exit $rc, expected 2"; ok=1; }
+    assert_output_not_contains "$out" "not listed" "the scanned directory was listed in full" || ok=1
+    assert_output_contains "$(tail -n 1 <<<"$out")" "links: 2 target(s) could not be looked up" || ok=1
+
+    # A knowledge directory that cannot be listed itself.
+    chmod 755 "$kn/locked"; chmod 311 "$kn"
+    rc=0; out=$(run_check_raw "$kn") || rc=$?
+    chmod 755 "$kn"; chmod 000 "$kn/locked"
+    [ "$rc" -eq 2 ] || { echo "  FAIL: unreadable knowledge directory: exit $rc, expected 2"; ok=1; }
+    assert_output_contains "$(tail -n 1 <<<"$out")" "file list: find exited 1" || ok=1
+    assert_output_not_contains "$out" "Traceback" || ok=1
+  fi
+  chmod 755 "$kn/locked"
+
+  # Readable again: judged in full, and the link into it is fine.
+  rc=0; out=$(run_check "$kn") || rc=$?
+  [ "$rc" -eq 0 ] || { echo "  FAIL: readable again: exit $rc, expected 0"; ok=1; }
+  assert_output_not_contains "$out" "not listed" || ok=1
+  assert_output_not_contains "$out" "not judged" || ok=1
+  assert_output_contains "$out" '- locked/hidden.md: `./NOPE.md` not found' || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# What is never scanned cannot make the scan incomplete.
+test_unreadable_left_out() {
+  local test_name="check-knowledge: an unreadable projects/, .git or meta/archive/ does not make the run incomplete; the archive is 'not counted', not 0"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" out rc d closed
+  create_test_knowledge "$kn"
+  mkdir -p "$kn/meta/archive" "$kn/team/projects/details" "$kn/team/meta/archive" "$kn/team/.git/refs"
+  printf '# Frozen\n' > "$kn/meta/archive/OLD.md"
+  printf '# Live\n' > "$kn/team/meta/LIVE.md"
+  # A branch called fix.md is a file of git, not a knowledge file.
+  printf 'abc\n' > "$kn/team/.git/refs/fix.md"
+  rc=0; out=$(run_check "$kn") || rc=$?
+  [ "$rc" -eq 0 ] || { echo "  FAIL: everything readable: exit $rc, expected 0"; ok=1; }
+  assert_output_not_contains "$out" "fix.md" ".git is not scanned" || ok=1
+
+  closed="$kn/projects $kn/team/projects $kn/team/.git"
+  for d in $closed; do chmod 000 "$d"; done
+  if [ -r "$kn/projects" ]; then
+    echo "  (skipped: cannot create an unreadable directory here, e.g. running as root)"
+  else
+    rc=0; out=$(run_check "$kn") || rc=$?
+    [ "$rc" -eq 0 ] || { echo "  FAIL: unreadable projects/ and .git: exit $rc, expected 0"; ok=1; }
+    assert_output_contains "$out" "| team/meta/LIVE.md |" || ok=1
+    assert_output_contains "$out" "- **archive**: 1 file(s) under" || ok=1
+    assert_output_contains "$out" "==== result: scanned" || ok=1
+
+    chmod 000 "$kn/meta/archive"
+    rc=0; out=$(run_check "$kn") || rc=$?
+    chmod 755 "$kn/meta/archive"
+    [ "$rc" -eq 0 ] || { echo "  FAIL: unreadable meta/archive/: exit $rc, expected 0"; ok=1; }
+    assert_output_contains "$out" "- **archive**: not counted" "the number is not known, and not 0" || ok=1
+    assert_output_not_contains "$out" "not listed" || ok=1
+  fi
+  for d in $closed; do chmod 755 "$d"; done
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# BSD find puts "//" into every path when the starting point ends with a slash,
+# and the patterns that leave meta/archive/ out do not match any more. GNU find
+# does not, so the shim refuses such a starting point.
+test_subdir_trailing_slash() {
+  local test_name="check-knowledge: a subdirectory with a trailing slash is the same subdirectory"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" shim="$TEST_HOME/shim" plain arg out rc
+  create_test_knowledge "$kn"
+  mkdir -p "$kn/meta/archive" "$shim"
+  printf '# Frozen\n\n[x](./NOPE.md)\n' > "$kn/meta/archive/OLD.md"
+  cat > "$shim/find" <<EOF
+#!/bin/bash
+for a in "\$@"; do
+  case "\$a" in -*|\\() ;; */) echo "find: the starting point ends with a slash: \$a" >&2; exit 1 ;; esac
+done
+exec "$(type -P find)" "\$@"
+EOF
+  chmod +x "$shim/find"
+  rc=0; plain=$(run_check "$kn" meta) || rc=$?
+  [ "$rc" -eq 0 ] || { echo "  FAIL: meta: exit $rc, expected 0"; ok=1; }
+  assert_output_contains "$plain" "| meta/SOME.md |" || ok=1
+  for arg in meta meta/ meta//; do
+    rc=0; out=$(PATH="$shim:$PATH" run_check "$kn" "$arg") || rc=$?
+    [ "$rc" -eq 0 ] || { echo "  FAIL: $arg: exit $rc, expected 0"; ok=1; }
+    if [ "$out" != "$plain" ]; then
+      echo "  FAIL: '$arg' gives another output than 'meta'"
+      diff <(echo "$plain") <(echo "$out") | sed 's/^/    | /' || true
+      ok=1
+    fi
+  done
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# A find that fails, whatever the reason: with a message or without one, after
+# it printed a part of the list or before it printed anything.
+test_find_fails() {
+  local test_name="check-knowledge: a find that fails is not an empty knowledge directory"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" shim="$TEST_HOME/shim" out rc how mode title real
+  create_test_knowledge "$kn"
+  mkdir -p "$shim"
+  real="$(type -P find)"
+  for how in silent message partial; do
+    case "$how" in
+      silent)  printf '#!/bin/sh\nexit 1\n' > "$shim/find" ;;
+      message) printf '#!/bin/sh\necho "find: cannot start" >&2\nexit 127\n' > "$shim/find" ;;
+      partial) printf '#!/bin/sh\n"%s" "$@"\nexit 1\n' "$real" > "$shim/find" ;;
+    esac
+    chmod +x "$shim/find"
+    for mode in "" --links-only; do
+      rc=0; out=$(PATH="$shim:$PATH" run_check_raw "$kn" $mode) || rc=$?
+      [ "$rc" -eq 2 ] || { echo "  FAIL: find ($how) $mode: exit $rc, expected 2"; ok=1; }
+      assert_output_contains "$(tail -n 1 <<<"$out")" "file list: find exited" "$how $mode" || ok=1
+      assert_output_contains "$out" "- **not listed**: " "$how $mode" || ok=1
+      for title in "### Long lines" "### No last-updated date" "### INDEX.md line-count" \
+                   "### Broken relative links" "### Relative links resolving outside"; do
+        if says_none "$out" "$title"; then echo "  FAIL: find ($how) $mode: '$title' says none"; ok=1; fi
+      done
+      [ "$how" != message ] || assert_output_contains "$out" "  - find: cannot start" "the message is passed on" || ok=1
+    done
+  done
+  assert_output_not_contains "$out" "| meta/SOME.md |" "links-only has no inventory" || ok=1
+  out=$(PATH="$shim:$PATH" run_check_raw "$kn") || true
+  assert_output_contains "$out" "| meta/SOME.md |" "a part of the list is still used" || ok=1
+
+  # The growth list is made from the same files (in git, with an origin).
+  printf '# AUDIT_HISTORY\n\n## Log\n\n### %s — meta/\n' "$(days_ago 9)" > "$kn/meta/AUDIT_HISTORY.md"
+  git -C "$kn" init -q
+  git -C "$kn" add meta
+  commit_at "$kn" "$(days_ago 20)" "first import"
+  out=$(run_check "$kn") || ok=1
+  says_none "$out" "### Growth of files" || { echo "  FAIL: a complete list without growth should say none"; ok=1; }
+  out=$(PATH="$shim:$PATH" run_check_raw "$kn") || true
+  assert_output_contains "$(section_of "$out" "### Growth of files")" "not judged in full" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# find does not follow a link it is given as its starting point: the list came
+# out empty, with exit 0.
+test_knowledge_dir_is_a_link() {
+  local test_name="check-knowledge: a knowledge directory, or a subdirectory, given as a symbolic link is scanned"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" out
+  create_test_knowledge "$kn"
+  mkdir -p "$TEST_HOME/elsewhere"
+  printf '# Out\n' > "$TEST_HOME/elsewhere/OUT.md"
+  ln -s "$kn" "$TEST_HOME/link"
+  out=$(run_check "$TEST_HOME/link") || ok=1
+  assert_output_contains "$out" "| meta/SOME.md |" || ok=1
+  assert_output_not_contains "$out" "projects/details/foo.md" "projects/ is still left out" || ok=1
+  out=$(run_check "$TEST_HOME/link" meta) || ok=1
+  assert_output_contains "$out" "| meta/SOME.md |" || ok=1
+  # Only the starting point: a link inside the tree is not followed.
+  ln -s "$TEST_HOME/elsewhere" "$kn/meta/out"
+  out=$(run_check "$TEST_HOME/link") || ok=1
+  assert_output_not_contains "$out" "OUT.md" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# --- Test 13: a section that was not judged is in the exit code ---
+
+test_incomplete_exits_2() {
+  local test_name="check-knowledge: exit 2 and 'incomplete' when a section could not be judged"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" bin="$TEST_HOME/bin" out rc want stub mode
+
+  create_test_knowledge "$kn"
+  mkdir -p "$bin"
+  cp "$KAIZEN_CHECK" "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" "$bin/"
+
+  # A stand-in for the reference check: missing, files it could not read (2), broken (5).
+  for stub in missing 2 5; do
+    rm -f "$bin/kaizen-check-refs.py"
+    [ "$stub" = missing ] || echo "raise SystemExit($stub)" > "$bin/kaizen-check-refs.py"
+    case "$stub" in
+      missing) want="kaizen-check-refs.py not found" ;;
+      2)       want="unreadable files" ;;
+      *)       want="kaizen-check-refs.py exited 5" ;;
+    esac
+    command -v python3 >/dev/null 2>&1 || want="python3 not found"
+    for mode in "" --links-only; do
+      rc=0; out=$(KAIZEN_KNOWLEDGE_DIR="$kn" bash "$bin/$(basename "$KAIZEN_CHECK")" $mode 2>&1) || rc=$?
+      [ "$rc" -eq 2 ] || { echo "  FAIL: reference check '$stub' $mode: exit $rc, expected 2"; ok=1; }
+      assert_output_contains "$(tail -n 1 <<<"$out")" "==== result: incomplete" "the last line says incomplete" || ok=1
+      assert_output_contains "$(tail -n 1 <<<"$out")" "$want" "the last line names the section" || ok=1
+    done
+  done
+
+  # The reader of the lines fails: no link of any file was looked at. The
+  # reference check answers, so nothing else makes this run incomplete.
+  echo "raise SystemExit(0)" > "$bin/kaizen-check-refs.py"
+  echo "exit 3" > "$bin/kaizen-extract-section.sh"
+  rc=0; out=$(KAIZEN_KNOWLEDGE_DIR="$kn" bash "$bin/$(basename "$KAIZEN_CHECK")" --links-only 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || { echo "  FAIL: no reader of the lines: exit $rc, expected 2"; ok=1; }
+  assert_output_contains "$out" '- not read: `meta/SOME.md` (kaizen-extract-section.sh exited 3)' || ok=1
+  assert_output_contains "$(tail -n 1 <<<"$out")" "links and references: 2 file(s) not read to the end" || ok=1
+
+  # git answers, except for one command: the section that needs it was not judged.
+  printf '# AUDIT_HISTORY\n\n## Log\n\n### %s — meta/\n' "$(days_ago 9)" > "$kn/meta/AUDIT_HISTORY.md"
+  git -C "$kn" init -q
+  git -C "$kn" add meta
+  commit_at "$kn" "$(days_ago 20)" "first import"
+  mkdir -p "$TEST_HOME/shim"
+  for stub in "log -M" "rev-list"; do
+    cat > "$TEST_HOME/shim/git" <<EOF
+#!/bin/bash
+case " \$* " in *" $stub "*) exit 128 ;; esac
+exec "$(command -v git)" "\$@"
+EOF
+    chmod +x "$TEST_HOME/shim/git"
+    rc=0; out=$(PATH="$TEST_HOME/shim:$PATH" run_check_raw "$kn") || rc=$?
+    [ "$rc" -eq 2 ] || { echo "  FAIL: git $stub fails: exit $rc, expected 2"; ok=1; }
+    assert_output_contains "$(tail -n 1 <<<"$out")" "since the last audit: git ${stub%% *} failed" "the last line names the section" || ok=1
+    assert_output_contains "$out" "not run (git ${stub%% *} failed: rc=128)" || ok=1
+  done
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Run all tests ---
 
 echo "=== kaizen-check-knowledge.sh tests ==="
@@ -641,11 +1155,22 @@ test_auditor_recipe_below_projects
 test_size_bytes_and_lines
 test_ledger_label
 test_archive_left_out
+test_index_deviation_parent_links
 test_long_lines
 test_freshness_footer_without_git
 test_git_freshness_and_changes_since_audit
 test_origin_unknown_on_template_ledger
+test_origin_with_nested_fences
+test_origin_with_unclosed_fence
 test_links_and_links_only
+test_links_and_fences
+test_links_below_unclosed_fence
 test_exit_codes_and_arguments
+test_unreadable_directory
+test_unreadable_left_out
+test_find_fails
+test_subdir_trailing_slash
+test_knowledge_dir_is_a_link
+test_incomplete_exits_2
 
 print_results

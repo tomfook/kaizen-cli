@@ -1,9 +1,10 @@
 #!/bin/bash
 # kaizen-docs-inventory.sh — Measure what /kaizen-update-docs would otherwise
 # count by eye: how much there is to read, how large CLAUDE.md is, which items of
-# docs/NEXT_STEPS.md have observations to fold, and whether the auto memory
-# directory and its index agree. Then print the inventory of
-# docs/LEARNINGS.md (kaizen-learnings-inventory.sh), so one call is enough.
+# docs/NEXT_STEPS.md have observations to fold, which number its next item and the
+# next decision get, and whether the auto memory directory and its index agree. Then
+# print the inventory of docs/LEARNINGS.md (kaizen-learnings-inventory.sh), so one
+# call is enough.
 #
 # Usage:
 #   kaizen-docs-inventory.sh [--project <dir>] [--memory <dir>] [--knowledge <dir>]
@@ -35,6 +36,20 @@
 #                             (<date>, Latest (<date>). An aggregate (観測の集計,
 #                             Observations folded) is not one. Listed from
 #                             FOLD_FROM observations in one item.
+#                             And the numbers of the items (N12): the items
+#                             without one, the numbers used twice, and the next
+#                             free one. An item is deleted when it is done, so
+#                             the highest number in the file is not the highest
+#                             one used: the git history of the file (all
+#                             branches) is read as well.
+#   - docs/decisions/         one file per decision, D<number>.md: the next free
+#                             number (the files, the numbers the summary names,
+#                             and the git history of the directory, because a
+#                             branch that is not merged yet may have taken one),
+#                             and where the summary in docs/PROJECT_SUMMARY.md
+#                             and the files disagree. A file says that it was
+#                             replaced in a line that starts with 「D15 で置き換え」
+#                             or "Replaced by D15".
 #   - docs/LEARNINGS.md       left to kaizen-learnings-inventory.sh, whose block
 #                             follows this one unchanged
 #   Not here: the search of knowledge/ (kaizen-search-knowledge.sh) and the
@@ -48,14 +63,24 @@
 #   claude_md=<n> line(s), <b> byte(s); <consider | over> by <lines | bytes | lines and bytes> (<detail>)
 #   claude_md=absent
 #   doc: <n> line(s), <b> byte(s) docs/<file>.md
-#   docs=<n> file(s), <m> line(s) directly under docs/ | absent
+#   docs=<n> file(s), <m> line(s) directly under docs/ | absent | not-counted (<why>)
 #   docs_subdir: docs/<dir>/ <n> file(s), <m> line(s)
 #   docs_other=<n> file(s) directly under docs/ that are not .md
 #   read_all=<n> file(s), <m> line(s) (CLAUDE.md and the .md files directly under docs/)
 #   next_steps=<n> unfolded observation(s), <k> item(s) with 5 or more | no-file | not-counted (<why>)
 #   next_steps_fold: L<line> <n> observation(s) [**<title>**]
-#   memory=<n> file(s) | not-given | no-dir (<path>)   neither of the last two is zero;
-#                                                      no-dir is a path to check (attention)
+#   next_steps_ids=<n> numbered, <m> without a number, <d> used twice; next N<x> (<what was looked at>)
+#   next_steps_no_id: L<line> [**<title>**]   (the title only when the item starts with it)
+#   next_steps_twice: N<x> L<line> L<line>
+#   decisions=<n> original(s), <k> in the summary; next D<x> (<what was looked at>)
+#   decisions=<n> original(s), summary not read; next D<x> (<what was looked at>)
+#   decisions=not-counted (<why>)
+#   decisions_other=<n> file(s) directly under docs/decisions/ that are not D<number>.md
+#   decision_no_original: D<x> <file> L<line>     named there, and there is no such file
+#   decision_replaced: D<x> docs/PROJECT_SUMMARY.md L<line> (replaced by D<y>)
+#   memory=<n> file(s) | not-given | no-dir (<path>) | not-counted (<why>)
+#                                 none of the last three is zero; no-dir is a path
+#                                 to check (attention)
 #   memory_dir=<absolute path>
 #   memory: <n> line(s) <file>.md
 #   memory_index=present | absent
@@ -67,7 +92,8 @@
 #   memory_unresolved: [[<name>]] in <file>.md
 #   memory_refs=<the totals line of kaizen-check-refs.py> | skipped (<why>) | not-checked (<why>)
 #   memory_ref: <a MISS or UNREAD line>
-#   unread: <path>                a file that could not be read
+#   unread: <path> [(<why>)]      a file that could not be read; a directory that
+#                                 could not be listed, or not in full
 #   note=<text>
 #   status=ok | attention | incomplete | error
 #
@@ -75,8 +101,9 @@
 #   0 = measured; nothing needs a decision
 #   1 = measured; something needs a decision (status=attention in either block)
 #   2 = usage error
-#   3 = cannot determine. status=incomplete: a file could not be read or a
-#       check did not finish, so the numbers are a lower bound. status=error:
+#   3 = cannot determine. status=incomplete: a file could not be read, a
+#       directory could not be listed, or a check did not finish, so the
+#       numbers are a lower bound. status=error:
 #       nothing was measured. Neither is a result to copy.
 #
 # Portability: bash 3.2, POSIX awk (no interval expressions), find without
@@ -89,6 +116,7 @@ export LC_ALL=C
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LEARNINGS_INV="$SCRIPT_DIR/kaizen-learnings-inventory.sh"
 CHECK_REFS="$SCRIPT_DIR/kaizen-check-refs.py"
+GIT_STATE="$SCRIPT_DIR/kaizen-git-state.sh"
 
 # The marks for CLAUDE.md. It is loaded in full at the start of every session, so
 # the marks are about what each session pays, not about what fits in one read
@@ -173,6 +201,14 @@ count_lines() {
 }
 count_bytes() { wc -c < "$1" 2>/dev/null | tr -d ' \t'; }
 
+# can_list <dir> — its names can be read (r) and what they name can be opened (x).
+# Without either, a glob over it finds nothing, which looks like an empty directory.
+can_list() { [ -r "$1" ] && [ -x "$1" ]; }
+
+# md_below <dir> — the .md files below it. The exit code is that of find: a find
+# that fails prints less, or nothing, and nothing else says so.
+md_below() { find "$1" -type f -name '*.md'; }
+
 # --- CLAUDE.md ----------------------------------------------------------------
 
 READ_FILES=0
@@ -220,6 +256,10 @@ fi
 
 if [ ! -d "docs" ]; then
     echo "docs=absent"
+elif ! can_list "docs"; then
+    echo "unread: docs/"
+    echo "docs=not-counted (docs/ could not be listed)"
+    INCOMPLETE=1
 else
     DOC_FILES=0
     DOC_LINES=0
@@ -246,7 +286,15 @@ else
         [ -d "$d" ] || continue
         SUB_FILES=0
         SUB_LINES=0
-        SUB_LIST="$(find "$d" -type f -name '*.md' 2>/dev/null | sort)"
+        SUB_RC=0
+        SUB_LIST="$(md_below "$d" 2>/dev/null | sort)" || SUB_RC=$?
+        if [ "$SUB_RC" -ne 0 ]; then
+            # Once more for the messages alone: mixed into the list, they would be paths.
+            why="$(md_below "$d" 2>&1 >/dev/null | tr '\n' ';')"
+            why="${why%;}"
+            echo "unread: $d (not listed in full: ${why:-find exited $SUB_RC})"
+            INCOMPLETE=1
+        fi
         while IFS= read -r f; do
             [ -n "$f" ] || continue
             if n="$(count_lines "$f")" && [ -n "$n" ]; then
@@ -275,16 +323,21 @@ echo "read_all=$READ_FILES file(s), $READ_LINES line(s) (CLAUDE.md and the .md f
 # (YYYY-MM-DD) is not an observation. A file that cannot be read is already in
 # an unread: line above.
 NEXT_STEPS="docs/NEXT_STEPS.md"
-if [ ! -e "$NEXT_STEPS" ] && [ ! -L "$NEXT_STEPS" ]; then
+NEXT_STEPS_READ=1
+OBSERVATION='
+    BEGIN {
+        label = "(観測|直近|Observed|Latest)([*][*])?(（| ?[(])[0-9][0-9][0-9][0-9]-"
+        starts = "^[-*+] +([*][*])?" label
+    }'
+if [ -d "docs" ] && [ ! -x "docs" ]; then
+    echo "next_steps=not-counted (docs/ could not be listed)"
+    NEXT_STEPS_READ=0
+elif [ ! -e "$NEXT_STEPS" ] && [ ! -L "$NEXT_STEPS" ]; then
     echo "next_steps=no-file"
-elif [ ! -f "$NEXT_STEPS" ] || ! rows="$(awk -v from="$FOLD_FROM" '
+elif [ ! -f "$NEXT_STEPS" ] || ! rows="$(awk -v from="$FOLD_FROM" "$OBSERVATION"'
         function flush() {
             if (n >= from) { k++; list = list "next_steps_fold: L" line " " n " observation(s)" title "\n" }
             total += n; n = 0
-        }
-        BEGIN {
-            label = "(観測|直近|Observed|Latest)([*][*])?(（| ?[(])[0-9][0-9][0-9][0-9]-"
-            starts = "^[-*+] +([*][*])?" label
         }
         /^#+ / || (/^[-*+] / && $0 !~ starts) {
             flush(); line = NR; title = ""
@@ -299,9 +352,213 @@ elif [ ! -f "$NEXT_STEPS" ] || ! rows="$(awk -v from="$FOLD_FROM" '
             printf "next_steps=%d unfolded observation(s), %d item(s) with %d or more\n%s", total, k, from, list
         }' "$NEXT_STEPS" 2>/dev/null)"; then
     echo "next_steps=not-counted (the file could not be read)"
+    NEXT_STEPS_READ=0
     INCOMPLETE=1
 else
     printf '%s\n' "$rows"
+fi
+
+# --- docs/NEXT_STEPS.md: the numbers of the items ------------------------------
+
+# An item carries its number at its start: `- **N12. title**`, with or without a
+# checkbox, or the same in a heading. Only a bullet in the first column below a
+# `## ` heading can be an item without a number: not an observation, not a bullet
+# inside a numbered heading item, not the format in a comment or a code fence.
+# item_id(s) returns the number, or "" — for the file and for its history alike,
+# and with letter=D for the decisions in docs/PROJECT_SUMMARY.md.
+ITEM_ID='
+    function item_id(s) {
+        if (s !~ ("^(#+|[-*+]) +(\\[[ xX]\\] +)?([*][*])?(~~)?([*][*])?" letter "[0-9]+[.]([^0-9]|$)")) return ""
+        sub("^[^" letter "]*" letter, "", s); sub(/[.].*$/, "", s)
+        return s + 0
+    }'
+
+# Lines that are not text of the document: a comment, a code fence.
+NOT_TEXT='
+    comment { if (/-->/) comment = 0; next }
+    /^(```|~~~)/ { fence = !fence; next }
+    fence { next }
+    /^<!--/ { if (!/-->/) comment = 1; next }'
+
+GIT_RC=0
+GIT_WHY="$(bash "$GIT_STATE" . 2>&1)" || GIT_RC=$?
+
+# look_back <reader> <path> <subject> <possessive> <lost> — sets USED, the highest
+# number <reader> finds in the git history (0 = none, or not known), and BASIS,
+# what the next number rests on.
+look_back() {
+    USED=0
+    case "$GIT_RC" in
+        0)
+            if USED="$("$1")" && [ -n "$USED" ]; then
+                BASIS="$3 and $4 git history"
+                if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
+                    BASIS="$3 and a shallow git history, so $5 may not be known"
+                fi
+            else
+                USED=0
+                BASIS="$3 only: git could not read $4 history, so $5 is not known"
+                ATTENTION=1
+            fi ;;
+        1) BASIS="$3 only: not in a git repository, so $5 is not known" ;;
+        *)
+            BASIS="$3 only: git cannot read the repository, so $5 is not known"
+            add_note "the git history of $2 was not read: ${GIT_WHY:-kaizen-git-state.sh exited $GIT_RC}"
+            ATTENTION=1 ;;
+    esac
+}
+
+# used_before — the highest number an item ever had in a commit (0 = none).
+used_before() {
+    git log --all --full-history -m -p --no-color --no-ext-diff --no-textconv --format= -- "./$NEXT_STEPS" 2>/dev/null \
+        | awk -v letter=N "$ITEM_ID"'
+            /^[-+ ]/ { id = item_id(substr($0, 2)); if (id != "" && id > max) max = id }
+            END { print max + 0 }'
+}
+
+if [ "$NEXT_STEPS_READ" -eq 0 ]; then
+    echo "next_steps_ids=not-counted (the file could not be read)"
+else
+    ids="$(
+        { [ ! -f "$NEXT_STEPS" ] || cat "$NEXT_STEPS"; } | awk -v letter=N "$ITEM_ID$OBSERVATION$NOT_TEXT"'
+            /^## / { body = 1 }
+            /^#+ / { inside = 0 }
+            {
+                id = item_id($0)
+                if (id != "") {
+                    n++
+                    if (id > max) max = id
+                    if (!(id in lines)) order[++k] = id
+                    lines[id] = lines[id] " L" NR
+                    seen[id]++
+                    if (/^#/) inside = 1
+                } else if (body && !inside && /^[-*+] / && $0 !~ starts) {
+                    m++
+                    # Only a title the item starts with: bold text further on is not one.
+                    title = ""
+                    if (match($0, /^[-*+] +(\[[ xX]\] +)?(~~)?[*][*][^*]+[*][*]/)) {
+                        title = substr($0, 1, RLENGTH)
+                        sub(/^[-*+] +(\[[ xX]\] +)?(~~)?/, "", title)
+                        title = " " title
+                    }
+                    none = none "next_steps_no_id: L" NR title "\n"
+                }
+            }
+            END {
+                for (i = 1; i <= k; i++) if (seen[order[i]] > 1) { d++; twice = twice "next_steps_twice: N" order[i] lines[order[i]] "\n" }
+                printf "%d %d %d %d\n%s%s", n, m, d, max, none, twice
+            }' 2>/dev/null)"
+    read -r IDS_N IDS_M IDS_D IDS_MAX <<<"$ids"
+    look_back used_before "$NEXT_STEPS" "the file" "its" "a deleted number"
+    [ "$USED" -gt "$IDS_MAX" ] && IDS_MAX="$USED"
+    echo "next_steps_ids=$IDS_N numbered, $IDS_M without a number, $IDS_D used twice; next N$((IDS_MAX + 1)) ($BASIS)"
+    printf '%s\n' "$ids" | sed 1d
+    if [ "$IDS_D" -gt 0 ]; then
+        ATTENTION=1
+        add_note "a number in $NEXT_STEPS names two items, so a reference to it does not say which one is meant — the later item takes the next free number"
+    fi
+fi
+
+# --- docs/decisions/: the originals of the decisions, and their summary ---------
+
+# A decision that later work follows has a number and a file of its own; the
+# lines of docs/PROJECT_SUMMARY.md are a summary, which may be cut. So a line
+# without a file is the one to report, and a file without a line is not.
+DECISIONS="docs/decisions"
+SUMMARY="docs/PROJECT_SUMMARY.md"
+
+# highest_name — the highest number among the file names on stdin (0 = none).
+# D12-title.md is not an original, but its number is taken.
+highest_name() {
+    awk '
+        { sub(/^.*\//, "") }
+        /^D[0-9]+([^0-9].*)?[.]md$/ { sub(/^D/, ""); sub(/[^0-9].*$/, ""); if ($0 + 0 > max) max = $0 + 0 }
+        END { print max + 0 }'
+}
+decisions_used() {
+    git -c core.quotepath=off log --all --full-history -m --no-color --format= --name-only -- "./$DECISIONS" 2>/dev/null \
+        | highest_name
+}
+
+if [ -d "docs" ] && [ ! -x "docs" ]; then
+    echo "decisions=not-counted (docs/ could not be listed)"
+elif [ -d "$DECISIONS" ] && ! can_list "$DECISIONS"; then
+    # The docs/ part above has the unread: line.
+    echo "decisions=not-counted ($DECISIONS/ could not be listed)"
+    INCOMPLETE=1
+else
+    DEC_N=0
+    DEC_OTHER=0
+    DEC_NAMES=""
+    DEC_ROWS=""       # <number> <file> L<line>: every place that names a decision
+    DEC_REPLACED=""   # <number> <the number that replaced it>
+    for f in "$DECISIONS"/*; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        [ -d "$f" ] && continue
+        DEC_NAMES="${DEC_NAMES}${f}"$'\n'
+        name="${f##*/}"
+        id="${name#D}"
+        id="${id%.md}"
+        case "$id" in ''|0*|*[!0-9]*) id="" ;; esac
+        if [ -z "$id" ] || [ "$name" != "D$id.md" ]; then
+            DEC_OTHER=$((DEC_OTHER + 1))
+            continue
+        fi
+        DEC_N=$((DEC_N + 1))
+        if ! rows="$(awk "$NOT_TEXT"'
+                /^(> *|[-*+] +)?([*][*])?(D[0-9]+ ?で置き換え([*( ]|（|。|$)|Replaced by D[0-9]+)/ {
+                    sub(/^[^D]*D/, ""); sub(/[^0-9].*$/, ""); print $0 + 0, NR
+                }' "$f" 2>/dev/null)"; then
+            # An unreadable file has its unread: line above; a link to nowhere has not.
+            [ -f "$f" ] || echo "unread: $f"
+            INCOMPLETE=1
+            continue
+        fi
+        while read -r by line; do
+            [ -n "$by" ] || continue
+            DEC_ROWS="${DEC_ROWS}${by} ${f} L${line}"$'\n'
+            DEC_REPLACED="${DEC_REPLACED}${id} ${by}"$'\n'
+        done <<<"$rows"
+    done
+
+    IN_SUMMARY=0
+    SUMMARY_SAYS="0 in the summary"
+    if [ -e "$SUMMARY" ] || [ -L "$SUMMARY" ]; then
+        if [ -f "$SUMMARY" ] && rows="$(awk -v letter=D "$ITEM_ID$NOT_TEXT"'
+                { id = item_id($0); if (id != "") print id, NR }' "$SUMMARY" 2>/dev/null)"; then
+            while read -r id line; do
+                [ -n "$id" ] || continue
+                IN_SUMMARY=$((IN_SUMMARY + 1))
+                DEC_ROWS="${DEC_ROWS}${id} ${SUMMARY} L${line}"$'\n'
+            done <<<"$rows"
+            SUMMARY_SAYS="$IN_SUMMARY in the summary"
+        else
+            SUMMARY_SAYS="summary not read"
+            INCOMPLETE=1
+        fi
+    fi
+
+    DEC_MAX="$(printf '%s' "$DEC_NAMES" | highest_name)"
+    DEC_LIST=""
+    while read -r id where line; do
+        [ -n "$id" ] || continue
+        [ "$id" -gt "$DEC_MAX" ] && DEC_MAX="$id"
+        if [ ! -e "$DECISIONS/D$id.md" ] && [ ! -L "$DECISIONS/D$id.md" ]; then
+            DEC_LIST="${DEC_LIST}decision_no_original: D$id $where $line"$'\n'
+            ATTENTION=1
+        fi
+        [ "$where" = "$SUMMARY" ] || continue
+        while read -r old by; do
+            [ "$old" = "$id" ] || continue
+            DEC_LIST="${DEC_LIST}decision_replaced: D$id $where $line (replaced by D$by)"$'\n'
+            ATTENTION=1
+        done <<<"$DEC_REPLACED"
+    done <<<"$DEC_ROWS"
+    look_back decisions_used "$DECISIONS/" "the files" "their" "a number taken on another branch"
+    [ "$USED" -gt "$DEC_MAX" ] && DEC_MAX="$USED"
+    echo "decisions=$DEC_N original(s), $SUMMARY_SAYS; next D$((DEC_MAX + 1)) ($BASIS)"
+    [ "$DEC_OTHER" -gt 0 ] && echo "decisions_other=$DEC_OTHER file(s) directly under $DECISIONS/ that are not D<number>.md"
+    printf '%s' "$DEC_LIST"
 fi
 
 # --- The auto memory directory --------------------------------------------------
@@ -316,6 +573,10 @@ elif [ ! -d "$MEMORY" ]; then
     echo "memory=no-dir ($MEMORY)"
     add_note "the memory directory does not exist — check the path given to this session before reading it as zero files"
     ATTENTION=1
+elif ! can_list "$MEMORY"; then
+    echo "unread: $MEMORY"
+    echo "memory=not-counted (the directory could not be listed)"
+    INCOMPLETE=1
 else
     MROOT="$(cd "$MEMORY" 2>/dev/null && pwd -P)" || MROOT="$MEMORY"
     MFILES=""
@@ -467,7 +728,7 @@ fi
 [ -n "$NOTES" ] && printf '%s' "$NOTES"
 OWN_RC=0
 if [ "$INCOMPLETE" -eq 1 ]; then
-    echo "note=a file could not be read or a check did not finish: the numbers above are a lower bound"
+    echo "note=a file could not be read, a directory could not be listed, or a check did not finish: the numbers above are a lower bound"
     echo "status=incomplete"
     OWN_RC=3
 elif [ "$ATTENTION" -eq 1 ]; then

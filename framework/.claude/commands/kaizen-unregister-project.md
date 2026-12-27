@@ -87,7 +87,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-unregister.sh" execute "$(readlink -f
 `[kaizen-unregister-execute]` ブロックを解析し、結果をユーザーに報告。
 
 - `INDEX.md` はスクリプトが再生成する（`kaizen-registry.sh sync-index`）。**手で行を消さない** — 表は `details/*.md` から作られる派生物で、手編集は次の同期で上書きされる
-- `status=error` で `nothing was removed` とある場合、表を再生成できない状態（見出し行が無い等）のため、何も削除していない。`error=` の内容をユーザーに示す
+- `status=error` で `nothing was removed` とある場合、表を再生成できない（見出し行が無い等）か、レジストリに読めない場所があるため、何も削除していない。`error=` の内容をユーザーに示す
 - `warning:` の行（同じ id を持つ別名の details が残っている等）があれば、そのまま伝える
 
 ### Step 7: knowledge/ の自動コミット

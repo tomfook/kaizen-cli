@@ -556,6 +556,70 @@ test_execute_unreadable_table() {
   teardown_test_env
 }
 
+# --- Test 19: a place that cannot be read is not an empty one ---
+
+test_out_of_sight() {
+  local test_name="list/show/execute: a registry that cannot be read is an error, and nothing is removed"
+  setup_test_env "$test_name"
+  local ok=0 K="$TEST_KNOWLEDGE_DIR" d mode sub output rc before
+
+  create_test_registry "$K"
+  before="$(cd "$K" && find . -type f -print | sort | while IFS= read -r f; do cksum "$f"; done)"
+  chmod 000 "$K/projects/details"
+  if [ -r "$K/projects/details" ]; then
+    echo "  (skipped: cannot create an unreadable directory here, e.g. running as root)"
+    chmod 755 "$K/projects/details"
+    record_result "$test_name" "$ok"
+    teardown_test_env
+    return 0
+  fi
+  chmod 755 "$K/projects/details"
+
+  for d in /projects/details /projects/learnings /projects ""; do
+    for mode in 000 444 311; do
+      for sub in show execute; do
+        # proj-a has a row; nobody has neither a row nor a mirror.
+        for id in proj-a nobody; do
+          chmod "$mode" "${K}${d}"
+          rc=0; output=$(bash "$KAIZEN_UNREGISTER" "$sub" "$K" "$id" 2>&1) || rc=$?
+          chmod 755 "${K}${d}"
+          [ "$rc" -eq 1 ] || { echo "  FAIL: $sub $id, $d $mode: exit code $rc, expected 1"; ok=1; }
+          assert_output_contains "$output" "[kaizen-unregister-$sub]" "$sub, $d $mode" || ok=1
+          assert_output_contains "$output" "status=error" "$sub, $d $mode" || ok=1
+          assert_output_contains "$output" "cannot be read" "$sub, $d $mode" || ok=1
+          assert_output_not_contains "$output" "=missing" "$sub, $d $mode" || ok=1
+          assert_output_not_contains "$output" "is not registered" "$sub $id, $d $mode: that was not judged" || ok=1
+          assert_output_not_contains "$output" "not found" "$sub, $d $mode" || ok=1
+          [ "$sub" = show ] || assert_output_contains "$output" "nothing was removed" "$d $mode" || ok=1
+        done
+      done
+    done
+  done
+
+  # The list comes from the table alone.
+  for d in /projects/INDEX.md /projects ""; do
+    chmod 000 "${K}${d}"
+    rc=0; output=$(bash "$KAIZEN_UNREGISTER" list "$K" 2>&1) || rc=$?
+    if [ "$d" = /projects/INDEX.md ]; then chmod 644 "${K}${d}"; else chmod 755 "${K}${d}"; fi
+    [ "$rc" -eq 1 ] || { echo "  FAIL: list, $d: exit code $rc, expected 1"; ok=1; }
+    assert_output_contains "$output" "cannot be read" "list, $d" || ok=1
+    assert_output_not_contains "$output" "projects=" "list, $d: not an empty registry" || ok=1
+    assert_output_not_contains "$output" "not found" "list, $d" || ok=1
+  done
+  chmod 000 "$K/projects/details"
+  output=$(bash "$KAIZEN_UNREGISTER" list "$K" 2>&1) || ok=1
+  chmod 755 "$K/projects/details"
+  assert_output_contains "$output" "projects=proj-a,proj-b" "the mirrors are not needed for the list" || ok=1
+
+  if [ "$before" != "$(cd "$K" && find . -type f -print | sort | while IFS= read -r f; do cksum "$f"; done)" ]; then
+    echo "  FAIL: a file of the registry was changed or removed"
+    ok=1
+  fi
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Run all tests ---
 
 echo "=== kaizen-unregister.sh tests ==="
@@ -581,5 +645,6 @@ test_no_subcommand
 test_execute_regenerates_index
 test_mirror_without_row
 test_execute_unreadable_table
+test_out_of_sight
 
 print_results

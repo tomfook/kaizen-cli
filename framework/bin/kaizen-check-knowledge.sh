@@ -23,6 +23,12 @@
 # header says how many files were left out for that reason. Only that place:
 # another directory that happens to be called archive/ is scanned as usual.
 #
+# A directory that cannot be listed (no permission, a find that fails) does not
+# look like an empty one: the header names it ("not listed"), no section says
+# "none", and the scan counts as incomplete. A link into such a directory is
+# "not judged", not "not found". What is never scanned (projects/, .git,
+# meta/archive/) is not entered, so it cannot make a scan incomplete.
+#
 # Checks:
 #   1.  File inventory: lines, size in KB, size warnings. Two axes side by
 #       side: lines (>600 / >800) measure how much was written, bytes
@@ -38,7 +44,8 @@
 #       A commit date moves with any edit, mechanical ones included: read it
 #       as a priority for review, not as the day the content was reviewed.
 #   3.  Files without a date (git: no commit yet / footer: no line).
-#   4.  INDEX.md line-count deviation (±50 lines).
+#   4.  INDEX.md line-count deviation (±50 lines). Judged: rows that carry `~N`
+#       and a link starting with `./` or `../` (the first one of the row).
 #   4b. Changes since the last audit (whole-tree scan, git only): files added,
 #       deleted, renamed, with the commit subject; growth in bytes of the
 #       files over 60KB. The origin is the latest `### YYYY-MM-DD` heading
@@ -50,6 +57,9 @@
 #   5.  Broken relative links (target inside knowledge/ does not exist).
 #   5b. Relative links that resolve outside knowledge/ (they depend on where
 #       the directory sits on one machine).
+#       Both read what kaizen-extract-section.sh --unfenced prints (no python3
+#       needed). A file with a code fence that is never closed is named as "not
+#       read" below that line, and the scan counts as incomplete.
 #   6.  Broken anchors / section references (kaizen-check-refs.py --corpus;
 #       requires python3 — without it the check is skipped with a note and
 #       the scan counts as incomplete).
@@ -59,9 +69,13 @@
 # Exit codes: findings are read from the output, never from the exit code.
 #   0 = scanned
 #   1 = environment or arguments (nothing was scanned)
-#   2 = incomplete: a section could not be judged (named in the last line)
+#   2 = incomplete: a section could not be judged, or not in full (named in the
+#       last line)
 
 set -uo pipefail
+# In a hook, this names an index of the project, not the one of knowledge/
+# (kaizen-git-state.sh says more).
+unset GIT_INDEX_FILE
 
 if [ -z "${KAIZEN_KNOWLEDGE_DIR:-}" ]; then
     echo "Error: KAIZEN_KNOWLEDGE_DIR is not set" >&2
@@ -116,7 +130,10 @@ while [ $# -gt 0 ]; do
                 printf 'Error: only one subdirectory can be given (second: %s)\n' "$1" >&2
                 exit 1
             fi
-            TARGET_SUBDIR="$1"; shift ;;
+            TARGET_SUBDIR="$1"; shift
+            # BSD find would put "//" into every path below "meta/", which the
+            # patterns that leave meta/archive/ out do not match.
+            while [ "${TARGET_SUBDIR%/}" != "$TARGET_SUBDIR" ]; do TARGET_SUBDIR="${TARGET_SUBDIR%/}"; done ;;
     esac
 done
 
@@ -156,20 +173,51 @@ TODAY_TS=$(date +%s)
 # such a path — ~/projects/knowledge is an ordinary place for one — is still
 # scanned. A pattern that starts with "*/" also matches the part of the path
 # above the knowledge directory, and the list comes out empty without an error.
-files=$(find "$SCAN_PATH" -name "*.md" -type f \
-    -not -path "$KNOWLEDGE_DIR/projects/*" -not -path "$KNOWLEDGE_DIR/*/projects/*" \
-    -not -path "$KNOWLEDGE_DIR/meta/archive/*" -not -path "$KNOWLEDGE_DIR/*/meta/archive/*" | sort)
-archived_n=$(find "$SCAN_PATH" -name "*.md" -type f \
-    -not -path "$KNOWLEDGE_DIR/projects/*" -not -path "$KNOWLEDGE_DIR/*/projects/*" \
-    \( -path "$KNOWLEDGE_DIR/meta/archive/*" -o -path "$KNOWLEDGE_DIR/*/meta/archive/*" \) | wc -l | tr -d ' ')
+#
+# -prune, not -not -path: the latter still enters the directory, and one that
+# cannot be read there would fail the scan of everything else. (Each place has
+# two patterns: the directory itself, and what is below it when the scan starts
+# there.) -H: a starting point that is a symbolic link is followed; without it
+# find lists nothing, and exits 0.
+SKIP=( -name .git
+    -o -path "$KNOWLEDGE_DIR/projects" -o -path "$KNOWLEDGE_DIR/*/projects"
+    -o -path "$KNOWLEDGE_DIR/projects/*" -o -path "$KNOWLEDGE_DIR/*/projects/*" )
+ARCHIVE=( -path "$KNOWLEDGE_DIR/meta/archive" -o -path "$KNOWLEDGE_DIR/*/meta/archive"
+    -o -path "$KNOWLEDGE_DIR/meta/archive/*" -o -path "$KNOWLEDGE_DIR/*/meta/archive/*" )
+list_files() {
+    find -H "$SCAN_PATH" \( "${SKIP[@]}" -o "${ARCHIVE[@]}" \) -prune -o -type f -name "*.md" -print
+}
+
+# A failed find prints less, or nothing: the same as a smaller directory. Its
+# exit code is the only difference (pipefail passes it through the sort).
+LIST_RC=0
+files=$(list_files 2>/dev/null | sort) || LIST_RC=$?
+LIST_ERRORS=""
+if [ "$LIST_RC" -ne 0 ]; then
+    # Once more for the messages alone: mixed into the list, they would be paths.
+    LIST_ERRORS="$(list_files 2>&1 >/dev/null || true)"
+    LIST_ERRORS="${LIST_ERRORS//"$KNOWLEDGE_DIR/"/}"
+fi
+ARCHIVED_RC=0
+archived_n=$(find -H "$SCAN_PATH" \( "${SKIP[@]}" \) -prune -o -type f -name "*.md" \( "${ARCHIVE[@]}" \) -print 2>/dev/null \
+    | wc -l | tr -d ' ') || ARCHIVED_RC=$?
 
 # Where the dates come from. Decided once for the whole run: a mix (git for
 # some files, footer for others) would put two kinds of date into one column.
+# NO_GIT says why git is not used. A .git that git does not open (or that no git
+# command is there for) is not "not a git repository": the dates fall back to
+# the footer line, and the run is incomplete (GIT_WHY).
 USE_GIT=0
-if command -v git >/dev/null 2>&1 \
-   && [ "$(git -C "$KNOWLEDGE_DIR" rev-parse --is-inside-work-tree 2>/dev/null)" = "true" ]; then
-    USE_GIT=1
-fi
+NO_GIT="not a git repository"
+GIT_WHY=""
+git_rc=0
+GIT_WHY="$(bash "$(dirname "${BASH_SOURCE[0]}")/kaizen-git-state.sh" "$KNOWLEDGE_DIR" 2>&1)" || git_rc=$?
+case "$git_rc" in
+    0) USE_GIT=1; GIT_WHY="" ;;
+    1) GIT_WHY="" ;;
+    *) NO_GIT="git cannot read the repository"
+       GIT_WHY="${GIT_WHY:-kaizen-git-state.sh exited $git_rc}" ;;
+esac
 
 # Last-updated date of a file, YYYY-MM-DD; empty when there is none.
 #   git:    date of the last commit that touched the file (empty: no commit yet)
@@ -209,6 +257,36 @@ mark_incomplete() {
     INCOMPLETE="${INCOMPLETE:+$INCOMPLETE; }$1"
 }
 
+# say_none — "nothing found". Only a complete list of files can support "none".
+say_none() {
+    if [ "$LIST_RC" -eq 0 ]; then
+        echo "none"
+    else
+        echo "not judged in full: nothing found in the files that were listed (see \"not listed\" at the top)"
+    fi
+}
+
+# out_of_sight <path> — true when a directory on the way cannot be entered: the
+# file may be there, and [ -f ] says no all the same.
+out_of_sight() {
+    local d="${1%/*}"
+    while [ -n "$d" ] && [ ! -e "$d" ]; do
+        d="${d%/*}"
+    done
+    [ -n "$d" ] && [ -d "$d" ] && [ ! -x "$d" ]
+}
+
+# The reader of headings and code fences. What it prints starts with a line
+# number ("<line>: <text>"); its note about a code fence that is never closed
+# does not, so both can be read from one stream.
+EXTRACT_SECTION="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/kaizen-extract-section.sh"
+
+# open_fence_line — from that output on stdin, the line of the open fence
+# (nothing when every fence is closed).
+open_fence_line() {
+    sed -n 's/^Note: the code fence opened at line \([0-9][0-9]*\) is never closed.*/\1/p'
+}
+
 # ---- Header -------------------------------------------------------------
 
 if [ -n "$TARGET_SUBDIR" ]; then
@@ -226,9 +304,20 @@ if [ "$LINKS_ONLY" -eq 1 ]; then
 elif [ "$USE_GIT" -eq 1 ]; then
     echo "- **freshness source**: git log (date of the last commit; the footer line is not read)"
 else
-    echo "- **freshness source**: footer line (not a git repository)"
+    echo "- **freshness source**: footer line ($NO_GIT)"
 fi
-if [ "$archived_n" -gt 0 ]; then
+if [ -n "$GIT_WHY" ] && [ "$LINKS_ONLY" -eq 0 ]; then
+    echo "- **git not read**: $GIT_WHY"
+    mark_incomplete "dates and changes from git: the repository cannot be read (see \"git not read\" at the top)"
+fi
+if [ "$LIST_RC" -ne 0 ]; then
+    echo "- **not listed**: find exited $LIST_RC, so files are missing from the list; every section below covers only the files that were listed"
+    [ -z "$LIST_ERRORS" ] || sed 's/^/  - /' <<< "$LIST_ERRORS"
+    mark_incomplete "file list: find exited $LIST_RC (see \"not listed\" at the top)"
+fi
+if [ "$ARCHIVED_RC" -ne 0 ]; then
+    echo "- **archive**: not counted (a directory could not be listed); what lies under \`meta/archive/\` is left out (frozen: size, freshness, links and references are not judged)"
+elif [ "$archived_n" -gt 0 ]; then
     echo "- **archive**: $archived_n file(s) under \`meta/archive/\` left out (frozen: size, freshness, links and references are not judged)"
 fi
 echo ""
@@ -335,7 +424,7 @@ while IFS= read -r file; do
 done <<< "$files"
 
 if [ -z "$long_lines" ]; then
-    echo "none"
+    say_none
 else
     printf '%s' "$long_lines"
 fi
@@ -346,7 +435,7 @@ echo ""
 echo "### No last-updated date"
 echo ""
 if [ -z "$no_updated" ]; then
-    echo "none"
+    say_none
 else
     printf '%s' "$no_updated"
 fi
@@ -358,6 +447,7 @@ echo "### INDEX.md line-count deviation (±50)"
 echo ""
 
 deviations=""
+index_unseen=0
 index_files=$(grep -E '(^|/)INDEX\.md$' <<< "$files" || true)
 
 while IFS= read -r index; do
@@ -366,8 +456,8 @@ while IFS= read -r index; do
     index_relpath="${index#$KNOWLEDGE_DIR/}"
 
     while IFS= read -r line; do
-        # Extract filename from link `(./path.md)`
-        fname=$(echo "$line" | grep -oE '\(\./[^)]+\.md\)' | head -1 | sed 's|^(\./||; s|)$||')
+        # Extract the target from the first link, `(./path.md)` or `(../dir/path.md)`
+        fname=$(echo "$line" | grep -oE '\(\.\.?/[^)]+\.md\)' | head -1 | sed 's|^(||; s|^\./||; s|)$||')
         # Extract estimated count. Accept `~N`, `~N行`, `~N lines`.
         est=$(echo "$line" | grep -oE '~[0-9]+' | head -1 | sed 's/^~//')
 
@@ -376,7 +466,12 @@ while IFS= read -r index; do
 
         target_file="$index_dir/$fname"
         if [ ! -f "$target_file" ]; then
-            deviations="${deviations}- ${index_relpath}: \`$fname\` missing from link target\n"
+            if out_of_sight "$target_file"; then
+                deviations="${deviations}- not judged: ${index_relpath}: \`$fname\` (a directory on the way cannot be entered)\n"
+                index_unseen=$((index_unseen + 1))
+            else
+                deviations="${deviations}- ${index_relpath}: \`$fname\` missing from link target\n"
+            fi
             continue
         fi
 
@@ -393,10 +488,11 @@ while IFS= read -r index; do
 done <<< "$index_files"
 
 if [ -z "$deviations" ]; then
-    echo "none"
+    say_none
 else
     printf '%b' "$deviations"
 fi
+[ "$index_unseen" -eq 0 ] || mark_incomplete "INDEX.md line counts: $index_unseen target(s) could not be looked up"
 
 # ---- 4b. Changes since the last audit (whole-tree scan only) ----------
 # A file added, deleted, renamed or split outside an audit leaves no entry in
@@ -416,16 +512,38 @@ fi
 # pass does not look at the files listed here, and taking its date would hide
 # every change made before it. The same holds for the entry of a one-file
 # audit (target ending in .md): it did not look at the rest of the tree.
+#
+# What is a heading and what is quoted in a fence is decided by
+# kaizen-extract-section.sh --list ("<line>: <heading>"), by the same rules as
+# kaizen-check-refs.py, which kaizen-rotate-ledger.py borrows: both scripts
+# have to name the same origin.
+#
+# Prints the date (nothing when there is no such entry). Returns 1 when no
+# origin can be told, and prints the reason instead: the headings could not be
+# read, or a code fence is never closed — an entry below it looks quoted, and
+# an older one would pass for the last audit. kaizen-rotate-ledger.py refuses
+# such a ledger too.
+# ledger_origin <ledger> <path to print>
 ledger_origin() {
-    awk -v t="$TODAY_YMD" '
-        /^[ \t]*(```|~~~)/ { inf = !inf; next }
-        !inf && /^### [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/ {
+    local listing open_line
+    if ! listing="$(bash "$EXTRACT_SECTION" --list "$1" 2>&1)"; then
+        echo "the headings of \`$2\` could not be read"
+        return 1
+    fi
+    open_line="$(open_fence_line <<< "$listing")"
+    if [ -n "$open_line" ]; then
+        echo "a code fence opened at line $open_line of \`$2\` is never closed, and the entries below it cannot be told from quoted text; close it, then run again"
+        return 1
+    fi
+    LC_ALL=C awk -v t="$TODAY_YMD" '
+        /^[0-9]+: ### +[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/ {
             if (index($0, "projects/")) next
             if ($0 ~ /\.md[ \t`]*$/) next
-            d = substr($0, 5, 10)
+            match($0, /[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/)
+            d = substr($0, RSTART, 10)
             if (d < t && d > best) best = d
         }
-        END { print best }' "$1" 2>/dev/null
+        END { print best }' <<< "$listing"
 }
 
 # changes_since <root> <prefix> <origin> — files added, deleted, renamed
@@ -506,7 +624,7 @@ growth_since() {
         fi
     done <<< "$files"
     if [ -z "$growth" ]; then
-        echo "none"
+        say_none
     else
         printf '%s' "$growth"
     fi
@@ -519,7 +637,7 @@ if [ -z "$TARGET_SUBDIR" ]; then
     echo "### Changes since the last audit (files added, deleted, renamed)"
     echo ""
     if [ "$USE_GIT" -eq 0 ]; then
-        echo "not run (not a git repository)"
+        echo "not run ($NO_GIT)"
     elif [ -n "$STRUCT_SINCE" ]; then
         echo "- **origin**: ${STRUCT_SINCE} (given by --since)"
         changes_since "$KNOWLEDGE_DIR" "" "$STRUCT_SINCE"
@@ -531,8 +649,10 @@ if [ -z "$TARGET_SUBDIR" ]; then
             ledger_rel="${ledger#$KNOWLEDGE_DIR/}"
             root="${ledger%/$LEDGER_REL}"
             prefix="${ledger_rel%$LEDGER_REL}"
-            origin="$(ledger_origin "$ledger")"
-            if [ -z "$origin" ]; then
+            if ! origin="$(ledger_origin "$ledger" "$ledger_rel")"; then
+                echo "not run ($origin)"
+                mark_incomplete "changes since the last audit: headings of the ledger not read"
+            elif [ -z "$origin" ]; then
                 echo "not run (origin unknown: no \`### YYYY-MM-DD\` entry before today in \`$ledger_rel\`)"
             else
                 echo "- **origin**: ${origin} (latest entry before today in \`$ledger_rel\`)"
@@ -545,15 +665,17 @@ if [ -z "$TARGET_SUBDIR" ]; then
     echo "### Growth of files over 60KB since the last audit (bytes)"
     echo ""
     if [ "$USE_GIT" -eq 0 ]; then
-        echo "not run (not a git repository)"
+        echo "not run ($NO_GIT)"
     elif [ -z "$ledgers" ]; then
         echo "not run (origin unknown: no \`$LEDGER_REL\`)"
     else
         while IFS= read -r ledger; do
             [ -z "$ledger" ] && continue
             ledger_rel="${ledger#$KNOWLEDGE_DIR/}"
-            origin="$(ledger_origin "$ledger")"
-            if [ -z "$origin" ]; then
+            if ! origin="$(ledger_origin "$ledger" "$ledger_rel")"; then
+                echo "not run ($origin)"
+                mark_incomplete "growth since the last audit: headings of the ledger not read"
+            elif [ -z "$origin" ]; then
                 echo "not run (origin unknown: no \`### YYYY-MM-DD\` entry before today in \`$ledger_rel\`)"
             else
                 echo "- **origin**: ${origin} (latest entry before today in \`$ledger_rel\`; --since does not move it)"
@@ -572,20 +694,31 @@ echo "### Broken relative links (within knowledge/)"
 echo ""
 
 broken_links=""
+unseen_links=""
+unseen_n=0
 outward_links=""
+unread_links=""
+unread_n=0
 while IFS= read -r file; do
     [ -z "$file" ] && continue
     file_dir=$(dirname "$file")
     file_relpath="${file#$KNOWLEDGE_DIR/}"
 
-    # Skip fenced code blocks and inline-code spans to avoid flagging examples.
-    in_code_block=0
+    # Fenced lines are left out by the reader, inline-code spans below: both
+    # hold examples.
+    reader_rc=0
+    text="$(bash "$EXTRACT_SECTION" --unfenced "$file" 2>&1)" || reader_rc=$?
+    if [ "$reader_rc" -ne 0 ]; then
+        unread_n=$((unread_n + 1))
+        unread_links="${unread_links}- not read: \`${file_relpath}\` (kaizen-extract-section.sh exited $reader_rc)"$'\n'
+        continue
+    fi
+    open_line="$(open_fence_line <<< "$text")"
+    if [ -n "$open_line" ]; then
+        unread_n=$((unread_n + 1))
+        unread_links="${unread_links}- not read: \`${file_relpath}\` below line $open_line (a code fence opened there is never closed, and a link below it cannot be told from a quoted one; close it, then run again)"$'\n'
+    fi
     while IFS= read -r line; do
-        if [[ "$line" =~ ^[[:space:]]*\`\`\` ]]; then
-            in_code_block=$((1 - in_code_block))
-            continue
-        fi
-        [ "$in_code_block" -eq 1 ] && continue
         # Most lines hold no relative link: decide that without starting a
         # process (the pipes below cost three per line).
         case "$line" in *"](."*) ;; *) continue ;; esac
@@ -606,18 +739,28 @@ while IFS= read -r file; do
                     continue ;;
             esac
 
-            if [ ! -f "$target_path" ]; then
+            if [ -f "$target_path" ]; then
+                :
+            elif out_of_sight "$target_path"; then
+                unseen_n=$((unseen_n + 1))
+                unseen_links="${unseen_links}- not judged: ${file_relpath}: \`$link_path\` (a directory on the way cannot be entered)"$'\n'
+            else
                 broken_links="${broken_links}- ${file_relpath}: \`$link_path\` not found"$'\n'
             fi
         done
-    done < "$file"
+    done <<< "$text"
 done <<< "$files"
 
-if [ -z "$broken_links" ]; then
-    echo "none"
-else
-    printf '%s' "$broken_links"
-fi
+# print_links <list> — "none" only when every file was read to its end.
+print_links() {
+    if [ -z "$1$unread_links" ]; then
+        say_none
+    else
+        printf '%s' "$1$unread_links"
+    fi
+}
+print_links "$broken_links$unseen_links"
+[ "$unseen_n" -eq 0 ] || mark_incomplete "links: $unseen_n target(s) could not be looked up (listed under \"Broken relative links\")"
 
 # A link that leaves knowledge/ works only where the directory sits in the
 # same place relative to its target — on another machine it is broken, and
@@ -625,11 +768,9 @@ fi
 echo ""
 echo "### Relative links resolving outside knowledge/"
 echo ""
-if [ -z "$outward_links" ]; then
-    echo "none"
-else
-    printf '%s' "$outward_links"
-fi
+print_links "$outward_links"
+# Section 6 reads fences by the same rules, so it does not see them either.
+[ "$unread_n" -eq 0 ] || mark_incomplete "links and references: $unread_n file(s) not read to the end (listed under \"Broken relative links\")"
 
 # ---- 6. Broken anchors / section references ----------------------------
 # Validates (a) markdown-link anchors `[text](./path.md#anchor)` and
@@ -654,10 +795,11 @@ elif [ ! -f "$CHECK_REFS" ]; then
 else
     refs_rc=0
     python3 "$CHECK_REFS" --corpus "$KNOWLEDGE_DIR" "$SCAN_PATH" || refs_rc=$?
-    # 0 = scanned (findings are in the output above), 2 = some files were
-    # unreadable (listed above). Anything else means the check did not run.
+    # 0 = scanned (findings are in the output above), 2 = some files or
+    # directories were unreadable, or a reference may lead into one (listed
+    # above). Anything else means the check did not run.
     if [ "$refs_rc" -eq 2 ]; then
-        mark_incomplete "anchors and section references: unreadable files (listed above)"
+        mark_incomplete "anchors and section references: unreadable files or directories (listed above)"
     elif [ "$refs_rc" -ne 0 ]; then
         echo "(anchor/section check did not complete: kaizen-check-refs.py exited $refs_rc)"
         mark_incomplete "anchors and section references: kaizen-check-refs.py exited $refs_rc"

@@ -36,7 +36,9 @@ description: >-
 | ユーザーに確認できないセッションである（`claude -p`、スケジュール実行、ほかのエージェントからの起動） | `.claude/skills/kaizen-update-docs/CASES.md § ユーザーに確認できないセッション` |
 | `claude_md=` が `consider` か `over` | `.claude/skills/kaizen-update-docs/CASES.md § CLAUDE.md の見直し` |
 | `next_steps_fold:` の行がある | `.claude/skills/kaizen-update-docs/CASES.md § 観測を畳む` |
+| `next_steps_no_id:` の行がある | `.claude/skills/kaizen-update-docs/CASES.md § 番号の無い項目に番号を振る` |
 | `docs/NEXT_STEPS.md` の項目に、手当て（規則・手順・スクリプトの変更）を入れた。手当てを入れた項目に、観測を足す | `.claude/skills/kaizen-update-docs/CASES.md § 手当てを入れた項目を閉じる` |
+| 前例にしてよい判断（Step 2 の「判断の仕分け」）を書く・改める。`docs/PROJECT_SUMMARY.md § Design Decisions` の行を足す・直す・削る。`decision_no_original:` か `decision_replaced:` の行がある | `.claude/skills/kaizen-update-docs/CASES.md § 決定の原本と要約` |
 | `CLAUDE.md` の記述を `docs/` に切り出す | `.claude/skills/kaizen-update-docs/CASES.md § 切り出し時の記載形式` |
 | `docs/PROJECT_SUMMARY.md` の `status` を `completed` に変える | `.claude/skills/kaizen-update-docs/CASES.md § プロジェクト完了時チェックリスト` |
 | `docs/PROJECT_SUMMARY.md` を新しく作る。`updated` 以外の frontmatter か、節の見出しを変える | `.claude/skills/kaizen-update-docs/CASES.md § PROJECT_SUMMARY.md フォーマット維持ルール` |
@@ -51,7 +53,7 @@ description: >-
 
 ### Step 1: 現状把握
 
-最初に、計測を 1 回実行する（読む量、`CLAUDE.md` のサイズ、`docs/NEXT_STEPS.md` の畳んでいない観測、auto memory と索引の突合、`docs/LEARNINGS.md` の件数とマーカー）:
+最初に、計測を 1 回実行する（読む量、`CLAUDE.md` のサイズ、`docs/NEXT_STEPS.md` の畳んでいない観測と項目の番号、決定の番号、auto memory と索引の突合、`docs/LEARNINGS.md` の件数とマーカー）:
 
 ```bash
 bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-docs-inventory.sh" --memory "<このセッションの memory ディレクトリ>"
@@ -61,7 +63,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-docs-inventory.sh" --memory "<この�
 - 出力は `[kaizen-docs-inventory]` と `[kaizen-learnings-inventory]` の 2 つのブロック。途中で切らずに読む
 - **Step 2 の棚卸しと Step 3 の証跡に書く数値は、この出力から転記する**（手で数えない）。出力に含まれないのは判断で（卒業・永続化・重複の有無）、それは読んで決める
 - `status=incomplete` / `status=error`（終了コード `3`）は、数値が下限か、取れていない。`unread:` / `error=` の内容を伝え、解消してから進む（0 件と読まない）
-- `memory=not-given` と `memory=no-dir` は、0 件ではない（数えていない）
+- `memory=not-given`・`memory=no-dir`・`memory=not-counted`・`docs=not-counted` は、0 件ではない（数えていない）。`unread:` に出たサブディレクトリの `docs_subdir:` の件数は、下限である
 
 | 行 | 使う場所 |
 |---|---|
@@ -69,6 +71,8 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-docs-inventory.sh" --memory "<この�
 | `doc:` / `docs=` / `read_all=` | 下の 1〜2 で全文を読む範囲と、その量。Step 3 の「読んだ範囲」の分母 |
 | `docs_subdir:` | 下の 3 で、読むかどうかを決めるディレクトリ（`read_all=` には入っていない） |
 | `next_steps=` / `next_steps_fold:` | Step 2 の「NEXT_STEPS の棚卸し」。`next_steps_fold:` は、畳んでいない観測が 5 件以上ある項目（行番号、件数、件名）。`no-file` はファイルが無い。`not-counted` は 0 件ではない（読めていない） |
+| `next_steps_ids=` / `next_steps_no_id:` / `next_steps_twice:` | Step 2 の「項目の番号」。新しい項目の番号は、`next` から採る。`next_steps_no_id:` は番号の無い項目、`next_steps_twice:` は 2 つ以上の項目に付いている番号 |
+| `decisions=` / `decisions_other=` / `decision_no_original:` / `decision_replaced:` | Step 2 の「判断の仕分け」。新しい決定の番号は、`next` から採る。`decision_no_original:` は、書かれているのに原本の無い番号、`decision_replaced:` は、置き換え済みなのに要約に残っている決定。`not-counted` と `summary not read` は 0 件ではない |
 | `memory=` / `memory:` / `memory_unindexed:` / `memory_missing:` / `memory_refs=` | Step 2 の「auto memoryの棚卸し」 |
 | `[kaizen-learnings-inventory]` のブロック | Step 2 の「教訓の棚卸し」 |
 
@@ -76,7 +80,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-docs-inventory.sh" --memory "<この�
 
 1. **CLAUDE.md** を読み込み（存在する場合）
 2. **docs/** の直下の `.md` を、すべて全文で読む（`doc:` の行のファイル。1 と 2 を合わせた量が `read_all=` である）。今回の作業が触れていないファイルも読む — 別のファイルに残った古い記述は、編集した箇所の前後だけを読んでも見つからない
-3. **docs/** のサブディレクトリ（`docs_subdir:` の行）は、今回の作業が触れたものを読む。触れたとは、その中のファイルを今回の作業で編集した、または更新候補がその中のファイルの内容に関わる、のどちらかである。Step 2 で更新候補が出てから関わると分かったディレクトリは、その時点で読む。`git diff` だけで決めない（git の管理外に置かれたディレクトリは、編集しても出ない）
+3. **docs/** のサブディレクトリ（`docs_subdir:` の行）は、今回の作業が触れたものを読む。触れたとは、その中のファイルを今回の作業で編集した、または更新候補がその中のファイルの内容に関わる、のどちらかである。Step 2 で更新候補が出てから関わると分かったディレクトリは、その時点で読む。`git diff` だけで決めない（git の管理外に置かれたディレクトリは、編集しても出ない）。`docs/decisions/` だけは、ディレクトリではなくファイルで決める: 更新候補に関わる決定の原本だけを読む（1 件 1 ファイルで、増え続けるため）
 4. **docs/PROJECT_SUMMARY.md** のYAMLフロントマターを確認
 
 読んだファイルを控えておく。Step 3 の「読んだ範囲」に、`doc:` の行と突き合わせて書く（全文を読んだファイルだけを数える。冒頭だけ・見出しだけを読んだファイルは、読まなかったものとして名前を挙げる）。
@@ -108,16 +112,17 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-docs-inventory.sh" --memory "<この�
 |---|---|---|
 | 条件 | 右の条件が 1 つでも欠ける | 理由と範囲を書けて、ユーザーが承認する |
 | 書くこと | 範囲、見直すきっかけ | 理由、範囲（どこに、いつまで効くか） |
-| 置き場 | その場（コードのコメント、PR、issue）。先送りした作業は `docs/NEXT_STEPS.md` の `## Deferred` | `docs/PROJECT_SUMMARY.md § Design Decisions`、`CLAUDE.md`。横断で通用するものは `/kaizen-reflect-learning` で `knowledge/` |
+| 置き場 | その場（コードのコメント、PR、issue）。先送りした作業は `docs/NEXT_STEPS.md` の `## Deferred` | 番号（`D12`）を付けて、原本を `docs/decisions/D12.md` に、要約を `docs/PROJECT_SUMMARY.md § Design Decisions` に。毎回の作業に効かせるものは `CLAUDE.md`。横断で通用するものは `/kaizen-reflect-learning` で `knowledge/` |
 
-- **理由か範囲を書けない判断は、Design Decisions と `CLAUDE.md` に書く提案にしない**: 上の暫定の置き場を案内する。「暫定」と書き添えて置くこともしない — ラベルは、書き写すと落ちる。`docs/PROJECT_SUMMARY.md` はレジストリに複製され（Step 5）、ほかのプロジェクトからも読まれる。案内は、証跡の「判断の仕分け」の行に置き場を書けば足りる（別枠の項目にも、`docs/NEXT_STEPS.md` への起票にもしない。起票するのは、先送りした作業だけ）
+- **前例にしてよい判断は、番号を付けて原本に書く**: 短くても、1 件 1 ファイルにする（例外は、下の `CLAUDE.md` に書く行だけ）。Design Decisions は要約で、原本のある行は、いつ削ってもよい。載っていないことは、決定が無いことを意味しない。書く前・改める前・要約の行を変える前に、`.claude/skills/kaizen-update-docs/CASES.md § 決定の原本と要約` を読む（原本の形、番号の採り方、要約に載せる条件、改め方）
+- **理由か範囲を書けない判断には、番号を付けない。原本・Design Decisions・`CLAUDE.md` に書く提案にもしない**: 番号は権威に見える。その判断には、上の暫定の置き場を案内する。調査の記録と、作業の完了報告にも、番号を付けない。「暫定」と書き添えて置くこともしない — ラベルは、書き写すと落ちる。`docs/PROJECT_SUMMARY.md` はレジストリに複製され（Step 5）、ほかのプロジェクトからも読まれる。案内は、証跡の「判断の仕分け」の行に置き場を書けば足りる（別枠の項目にも、`docs/NEXT_STEPS.md` への起票にもしない。起票するのは、先送りした作業だけ）
 - **見直すきっかけが分からなければ、提案で聞く**: 推測で埋めない。決まらなければ「きっかけ: 未定」と書く
 - **何度も参照されたこと、以前からそうしていることは、前例にする理由にしない**
 - **決めていないことを「〜しない」と書かない**: 「保留」と書き、何が分かれば決められるかを添える。置き場は、暫定の判断と同じである。採らなかった案と、まだ決めていない案を、同じ文に並べない
 - 前提が続く間だけ成り立つ判断は、その前提を範囲に書く（「〜が残っている間だけ有効」）
 - ユーザーが明示した常時の指示は、指示されたこと（と日付）を理由に書いてよい。範囲は指示されたとおりに書き、広げない
-- 前例のうち、毎回の作業に効かせるものは `CLAUDE.md` に、必要になったときに引くものは Design Decisions に書く。`CLAUDE.md` に書く行には、規則の本文と範囲を入れる。理由は、その行か、行が指す参照先に書く
-- **既にある記録は、一括で仕分けない**: 読んだ回に、理由の有無で扱う。理由があれば、いまも成り立つかを確かめて従う。理由が無ければ暫定とみなし、新しい判断の根拠に引かない。`CLAUDE.md` の規則は、理由が書かれていなくても従う（外すのは、下の「`CLAUDE.md` の見直し」だけ）
+- 前例のうち、毎回の作業に効かせるものは `CLAUDE.md` に、必要になったときに引くものは原本と Design Decisions に書く。`CLAUDE.md` に書く行には、規則の本文と範囲を入れる。理由は、その行か、行が指す参照先に書く。理由がその行に収まれば、原本は無くてよい。収まらなければ原本に書き、行から `D12` で指す
+- **既にある記録は、一括で仕分けない。番号も、一括で付けない**: 読んだ回に、理由の有無で扱う。理由があれば、いまも成り立つかを確かめて従う。理由が無ければ暫定とみなし、新しい判断の根拠に引かない。`CLAUDE.md` の規則は、理由が書かれていなくても従う（外すのは、下の「`CLAUDE.md` の見直し」だけ）
 
 **教訓の振り分け基準**:
 
@@ -168,7 +173,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-learnings-inventory.sh"
 | `candidate: L<行> [deferred] …` | 先送り中の候補。書かれた再検出条件が、今回の作業で成立したかを確かめる。成立していれば `[open]` と同じに扱う |
 | `scope=full` | 全エントリを判定する（理由は `scope_reason=`） |
 | `scope=narrowed` | **卒業の判定だけ**、次の 2 つに絞ってよい: `changed:` のファイルが扱う内容に関係しうるエントリ（迷うエントリは判定する。決め方は、下の「関係しうるエントリの決め方」）と、見出しの日付が `last_inventory=` 以降のエントリ。`changed=0` なら前者は無い。見出しに日付の無いエントリは、いつ書かれたか分からないので判定する |
-| `warning:` | マーカーの書式の崩れ。直す案を Step 3 の提案に含める |
+| `warning:` | マーカーの書式の崩れは、直す案を Step 3 の提案に含める。`knowledge/` の変更をすべては列挙できなかった、という行もここに出る（`scope=full` になる）。内容を伝える |
 | `status=error`（終了コード `3`） | 読めていない。0 件と読まず、`error=` を伝えて棚卸しを中断する |
 
 範囲を絞れるのは、卒業の判定が `knowledge/` との突き合わせだからである（`knowledge/` が変わっていなければ、結果も変わらない）。「前回 0 件だったから今回も 0 件」とは読まない — `knowledge/` はほぼ毎セッション変わる。陳腐化と内在化は、プロジェクトのコードや依存の変化で決まるので、この差分では絞れない（全エントリを見る）。
@@ -260,7 +265,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
   - 前の回が書いた内訳の文は、残したまま今回の分を足す
 - 新しい順に 3 日分まで。4 日目を足すときは、最も古い行を**同じ書き込みで**削る（履歴は git にある）
 - 詳細（範囲・`knowledge@<commit>`・内訳）を持つのは最新の行だけ。古い行は「日付 — 結果を 1 行」に縮める
-- `knowledge@<commit>` は、次回の範囲を絞る基準になる。`record=` の値をそのまま写す（手で書き換えない）。`record=` に `knowledge@` が無い回（`knowledge/` が git リポジトリでない）は日付だけを書く（次回は全件になる）
+- `knowledge@<commit>` は、次回の範囲を絞る基準になる。`record=` の値をそのまま写す（手で書き換えない）。`record=` に `knowledge@` が無い回（`knowledge/` が git リポジトリでない。`knowledge_head=unknown` なら、リポジトリを読めなかった）は日付だけを書く（次回は全件になる）
 - **写すのは、卒業の判定の範囲（`scope=`・`changed:`）を読んだ出力の `record=` である**: ふつうは Step 1 の出力で、照合の前にこのブロックを取り直した回は、取り直した出力である。スクリプトは実行のたびに、その時点の knowledge のコミットを `record=` に出す。1 回のコマンドの中で、あとにスクリプトを実行した回（行を書いたあとの確認、Step 4 の最後の計測）の `record=` が違っていても、行は書き換えない — あとの値は、照合していないコミットを指す（ほかのセッションが、途中で knowledge にコミットした回に起きる）。それを基準に書くと、そのコミットで入った変更は、次回の範囲から外れる。古い側の値を書いておけば、進んだ分は次回の `changed:` に出る
 - Step 6 のコミットでも knowledge のリポジトリは進むが、行は書き換えない（自分のプロジェクトのミラーのコミットである。`projects/` は、範囲を絞る差分に入らない。書き換えると、同期をやり直すことになり、リポジトリがもう一度進む）
 - 節が無いファイルでは、冒頭の説明の直後（最初の `## ` の前）に `## 棚卸しの記録`（英語のファイルでは `## Inventory Log`）を作る。記録を残さないと、次回も「前回の棚卸しなし＝全件」になる
@@ -287,14 +292,24 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 | **観測を足す** | 既にある項目について、今回の作業で、同じことがまた起きた・再開のきっかけが成立した・見ると書いてあったことの結果が出た | 項目の末尾に `観測（<日付>, <#番号か作業>, <モデル>）: <起きたこと>` を足す提案（英語のファイルでは `Observed (<date>, <#number or work>, <model>): …`）。同じ事象で新しい項目を作らない |
 | **畳む** | Step 1 の出力の `next_steps_fold:` の行の項目 | `.claude/skills/kaizen-update-docs/CASES.md § 観測を畳む` を読み、観測を、集計と直近の 1 件に置き換える提案 |
 | **閉じる** | 手当てを入れ、効いたかを見ている項目のうち、閉じる条件に達したもの | `.claude/skills/kaizen-update-docs/CASES.md § 手当てを入れた項目を閉じる` を読み、数えた回を添えて、削除提案 |
-| **新規作成** | ファイルが無く、かつ追加対象がある場合のみ | 2節（`## Open items` / `## Deferred`）スケルトンで作成提案。追加対象が無ければ作らない |
+| **新規作成** | ファイルが無く、かつ追加対象がある場合のみ | 2節（`## Open items` / `## Deferred`）スケルトンで作成提案。追加対象が無ければ作らない。番号は `next` から採る（前にあったファイルを消していれば、`N1` にならない） |
+
+**項目の番号**: 項目は `- **N<番号>. <件名>**（<日付>, <#番号か作業>）: …` の形で始める（チェックボックス付きの `- [ ] **N<番号>. …` でもよい）。会話や報告で、項目を `N12` の 1 語で指せるようにするためである。`## Open items` と `## Deferred` は、1 つの番号の並びを共有する。
+
+- **新しい項目の番号は、`next_steps_ids=` の行の `next` から順に採る**: ファイルの中の最大を目で探さない（消した項目の番号は、ファイルに残っていない。スクリプトは git の履歴も見る）。括弧の中が `the file and its git history` でない回は、消した項目の番号を使い回すおそれがあることを、提案に書く
+- **置く場所は、その節の最後の項目の後ろ**: 番号の無い起票文（`/kaizen-reflect-learning`・`/kaizen-audit-knowledge` が示したもの）には、ここで番号を付ける。番号は件名に数えない（「件名を変えない」に反しない）
+- **一度付けた番号は変えない**: 詰め直さず、使い回さない。`## Deferred` に移しても、観測を畳んでも、同じ番号のままにする。消した項目の番号は欠番にする。詰め直すと、前に書いた `N12` が、黙って別の項目を指す
+- **`N12` と書いてよいのは、会話、報告、コミットメッセージ、`docs/NEXT_STEPS.md` の中**: ほかのプロジェクトの項目は `<project-id> N12` と書く。`CLAUDE.md`、`docs/` のほかのファイル、`knowledge/`、コードのコメントには書かない（項目は完了すると消え、参照の行き先が無くなる）
+- **項目を消す回は、ほかの項目に残る `N12` も直す**: 行き先（コミット、issue、決定の番号 `D12`）に書き換えるか、消す
+- **`next_steps_no_id:` が出たら**: `.claude/skills/kaizen-update-docs/CASES.md § 番号の無い項目に番号を振る` を読み、番号を付ける提案にする
+- **`next_steps_twice:` が出たら**: 後から足した項目に、`next` の番号を付け直す提案にする。その番号への参照は、どちらの項目を指すかを 1 件ずつ読んで直す
 
 **観測のモデル**: 「手順に書いてあるのに守られなかった」のような Claude の振る舞いは、モデルが替わると変わることがある。
 
 - **書くのは、このセッションが知らされている、自分のモデルの名前**（例: `Opus 5.6`）。途中で切り替えた回は、その出来事が起きたときのモデル。サブエージェントの振る舞いなら、そのエージェントのモデル。分からなければ `モデル不明`（英語のファイルでは `model unknown`）と書く（推測で埋めない）
 - **Claude の振る舞いを理由に規則・手順を足すのは、いま使っているモデルで、それが起きた観測があるときだけ**: 別のモデルの観測か、モデルの分からない観測しか無い項目は、決めずに残し、もう一度観測してから決める。いまのモデルの観測が、どれも問題の無かった回なら、足さない。外すのも同じで、いまのモデルで要らなくなったと分かる観測があるときだけにする。モデルに関わらない項目（CI が動かない、外部サービスの制約など）には掛けない
 
-**境界遵守**: 「なぜ決めたか」は `docs/PROJECT_SUMMARY.md § Design Decisions`（理由と範囲を書ける判断だけ。上の「判断の仕分け」）、「何が失敗したか」は `docs/LEARNINGS.md`。NEXT_STEPS には書かない。短く保つ。`## Deferred` の項目が、理由と範囲を書ける判断として決着したら、項目を消して Design Decisions に書く提案にする。
+**境界遵守**: 「なぜ決めたか」は `docs/decisions/` の原本と、`docs/PROJECT_SUMMARY.md § Design Decisions` の要約（理由と範囲を書ける判断だけ。上の「判断の仕分け」）、「何が失敗したか」は `docs/LEARNINGS.md`。NEXT_STEPS には書かない。短く保つ。`## Deferred` の項目が、理由と範囲を書ける判断として決着したら、項目を消し、番号を付けて原本に書く提案にする（採らないと決めたことも同じ）。
 
 **auto memoryの棚卸し**: memoryディレクトリ内の各ファイルについて、以下の順序で判断する。入口は Step 1 の出力である:
 
@@ -391,7 +406,12 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 ### docs/ への追加/更新
 
 #### [ファイル名].md
-- [追加/更新内容の要約。Design Decisions に書く判断なら、理由と範囲も書く]
+- [追加/更新内容の要約]
+
+#### 決定（番号を付けるもの。無ければこの節を省く。原本と要約の行を、組で示す）
+- 原本 `docs/decisions/D12.md`: [決めたこと、理由、範囲、比べた案とやめた理由]
+  - 要約の行: [`- **D12. …** — 理由: … / 範囲: …` / 載せない（理由）]
+  - 置き換える決定: [D9（原本に「D12 で置き換え」の行を足し、要約から外す） / なし]
 
 ---
 
@@ -439,9 +459,10 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 - **肥大化**: [`bloat=` の行を転記]
 - **セッション中に書いた教訓（遡及）**: 対象 N 件（`new_entries=` の値と、会話履歴から足した件数） / 重複チェックを通した M 件
 - **NEXT_STEPS の観測**: `next_steps=` の行を転記。足す観測: [項目（モデル） / なし]。畳む項目: [`next_steps_fold:` の N 件のうち M 件 — 畳まない項目（理由） / なし]。閉じる項目: [項目（続けて n 回 / 条件 N 回） / なし]（`docs/NEXT_STEPS.md` が無ければ「なし」と書く）
+- **NEXT_STEPS の番号**: `next_steps_ids=` の行を転記。新しく付ける番号: [N◯ 件名 / なし]。番号の無い項目: [N 件（別枠の項目 / 今回付ける） / なし]
 - **auto memory**: 全 N 件（`memory=` から転記）のうち、本文を読んだのは M 件。索引との不一致: 未索引 N 件 / 実体なし N 件（`memory=not-given` なら「memory なし」と書く）
 - **`CLAUDE.md` の見直し**: [規則 N 件: 縮める N / 外す N / 残す N。縮める規則ごとに、違反の検出を確かめた方法と、細目の移し先 / 対象外（`claude_md=` が `ok`）]
-- **判断の仕分け**: [前例 N 件（書き先、理由、範囲） / 暫定・保留 N 件（置き場、見直すきっかけ） / なし]
+- **判断の仕分け**: `decisions=` の行を転記。[前例 N 件（番号か、番号を付けずに `CLAUDE.md` に書く行、理由、範囲。同じ論点の決定を探した語と結果） / 暫定・保留 N 件（置き場、見直すきっかけ） / なし]。食い違い: [`decision_no_original:`・`decision_replaced:` の N 件（直し方） / なし]
 - **棚卸しの記録**: 承認後に Step 4 で書く。書いた行と、書いたあとの再実行の結果は、最後の報告に書く
 - **旧い語の残り**: この提案で消える・書き換わる語（状態・名称・値）は [語 / なし]。語があれば、承認を求める前に `--term` で探した結果: 上の提案に無いファイルのヒット [ファイル / なし]
 - **完了時チェックリスト**: [項目ごとの結果 / 対象外（`status` を `completed` に変えない回）]
@@ -489,7 +510,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 
 ユーザーの承認を得てから更新を実行。実行するのは、Step 3 の「この承認に含まれる実行範囲」に書いて承認された範囲だけである。別枠の項目は、記号を挙げて選ばれたものだけを実行する。選ばれなかった項目は、書いた行き先に従う（起票が行き先なら、`docs/NEXT_STEPS.md` の `## Open items` に足す）。
 
-**残件を、報告だけに書かない**: 最後の報告に「残件」「今回の範囲外」「別件」「次回」として挙げる項目は、報告を書く前に `docs/NEXT_STEPS.md` に起票する（ファイルが無ければ、Step 2 の「NEXT_STEPS の棚卸し」のスケルトンで作る）。報告には、起票した項目を挙げる。報告にだけ書いた残件は、会話が終わると消える。Step 5 以降で出た残件も、起票してから Step 7 に進む。
+**残件を、報告だけに書かない**: 最後の報告に「残件」「今回の範囲外」「別件」「次回」として挙げる項目は、報告を書く前に `docs/NEXT_STEPS.md` に起票する（ファイルが無ければ、Step 2 の「NEXT_STEPS の棚卸し」のスケルトンで作る）。報告には、起票した項目を番号（`N12`）と件名で挙げる。報告にだけ書いた残件は、会話が終わると消える。Step 5 以降で出た残件も、起票してから Step 7 に進む。
 
 **教訓の棚卸しをした回の追加処理**: `docs/LEARNINGS.md` への編集（エントリの削除、候補のマーカー）をすべて終えてから、棚卸しの記録を書き、スクリプトをもう一度実行して確かめる（Step 2 の「棚卸しの記録を書く」。下の「最後に」の 1 回が、この確認を兼ねる）。「処理」と決めた候補が残る回は、最後の報告に候補の見出しを並べ、続けて `/kaizen-reflect-learning` を実行するよう案内する。
 
@@ -500,7 +521,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 `## Project Documentation` セクションを自動更新する:
 1. `docs/` ディレクトリの `.md` ファイルをスキャン
 2. 各ファイルの先頭行からタイトルを抽出
-3. `## Project Documentation` セクションを最新のファイル一覧で更新
+3. `## Project Documentation` セクションを最新のファイル一覧で更新。`docs/decisions/` は、ファイルを並べず、下の形の 1 行にまとめる（決定が増えても、一覧は変わらない）
 
 形式:
 ```markdown
@@ -508,6 +529,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 
 - `PROJECT_SUMMARY.md` - Project overview (this file)
 - [PLAN.md](./PLAN.md) - Implementation plan
+- [decisions/](./decisions/) - Decision records (`D<number>.md`, one file per decision)
 ```
 
 **節を書き換えたら、節全体を読み返す（必須）**: 既存の行を書き換えた・消した節は、編集のあとで節ごと抽出して、全体を読む。節の一部だけを置換すると、置換した範囲の外に旧い本文が残る。残った段落は見出しでも参照でもないので、下の参照の確認には出ない（参照の確認を実行できない回にも、この読み返しは行う）:
@@ -553,7 +575,7 @@ python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py" --project . --memory 
 - 同じセッションでコミット済みの編集も対象にするなら、`--base <セッションを始めたときのコミット>` を足す（既定は、まだコミットしていない変更だけを見る。`changed=0` は「変更なし」ではなく、範囲の外かもしれない）
 - 出力は `[kaizen-ref-grep]` ブロック。`fired=` に方向（`d1`〜`d7`）が出たら、`.claude/skills/kaizen-update-docs/REF_CHECK.md § 参照チェックの読み方` を読み、それに従って、ヒットを 1 件ずつ分類してから直す。旧い見出し名や語を探す `grep` を、その場で組まない
 - 直したあとで、同じコマンドをもう一度実行する。残ったヒットが、据え置くと判断したものだけであることを確かめる
-- `status=incomplete` は、読めなかったファイルがある（`unread:`）。「none」は下限なので、解消してやり直す
+- `status=incomplete` は、読めなかったファイルか、列挙できなかったディレクトリがある（`unread:`）。「none」は下限なので、解消してやり直す。`error=` の行がある回は、どの方向も判定していない（`.git` があるのに git が開けない、など。git の管理外とは別なので、語の検索で代えずに、原因を解消する）
 - 最後の報告に 1 行で書く: `参照チェック: fired=<方向 / none> — 張り替え N 件 / 据え置き N 件 / 確認待ち N 件（--term: <語 / なし>、--pending: <あり / なし>）`
 - **実行できない回は、語で探す**: git の管理外（`status=skipped`）と、`python3` が無い環境では、上のスクリプトは何も判定しない。`.claude/skills/kaizen-update-docs/REF_CHECK.md § 実行できない回は、語で探す` を読み、そのコマンドで代える（最後の報告の 1 行の形も、そこにある）
 
@@ -562,6 +584,8 @@ python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py" --project . --memory 
 - 棚卸しの記録: 書いた行と、`[kaizen-learnings-inventory]` の `status=`・`warning:` の件数。この出力の `record=` で、行を書き換えない（写す値は、Step 2 の「棚卸しの記録を書く」で決まっている）。`knowledge@<commit>` を書いた回は、この出力の `baseline=`（書いた行の値）と `knowledge_head=` を比べ、結果を添える: 同じなら `knowledge の基準: <baseline= の値> — 最後の計測でも同じ`、違えば `knowledge の基準: <baseline= の値> — 最後の計測では <knowledge_head= の値>`（コマンドの途中で、knowledge のリポジトリが進んだ。次回の棚卸しは、書いた値からの差分を見る）
 - `claude_md=` と `bloat=` の行（提案に書いた予想と違っていれば、その旨）
 - 観測を畳んだ回は、`next_steps=` の行（畳んだ項目が、`next_steps_fold:` に残っていないこと）
+- 項目を足した・消した・番号を付けた回は、`next_steps_ids=` の行（足した項目に番号があり、`used twice` が 0 であること）
+- 決定を書いた・改めた回は、`decisions=` の行（書いた番号が原本に数えられ、`decision_no_original:` と `decision_replaced:` が無いこと）
 - memory を削除・追加した回は、`memory=`・`memory_unindexed=`・`memory_missing=` の値
 
 ### Step 5: プロジェクトレジストリ同期
@@ -602,7 +626,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" status knowledge
    | `skipped` | frontmatter に `registry: false` がある。同期しない。Step 6 もスキップする |
    | `needs-confirmation`（終了コード `4`） | 何も書き込まれていない。Step 3 の承認は、この先を含まない。`confirm:` の行をユーザーに示して確認する。`--overwrite-mirror`（ミラーにしか無い文を消す）と `--new-mirror`（レジストリに無い id を足す）は、その行についてユーザーが承認したあとにだけ付けて、やり直す。同期しないと決まった回は、Step 6 をスキップして Step 7 に進む |
    | `not-committed`（終了コード `3`） | ミラーは書き込まれたが、コミットされていない。`error=` を伝え、Step 6 の表に従う |
-   | `error`（終了コード `1`） | 上のブロックの `error=` を表示し、Step 5 と Step 6 を中断する。`source_lost=` の行があれば、`docs/PROJECT_SUMMARY.md` が失われてミラーだけが残っている。ミラーから復元する案をユーザーに示す |
+   | `error`（終了コード `1`） | 上のブロックの `error=` を表示し、Step 5 と Step 6 を中断する。`source_lost=projects/details/<id>.md` の行があれば、`docs/PROJECT_SUMMARY.md` が失われてミラーだけが残っている。ミラーから復元する案をユーザーに示す。`source_lost=unknown` は、読めない場所があって判定できていない（失われたとは読まない。復元しない） |
 
    `docs/LEARNINGS.md` は、エントリ（コードフェンスの外の `### ` 見出し）が 1 件以上できた回から同期される。一度同期したあとは毎回全文を写す（ミラーに古いエントリを残さない）。フィルタはしない — `→ knowledge/` マーカーの判定は auditor 側で行う。
 
@@ -612,8 +636,8 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-registry.sh" status knowledge
 
    | 行 | 意味 |
    |---|---|
-   | `warning:` | 同じ id を持つ details が複数ある／ファイル名と id が食い違う／frontmatter が読めない／details の無い learnings、など。自分のプロジェクトに関するものは、この場で直す案を示す |
-   | `kept:` | details が無い（または frontmatter が読めない）ため、手書きの行をそのまま残したプロジェクト。情報は落としていない |
+   | `warning:` | 同じ id を持つ details が複数ある／ファイル名と id が食い違う／frontmatter が無い／details を読めない／details の無い learnings／`docs/LEARNINGS.md` のコードフェンスが閉じていない（その下の教訓は数えられず、同期されない）、など。自分のプロジェクトに関するものは、この場で直す案を示す |
+   | `kept:` | details が無い（または、読めない、frontmatter が無い）ため、いまの行をそのまま残したプロジェクト。情報は落としていない。`could not be read` とあれば、登録は残っている（登録の解除を勧めない） |
    | `uncommitted:` | 未コミットのミラー。**自分のプロジェクト以外**のものは、他セッションが作業中の可能性がある。その内容も今回の表に反映されている。触らず、あることを伝える |
 
 ### Step 6: knowledge/ の自動コミット
@@ -649,7 +673,7 @@ Step 3 の範囲に「プロジェクト内のコミット: あり」と書き�
 3. コミットのあとで `git status --short` を実行し、列挙したファイルが残っていないことを確かめる
 4. **push しない**（承認の範囲に無い）。必要なら、最後の報告で案内する
 
-最後の報告に書く: コミットのハッシュと件名（行わなかった回は、理由と、未コミットのファイル）、push していないこと、`docs/NEXT_STEPS.md` に起票した残件。
+最後の報告に書く: コミットのハッシュと件名（行わなかった回は、理由と、未コミットのファイル）、push していないこと、`docs/NEXT_STEPS.md` に起票した残件（番号と件名）。
 
 ---
 
@@ -660,7 +684,8 @@ Step 3 の範囲に「プロジェクト内のコミット: あり」と書き�
 **要点**:
 - CLAUDE.md: 200行未満・12,000バイト未満を目安。どちらかに達したら、規則を見直し（Step 2 の「`CLAUDE.md` の見直し」）、詳細の切り出しを検討する。300行か18,000バイトを超えたら、詳細を docs/ に切り出す。バイトは、行数の目安を 1 行 60 バイトで換算した値（長い行が少しだけ並ぶファイルは、行数では大きさが見えない）
 - docs/PROJECT_SUMMARY.md: **必須、YAMLフロントマター必須**
-- docs/その他: 計画・意思決定ログ（任意）
+- docs/decisions/: 番号を付けた決定の原本（最初の決定を書くときに作る）
+- docs/その他: 計画など（任意）
 
 ---
 

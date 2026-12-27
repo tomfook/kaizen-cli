@@ -55,9 +55,11 @@
 #   warning: <text>                              a file or directory that could not be read
 #   status=ok | partial | error
 #
-# Paths under [K] and [H] are <label><path inside the area>: knowledge/... can be
-# read from the project as is; framework/... is relative to the path on its
-# `area:` line.
+# Paths under [K], [H], and [R] open as printed from the directory the script was
+# run in (knowledge/... when that is the project root). A framework file is shown
+# as .claude/... where the project's link leads to that same file; where there is
+# no such link, or the project has its own copy there, as the path of the file in
+# the kaizen-cli checkout (absolute, unless the checkout is the current directory).
 #
 # [R] is what a report is held against: how many of the <n> sections were read,
 # and which were not. It does not say that a section was read — no script can
@@ -79,6 +81,9 @@
 
 set -uo pipefail
 export LC_ALL=C
+# In a hook, this names an index of the project, not the one of knowledge/
+# (kaizen-git-state.sh says more).
+unset GIT_INDEX_FILE
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EXTRACT="$SCRIPT_DIR/kaizen-extract-section.sh"
@@ -253,6 +258,20 @@ walk() {
   fi
 }
 
+# show_path <area index> <path in the area> — sets SHOWN_PATH, the path to print:
+# one that can be handed to Read or kaizen-extract-section.sh as it is.
+HERE="$(pwd -P)"
+show_path() {
+  SHOWN_PATH="${AREA_LABEL[$1]}$2"
+  [ "${AREA_KIND[$1]}" = framework ] || return 0
+  if [ ".claude/$2" -ef "${AREA_ROOT[$1]}/$2" ]; then
+    SHOWN_PATH=".claude/$2"
+  else
+    SHOWN_PATH="${AREA_ROOT[$1]}/$2"
+    SHOWN_PATH="${SHOWN_PATH#"$HERE"/}"
+  fi
+}
+
 # is_text <file> — no NUL byte. (`grep -I` does not do this everywhere: BusyBox
 # 1.35 accepts the option and still reports a file that contains NUL.)
 is_text() {
@@ -312,7 +331,8 @@ for kw in "${KEYWORDS[@]}"; do
     while IFS= read -r rel; do
       [ -n "$rel" ] || continue
       is_text "${AREA_ROOT[$i]}/$rel" || continue
-      printf '%s\t%s\n' "${AREA_LABEL[$i]}$rel" "${AREA_ROOT[$i]}/$rel" >> "$TMP/hits"
+      show_path "$i" "$rel"
+      printf '%s\t%s\n' "$SHOWN_PATH" "${AREA_ROOT[$i]}/$rel" >> "$TMP/hits"
     done < "$TMP/area_hits"
     i=$((i + 1))
   done
@@ -453,11 +473,15 @@ fi
 
 # --- [S] uncommitted changes of the knowledge repository ---
 
+git_rc=0
+if [ -n "$KNOWLEDGE_ROOT" ]; then
+  git_why="$(bash "$(dirname "${BASH_SOURCE[0]}")/kaizen-git-state.sh" "$KNOWLEDGE_ROOT" 2>&1)" || git_rc=$?
+fi
 if [ -z "$KNOWLEDGE_ROOT" ]; then
   echo "[S] not checked: the knowledge directory was not scanned"
-elif ! command -v git >/dev/null 2>&1; then
-  echo "[S] not checked: git not found"
-elif ! git -C "$KNOWLEDGE_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+elif [ "$git_rc" -gt 1 ]; then
+  echo "[S] not checked: the repository of the knowledge directory cannot be read: ${git_why:-kaizen-git-state.sh exited $git_rc}"
+elif [ "$git_rc" -eq 1 ]; then
   echo "[S] not checked: the knowledge directory is not a git repository"
 elif ! git -C "$KNOWLEDGE_ROOT" -c core.quotePath=false -c status.relativePaths=true \
        status --short --untracked-files=all -- . ':(exclude)projects' > "$TMP/status" 2>/dev/null; then

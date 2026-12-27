@@ -418,6 +418,48 @@ test_list() {
     echo "  FAIL: fixture has 17 headings, --list printed $count"
     ok=1
   fi
+  assert_output_not_contains "$(cat "$ES_ERR")" "never closed" "every fence of the fixture is closed" || ok=1
+
+  # A fence left open hides the headings after it. The list is what it was and
+  # the exit code stays 0; the note names the line of the fence that is open,
+  # not of one that was closed before it.
+  printf '# A\n```\nx\n```\n## B\n- ~~~text\n```\n## Hidden\n' > "$TEST_HOME/open.md"
+  run_es --list "$TEST_HOME/open.md"
+  [ "$ES_RC" -eq 0 ] || { echo "  FAIL: an open fence: --list should exit 0, got $ES_RC"; ok=1; }
+  [ "$ES_OUT" = "1: # A
+5: ## B" ] || { echo "  FAIL: an open fence: listed: $ES_OUT"; ok=1; }
+  assert_output_contains "$(cat "$ES_ERR")" "Note: the code fence opened at line 6 is never closed" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
+# --- Test 9b: --unfenced ---
+
+test_unfenced() {
+  local test_name="extract --unfenced: the lines outside code fences, numbered; an open fence is noted"
+  setup_test_env "$test_name"
+  local ok=0 f="$TEST_HOME/unfenced.md"
+
+  # One line of text after each kind of fence, so that a fence read wrongly
+  # either lets a "q" line out or keeps a "t" line back.
+  printf 't1\n````text\n```\nq\n````\nt2\n~~~\nq\n```\n~~~\nt3\n- ```bash\n  q\n  ```\nt4\n```x``` t5\n\nt6\n' > "$f"
+  expect_out "nested, tilde, list-item fences and inline code" \
+    $'1: t1\n6: t2\n11: t3\n15: t4\n16: ```x``` t5\n17: \n18: t6' 0 --unfenced "$f" || ok=1
+  expect_quiet "every fence is closed" "never closed" --unfenced "$f" || ok=1
+  expect_out "the mode after the file" "$ES_OUT" 0 "$f" --unfenced || ok=1
+
+  printf 't1\r\n```\r\nq\r\n```\r\nt2\r\n' > "$f"
+  expect_out "CRLF: the closing line is seen, the CR is dropped" $'1: t1\n5: t2' 0 --unfenced "$f" || ok=1
+
+  printf 't1\n```\nq\n```\nt2\n~~~\nhidden\n```\n' > "$f"
+  expect_out "an open fence: the lines before it" $'1: t1\n5: t2' 0 --unfenced "$f" || ok=1
+  expect_err "an open fence: the note names the line that opened it" 0 \
+    "Note: the code fence opened at line 6 is never closed" --unfenced "$f" || ok=1
+
+  expect_err "--unfenced takes no heading" 3 "unexpected extra argument: Alpha" --unfenced "$f" "Alpha" || ok=1
+  expect_err "a heading, then --unfenced" 3 "unexpected extra argument: Alpha" "$f" "Alpha" --unfenced || ok=1
+  expect_err "a missing file" 3 "file not found" --unfenced "$TEST_HOME/none.md" || ok=1
 
   record_result "$test_name" "$ok"
   teardown_test_env
@@ -603,6 +645,7 @@ test_error_contract
 test_argument_order
 test_subtree
 test_list
+test_unfenced
 test_bytes
 test_crlf
 test_japanese_headings

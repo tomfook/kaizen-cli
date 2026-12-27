@@ -417,6 +417,77 @@ test_incomplete() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 6b: a directory that cannot be listed ---
+test_unlisted() {
+  local test_name="docs inventory: a directory that cannot be listed is not an empty one"
+  setup_test_env "$test_name"
+  local ok=0 p="$TEST_HOME/proj" m="$TEST_HOME/memory" shim="$TEST_HOME/shim" how mode
+  make_project "$p"
+  mkdir -p "$m" "$shim"
+  printf '# Note\n' > "$m/note.md"
+  echo "- [Note](note.md) — a note" > "$m/MEMORY.md"
+  echo "- **x**: open" > "$p/docs/NEXT_STEPS.md"
+
+  chmod 000 "$p/docs/plans/old"
+  if [ -r "$p/docs/plans/old" ]; then
+    echo "  (skipped: cannot create an unreadable directory here, e.g. running as root)"
+    chmod 755 "$p/docs/plans/old"
+  else
+    run_doc --project "$p"
+    chmod 755 "$p/docs/plans/old"
+    rc_is 3 || ok=1
+    has "docs_subdir: docs/plans/ 1 file(s), 4 line(s)" "what was listed is still counted" || ok=1
+    assert_output_contains "$(grep '^unread: docs/plans/ ' <<<"$DOC_OUT")" "docs/plans/old" "the directory is named" || ok=1
+    has "status=incomplete" || ok=1
+
+    # docs/ itself: not listable, or its files cannot be opened.
+    for mode in 000 444 311; do
+      chmod "$mode" "$p/docs"
+      run_doc --project "$p"
+      chmod 755 "$p/docs"
+      rc_is 3 || ok=1
+      has "docs=not-counted (docs/ could not be listed)" "mode $mode" || ok=1
+      hasnt "docs=0 file(s)" "mode $mode" || ok=1
+      hasnt "next_steps=no-file" "mode $mode: a file that may be there is not absent" || ok=1
+      has "status=incomplete" || ok=1
+    done
+    for mode in 000 444 311; do
+      chmod "$mode" "$m"
+      run_doc --project "$p" --memory "$m"
+      chmod 755 "$m"
+      rc_is 3 || ok=1
+      has "memory=not-counted (the directory could not be listed)" "mode $mode" || ok=1
+      hasnt "memory=0" "mode $mode" || ok=1
+      hasnt "memory_unindexed=" "mode $mode: nothing below it was compared" || ok=1
+      has "status=incomplete" || ok=1
+    done
+  fi
+
+  # A find that fails, with a message, without one, and after a part of the list.
+  for how in silent message partial; do
+    case "$how" in
+      silent)  printf '#!/bin/sh\nexit 1\n' > "$shim/find" ;;
+      message) printf '#!/bin/sh\necho "find: cannot start" >&2\nexit 127\n' > "$shim/find" ;;
+      partial) printf '#!/bin/sh\n"%s" "$@"\nexit 1\n' "$(type -P find)" > "$shim/find" ;;
+    esac
+    chmod +x "$shim/find"
+    DOC_RC=0
+    DOC_OUT=$(PATH="$shim:$PATH" bash "$DOCS_INV" --project "$p" 2>&1) || DOC_RC=$?
+    rc_is 3 || ok=1
+    has "unread: docs/plans/ (" "$how" || ok=1
+    has "status=incomplete" "$how" || ok=1
+    [ "$how" != message ] || has "find: cannot start" || ok=1
+    [ "$how" != partial ] || has "docs_subdir: docs/plans/ 2 file(s), 10 line(s)" || ok=1
+  done
+
+  run_doc --project "$p" --memory "$m"
+  rc_is 0 "everything readable again" || ok=1
+  hasnt "unread:" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Test 7: usage and a project that is not there ---
 test_usage_and_errors() {
   local test_name="docs inventory: usage errors and a missing project are not results"
@@ -569,7 +640,7 @@ test_next_steps_observations() {
   if ! printf '%s\n' "$DOC_OUT" | grep -x 'next_steps_fold: L20 5 observation(s)' >/dev/null; then
     echo "  FAIL: the item without a title should be listed by its line only"; ok=1
   fi
-  hasnt "**four**" "four are not listed" || ok=1
+  hasnt "4 observation(s)" "four are not listed" || ok=1
   if [ "$(printf '%s\n' "$DOC_OUT" | grep -c '^next_steps_fold: ')" != 4 ]; then
     echo "  FAIL: exactly four items should be listed"; ok=1
   fi
@@ -580,6 +651,255 @@ test_next_steps_observations() {
   rc_is 3 || ok=1
   has "next_steps=not-counted" || ok=1
   hasnt "next_steps=0" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 9b: the numbers of the items ---
+test_next_steps_ids() {
+  local test_name="docs inventory: the items of docs/NEXT_STEPS.md have numbers, and a number that was deleted is not offered again"
+  setup_test_env "$test_name"
+  local ok=0 p="$TEST_HOME/proj" f lang bin item
+  make_project "$p"
+  f="$p/docs/NEXT_STEPS.md"
+
+  run_doc --project "$p"
+  has "next_steps_ids=0 numbered, 0 without a number, 0 used twice; next N1 (the file only: not in a git repository" || ok=1
+
+  # The format in a template is not an item.
+  for lang in ja en; do
+    cp "$KAIZEN_CLI_DIR/framework/templates/$lang/docs/NEXT_STEPS.md.template" "$f"
+    run_doc --project "$p"
+    has "next_steps_ids=0 numbered, 0 without a number, 0 used twice; next N1 " "the $lang template has no item" || ok=1
+  done
+
+  cat > "$f" <<'EOF'
+# Next Steps
+
+- a note above the sections
+
+## Open items
+
+- **N2. plain**: text, see N40.
+- [ ] **N3. checkbox**: text
+- [x] N4. no bold
+- ~~**N5. struck**~~
+- **観測を足さなかった**: a title that starts like an observation
+- 観測（2026-12-01, #1, M）: an observation of the item above
+  - nested
+- **N1.5 is a version**: no number
+
+### N7. a heading item
+
+- a bullet inside it
+
+### Untitled
+
+- no number, no title
+
+```
+- **N90. in a fence**
+```
+
+<!-- - **N91. in a comment of one line** -->
+<!-- comment
+- **N92. in a comment**
+-->
+
+## Deferred
+
+- **N6. later**: text
+EOF
+  run_doc --project "$p"
+  rc_is 0 "an item without a number is work to propose, not a defect" || ok=1
+  has "next_steps_ids=6 numbered, 3 without a number, 0 used twice; next N8 (the file only: not in a git repository" || ok=1
+  has "next_steps_no_id: L11 **観測を足さなかった**" || ok=1
+  has "next_steps_no_id: L14 **N1.5 is a version**" || ok=1
+  if ! printf '%s\n' "$DOC_OUT" | grep -x 'next_steps_no_id: L22' >/dev/null; then
+    echo "  FAIL: an item without a title should be listed by its line only"; ok=1
+  fi
+
+  # The title is what the item starts with; bold text further on is not one. The
+  # command puts the number into the title, or in front of the text without one.
+  printf '%s\n' '## Open items' '' '- **a title**: x' '- [ ] **in a box**: x' '- ~~**struck**~~' \
+    '- text with **bold** in it' '- [ ] text in a box, **bold**' '* a star, **bold**' > "$f"
+  run_doc --project "$p"
+  for item in 'L3 **a title**' 'L4 **in a box**' 'L5 **struck**' 'L6' 'L7' 'L8'; do
+    if ! printf '%s\n' "$DOC_OUT" | grep -Fx "next_steps_no_id: $item" >/dev/null; then
+      echo "  FAIL: expected the line: next_steps_no_id: $item"; ok=1
+    fi
+  done
+  printf '%s\n' '## Open items' '' '- **N1. a title**: x' '- **N2.** text with **bold** in it' \
+    '- [ ] **N3.** text in a box' '* **N4.** a star' > "$f"
+  run_doc --project "$p"
+  has "next_steps_ids=4 numbered, 0 without a number, 0 used twice; next N5 " || ok=1
+
+  # The highest item is committed, deleted, and the deletion is committed too.
+  git -C "$p" init -q
+  git -C "$p" config user.email t@example.com
+  git -C "$p" config user.name t
+  git -C "$p" config color.ui always
+  printf '%s\n' '## Open items' '' '- **N1. a**: x' '- **N9. z**: x' > "$f"
+  git -C "$p" add docs && git -C "$p" commit -qm one
+  printf '%s\n' '## Open items' '' '- **N1. a**: x' > "$f"
+  git -C "$p" commit -qam two
+  run_doc --project "$p"
+  has "next_steps_ids=1 numbered, 0 without a number, 0 used twice; next N10 (the file and its git history)" || ok=1
+
+  # A number taken on another branch, which is not merged yet.
+  git -C "$p" checkout -qb other
+  printf '%s\n' '## Open items' '' '- **N1. a**: x' '- **N12. b**: x' > "$f"
+  git -C "$p" commit -qam three
+  git -C "$p" checkout -q -
+  run_doc --project "$p"
+  has "; next N13 (the file and its git history)" "all branches are read" || ok=1
+
+  # The file was deleted when it became empty: the numbers go on.
+  rm "$f"
+  run_doc --project "$p"
+  has "next_steps=no-file" || ok=1
+  has "next_steps_ids=0 numbered, 0 without a number, 0 used twice; next N13 (the file and its git history)" || ok=1
+
+  # One number, two items.
+  printf '%s\n' '## Open items' '' '- **N20. a**: x' '- **N21. b**: x' '' '## Deferred' '' '- **N20. c**: x' > "$f"
+  run_doc --project "$p"
+  rc_is 1 "a number used twice needs a decision" || ok=1
+  has "next_steps_ids=3 numbered, 0 without a number, 1 used twice; next N22 " || ok=1
+  has "next_steps_twice: N20 L3 L8" || ok=1
+
+  # A history that is cut off is not a history without the number.
+  git clone -q --depth 1 "file://$p" "$TEST_HOME/shallow"
+  run_doc --project "$TEST_HOME/shallow"
+  has "; next N2 (the file and a shallow git history" || ok=1
+
+  # A .git that git does not open is not "not a repository".
+  mkdir -p "$TEST_HOME/broken/docs" "$TEST_HOME/broken/.git"
+  printf '%s\n' '## Open items' '' '- **N3. a**: x' > "$TEST_HOME/broken/docs/NEXT_STEPS.md"
+  run_doc --project "$TEST_HOME/broken"
+  has "; next N4 (the file only: git cannot read the repository" || ok=1
+  has "note=the git history of docs/NEXT_STEPS.md was not read" || ok=1
+
+  # Unreadable is not zero.
+  rm "$f" && ln -s "$TEST_HOME/gone.md" "$f"
+  run_doc --project "$p"
+  has "next_steps_ids=not-counted" || ok=1
+  hasnt "next_steps_ids=0" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
+# --- Test 9c: the originals of the decisions, and their summary ---
+test_decisions() {
+  local test_name="docs inventory: a decision gets the next free number, and the summary is compared with the originals"
+  setup_test_env "$test_name"
+  local ok=0 p="$TEST_HOME/proj" d s lang
+  make_project "$p"
+  d="$p/docs/decisions"
+  s="$p/docs/PROJECT_SUMMARY.md"
+
+  # Nothing yet: the directory is not needed to get a number, and is not made.
+  run_doc --project "$p"
+  rc_is 0 || ok=1
+  has "decisions=0 original(s), 0 in the summary; next D1 (the files only: not in a git repository" || ok=1
+  hasnt "decisions_other=" || ok=1
+  if [ -e "$d" ]; then echo "  FAIL: the script is read-only"; ok=1; fi
+
+  # The format in a template is not a decision.
+  for lang in ja en; do
+    cp "$KAIZEN_CLI_DIR/framework/templates/$lang/docs/PROJECT_SUMMARY.md.template" "$s"
+    run_doc --project "$p"
+    has "decisions=0 original(s), 0 in the summary; next D1 " "the $lang template has no decision" || ok=1
+  done
+
+  # A line may be cut from the summary (D2); a line without an original (D7) is
+  # reported, and its number is not offered again.
+  mkdir -p "$d"
+  printf '# D1. a\n\n- **理由**: D3 で置き換えた案もある\n- D3 で置き換える案は、やめた\n' > "$d/D1.md"
+  printf '# D2. b\n' > "$d/D2.md"
+  printf '%s\n' '# S' '' '## Design Decisions' '' '- **D1. a** — 理由: x / 範囲: y' '- **D7. g** — 理由: x / 範囲: y' \
+    '- **no number** — 理由: D9. x' '' '```' '- **D90. in a fence**' '```' '' '<!--' '- **D91. in a comment**' '-->' > "$s"
+  run_doc --project "$p"
+  rc_is 1 "a number without an original needs a decision" || ok=1
+  has "decisions=2 original(s), 2 in the summary; next D8 (the files only" || ok=1
+  has "decision_no_original: D7 docs/PROJECT_SUMMARY.md L6" || ok=1
+  hasnt "decision_no_original: D1 " || ok=1
+  hasnt "decision_replaced:" "a sentence about a replacement is not the line that says so" || ok=1
+  hasnt "D2 " "an original that is not in the summary is not a defect" || ok=1
+
+  # Replaced, in both languages; one is still in the summary, one is not.
+  printf '%s\n' '- **D1. a** — x' '- **D3. c** — x' > "$s"
+  printf '# D1. a\n\n> **D3 で置き換え**（2027-01-05）\n\n- **理由**: x\n' > "$d/D1.md"
+  printf '# D2. b\n\n> **Replaced by D3** (2027-01-05)\n' > "$d/D2.md"
+  printf '# D3. c\n' > "$d/D3.md"
+  run_doc --project "$p"
+  rc_is 1 || ok=1
+  has "decision_replaced: D1 docs/PROJECT_SUMMARY.md L1 (replaced by D3)" || ok=1
+  hasnt "decision_replaced: D2" || ok=1
+  printf '%s\n' '- **D2. b** — x' '- **D3. c** — x' > "$s"
+  run_doc --project "$p"
+  has "decision_replaced: D2 docs/PROJECT_SUMMARY.md L1 (replaced by D3)" "the English line is read as well" || ok=1
+  printf '%s\n' '- **D3. c** — x' > "$s"
+  run_doc --project "$p"
+  rc_is 0 "the summary has the new decision only" || ok=1
+  has "decisions=3 original(s), 1 in the summary; next D4 " || ok=1
+
+  # The old number leads nowhere: the original that replaced it is missing.
+  rm "$d/D3.md"; : > "$s"
+  run_doc --project "$p"
+  rc_is 1 || ok=1
+  has "decision_no_original: D3 docs/decisions/D1.md L3" || ok=1
+  has "; next D4 " "a number that is named is taken" || ok=1
+
+  # Other files are counted apart; the number of a file with a title is taken.
+  # D10 comes after D9 as a number, not as a name.
+  printf '# D3. c\n' > "$d/D3.md"
+  printf 'x\n' > "$d/README.md"
+  printf 'x\n' > "$d/0001-use-x.md"
+  printf 'x\n' > "$d/D9-title.md"
+  printf 'x\n' > "$d/D10.md"
+  run_doc --project "$p"
+  has "decisions=4 original(s), 0 in the summary; next D11 " || ok=1
+  has "decisions_other=3 file(s) directly under docs/decisions/ that are not D<number>.md" || ok=1
+
+  # A number that is taken on a branch which is not merged yet.
+  rm "$d/README.md" "$d/0001-use-x.md" "$d/D9-title.md" "$d/D10.md"
+  git -C "$p" init -q
+  git -C "$p" config user.email t@example.com
+  git -C "$p" config user.name t
+  git -C "$p" add docs && git -C "$p" commit -qm one
+  git -C "$p" checkout -qb other
+  printf '# D4. d\n' > "$d/D4.md"
+  git -C "$p" add docs && git -C "$p" commit -qm two
+  git -C "$p" checkout -q -
+  run_doc --project "$p"
+  has "decisions=3 original(s), 0 in the summary; next D5 (the files and their git history)" || ok=1
+
+  # A .git that git does not open is said, for the decisions too.
+  mkdir -p "$TEST_HOME/broken/docs/decisions" "$TEST_HOME/broken/.git"
+  printf '# D3. a\n' > "$TEST_HOME/broken/docs/decisions/D3.md"
+  run_doc --project "$TEST_HOME/broken"
+  has "; next D4 (the files only: git cannot read the repository" || ok=1
+  has "note=the git history of docs/decisions/ was not read" || ok=1
+
+  # Unreadable is not zero.
+  ln -s "$TEST_HOME/gone.md" "$d/D5.md"
+  run_doc --project "$p"
+  rc_is 3 || ok=1
+  has "unread: docs/decisions/D5.md" || ok=1
+  rm "$d/D5.md" "$s" && ln -s "$TEST_HOME/gone.md" "$s"
+  run_doc --project "$p"
+  rc_is 3 || ok=1
+  has "decisions=3 original(s), summary not read; next D5 " || ok=1
+  if [ "$(id -u)" -ne 0 ]; then
+    chmod 000 "$d"
+    run_doc --project "$p"
+    chmod 755 "$d"
+    rc_is 3 || ok=1
+    has "decisions=not-counted (docs/decisions/ could not be listed)" || ok=1
+    hasnt "decisions=0" || ok=1
+  fi
 
   teardown_test_env
   record_result "$test_name" "$ok"
@@ -625,6 +945,11 @@ EOF
 
   echo "- **x**: 観測（2026-12-01, a）: 観測（2026-12-02, a）: 観測（2026-12-03, a）: 観測（2026-12-04, a）: 観測（2026-12-05, a）: b" \
     > "$p/docs/NEXT_STEPS.md"
+  printf '%s\n' '## Open items' '- **N1. a**' '- **N1. b**' '- **c**' >> "$p/docs/NEXT_STEPS.md"
+  mkdir -p "$p/docs/decisions"
+  printf '# D1. a\n\n> **D2 で置き換え**（2026-12-01）\n' > "$p/docs/decisions/D1.md"
+  echo x > "$p/docs/decisions/README.md"
+  echo '- **D1. a** — x' >> "$p/docs/PROJECT_SUMMARY.md"
 
   run_doc --project "$p" --memory "$m"
   all="$DOC_OUT"
@@ -636,6 +961,8 @@ EOF
   for key in "claude_md=" "doc:" "docs=" "docs_subdir:" "read_all=" \
              "memory=" "memory:" "memory_unindexed:" "memory_missing:" "memory_unresolved:" "memory_refs=" \
              "memory=not-given" "memory=no-dir" "next_steps=" "next_steps_fold:" \
+             "next_steps_ids=" "next_steps_no_id:" "next_steps_twice:" \
+             "decisions=" "decisions_other=" "decision_no_original:" "decision_replaced:" \
              "entries=" "bloat=" "new_entries=" "new_entry:" "scope=" "record=" "status="; do
     assert_output_contains "$all" "$key" "the scripts should print a line with '$key'" || ok=1
     assert_file_contains "$UPDATE_DOCS" "\`$key" "update-docs should name the line '$key' in backticks" || ok=1
@@ -672,6 +999,8 @@ test_command_evidence() {
     "a subdirectory that turns out to matter in Step 2 is read then" || ok=1
   assert_output_contains "$step1" '`git diff` だけで決めない' \
     "an ignored subdirectory never shows in git diff" || ok=1
+  assert_output_contains "$step1" '`docs/decisions/` だけは、ディレクトリではなくファイルで決める: 更新候補に関わる決定の原本だけを読む' \
+    "one decision does not pull in every original" || ok=1
   assert_output_contains "$step1" '| `doc:` / `docs=` / `read_all=` | 下の 1〜2 で全文を読む範囲と、その量。Step 3 の「読んだ範囲」の分母 |' \
     "the table says what read_all= is the denominator of" || ok=1
   assert_output_not_contains "$step1" "ディレクトリの全ファイルを読み込み" \
@@ -770,9 +1099,12 @@ test_memory_index
 test_memory_absent
 test_memory_refs
 test_incomplete
+test_unlisted
 test_usage_and_errors
 test_exit_code_of_both_blocks
 test_next_steps_observations
+test_next_steps_ids
+test_decisions
 test_no_second_count
 test_command_names_real_lines
 test_command_evidence

@@ -135,10 +135,12 @@ Exit codes:
   0 = every direction ran and found nothing
   1 = at least one direction has lines to read
   2 = incomplete: a file could not be read, a git command or
-      kaizen-check-refs.py failed, the memory directory does not exist
-      (hits found so far are printed; "none" is a lower bound)
+      kaizen-check-refs.py failed, a .git is there that git does not open (or
+      no git command to open it with), the memory directory does not exist or
+      could not be listed in full (hits found so far are printed; "none" is a
+      lower bound)
   3 = nothing was judged: bad arguments (stderr only), not a git work tree
-      or no git command (status=skipped), --base cannot be resolved
+      (status=skipped), --base cannot be resolved
 
 python3 standard library only. Headings, fences, and pointer lines are read
 with the functions of kaizen-check-refs.py, which sits next to this script.
@@ -163,6 +165,7 @@ for _name in ('stdout', 'stderr'):
 HERE = Path(__file__).resolve().parent
 CHECK_REFS = HERE / 'kaizen-check-refs.py'
 SEARCH = HERE / 'kaizen-search-knowledge.sh'
+GIT_STATE = HERE / 'kaizen-git-state.sh'
 TAG = 'kaizen-ref-grep'
 RULES = '.claude/skills/kaizen-update-docs/REF_CHECK.md § 参照チェックの読み方'
 CLIP = 200
@@ -225,6 +228,18 @@ class Git:
                 self.failures.append("git %s -> %s" % (' '.join(args), err[-1] if err else 'exit %d' % r.returncode))
             return None
         return r.stdout.decode('utf-8', 'replace')
+
+    def unreadable(self):
+        """Why the repository cannot be read; None when there is none, or git answers.
+        git says "not a git repository" for both, so kaizen-git-state.sh is asked."""
+        try:
+            r = subprocess.run(['bash', str(GIT_STATE), str(self.root)],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        except OSError as e:
+            return str(e)
+        if r.returncode in (0, 1):
+            return None
+        return r.stdout.decode('utf-8', 'replace').strip() or 'exit %d' % r.returncode
 
     def has(self, rev, term):
         """True / False: the fixed string is / is not in the tree of rev. None: unknown."""
@@ -448,10 +463,15 @@ class Run:
     # -- setup ---------------------------------------------------------------
     def prepare(self):
         opt = self.opt
+        why = self.git.unreadable()
+        if why:
+            raise Stop(2, ["[%s]" % TAG, "project=%s" % self.root,
+                           "error=the repository of the project cannot be read, so nothing was judged: %s" % why,
+                           "status=incomplete"])
         inside = self.git.run('rev-parse', '--is-inside-work-tree', soft=True)
         if inside is None or inside.strip() != 'true':
             raise Stop(3, ["[%s]" % TAG, "project=%s" % self.root,
-                           "reason=not a git work tree (or the git command is missing): the directions start "
+                           "reason=not a git work tree: the directions start "
                            "from git diff, so nothing was judged",
                            "note=without git, name what the edit removed or changed (an old heading, a file "
                            "name, a corrected word) and run, from the project root: kaizen-search-knowledge.sh "
@@ -539,16 +559,18 @@ class Run:
                 self.incomplete.append('the memory directory does not exist')
             else:
                 n = 0
-                for path in sorted(mdir.rglob('*.md')):
-                    if not path.is_file():
-                        continue
+                gaps = {}
+                for path in self.cr.md_files(mdir, gaps):
                     shown = 'memory/' + path.relative_to(mdir).as_posix()
                     text = self.read(path, shown)
                     if text is None:
                         continue
                     self.corpus.append(Doc(self.cr, shown, text, path))
                     n += 1
-                self.memory_line = 'memory=%d file(s)' % n
+                top = mdir.resolve()
+                self.memory_line = ('memory=not-counted (%s)' % gaps[top] if top in gaps else 'memory=%d file(s)' % n)
+                for p, why in sorted(gaps.items()):
+                    self.unread.append(('memory/' + ('' if p == top else p.relative_to(top).as_posix()), why))
 
     # -- what is left to read -----------------------------------------------------
     DIFF = ('diff', '--no-color', '--no-ext-diff', '--no-textconv', '-M', '--relative')

@@ -6,6 +6,7 @@
 #   kaizen-extract-section.sh --subtree <file> '<heading>'  # body plus subheadings (stops at a heading of the same or a higher level)
 #   kaizen-extract-section.sh --list <file>                 # headings with line numbers (fenced code excluded)
 #   kaizen-extract-section.sh --bytes <file>                # bytes per heading (flat: up to the next heading) and the total
+#   kaizen-extract-section.sh --unfenced <file>             # lines outside code fences, as "<line number>: <line>"
 #
 # Why a script instead of an ad-hoc awk range: a one-liner such as
 #   awk '/^#+ Heading/{f=1;next} f&&/^#+ /{exit} f'
@@ -36,7 +37,13 @@
 #   3 = usage error, missing or unreadable file, awk failure
 #
 # CRLF: a trailing CR is ignored when detecting headings and fences. Output
-# lines and byte counts keep the CR.
+# lines and byte counts keep the CR (--list and --unfenced drop it).
+#
+# --list, --unfenced and a fence that is never closed: nothing after it is
+# printed, and a note on stderr names the line that opened it. The exit code
+# stays 0.
+# kaizen-check-knowledge.sh reads that note ("Note: the code fence opened at
+# line <N> is never closed").
 #
 # --bytes: the first row is the preamble (front matter and anything before the
 # first heading; omitted when empty). Values are flat — add the subheadings by
@@ -56,11 +63,12 @@ Usage:
   kaizen-extract-section.sh --subtree <file> '<heading>'  body plus subheadings
   kaizen-extract-section.sh --list <file>                 headings with line numbers
   kaizen-extract-section.sh --bytes <file>                bytes per heading and the total
+  kaizen-extract-section.sh --unfenced <file>             lines outside code fences, numbered
 Exit codes: 0 = one match, 1 = not found, 2 = several matches, 3 = usage or file error
 EOF
 }
 
-# The three mode tokens are accepted in any position: `<file> --list` used to
+# The mode tokens are accepted in any position: `<file> --list` used to
 # be the common slip, and reading it as a heading named "--list" answers
 # "not found", which looks like a fact about the file. Any other `--...` after
 # the file name is a heading title (`## --apply steps` is a legitimate heading).
@@ -71,7 +79,7 @@ NEEDLE=""
 EXTRA=""
 for a in "$@"; do
     case "$a" in
-        --list|--bytes|--subtree)
+        --list|--bytes|--unfenced|--subtree)
             if [ "$MODE" != extract ]; then
                 echo "Error: only one mode may be given (--$MODE and $a)" >&2
                 usage
@@ -94,7 +102,7 @@ for a in "$@"; do
     NPOS=$((NPOS + 1))
     if [ "$NPOS" -eq 1 ]; then
         FILE="$a"
-    elif [ "$NPOS" -eq 2 ] && [ "$MODE" != list ] && [ "$MODE" != bytes ]; then
+    elif [ "$NPOS" -eq 2 ] && [ "$MODE" != list ] && [ "$MODE" != bytes ] && [ "$MODE" != unfenced ]; then
         NEEDLE="$a"
     else
         EXTRA="${EXTRA:+$EXTRA }$a"
@@ -102,7 +110,7 @@ for a in "$@"; do
 done
 
 case "$MODE" in
-    list|bytes) WANT=1; TAKES="--$MODE takes a file name only" ;;
+    list|bytes|unfenced) WANT=1; TAKES="--$MODE takes a file name only" ;;
     *)          WANT=2; TAKES="extraction takes a file name and one heading" ;;
 esac
 # A mode given after the positionals reclassifies them: `<file> X --list`.
@@ -157,7 +165,7 @@ run_awk() {
     return "$rc"
 }
 
-# Shared by the three modes.
+# Shared by all modes.
 #   hlevel(line)       -> 1..6 for an ATX heading line, 0 otherwise
 #   fence_update(line) -> 1 when the line is a fence line; state in inf, fch, flen
 SHARED_AWK='
@@ -185,8 +193,20 @@ SHARED_AWK='
 if [ "$MODE" = list ]; then
     run_awk -v BINMODE=3 "$SHARED_AWK"'
         { sub(/\r$/, "") }
-        { if (fence_update($0)) next }
+        { if (fence_update($0)) { fenceline = NR; next } }
         !inf && hlevel($0) > 0 { print NR ": " $0 }
+        # Only the headings that can be told are listed: say so when some cannot.
+        END { if (inf) printf "Note: the code fence opened at line %d is never closed — no heading after it is listed\n", fenceline > "/dev/stderr" }
+    ' "$FILE" || awk_failed $?
+    exit 0
+fi
+
+if [ "$MODE" = unfenced ]; then
+    run_awk -v BINMODE=3 "$SHARED_AWK"'
+        { sub(/\r$/, "") }
+        { if (fence_update($0)) { fenceline = NR; next } }
+        !inf { print NR ": " $0 }
+        END { if (inf) printf "Note: the code fence opened at line %d is never closed — no line after it is printed\n", fenceline > "/dev/stderr" }
     ' "$FILE" || awk_failed $?
     exit 0
 fi

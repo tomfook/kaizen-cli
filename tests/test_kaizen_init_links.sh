@@ -567,6 +567,46 @@ test_initialized_project_sync_changes_links_only() {
   teardown_test_env
 }
 
+# --- A directory that cannot be read is not an empty one ---
+
+test_links_out_of_sight() {
+  local test_name="check-links / sync-links / check-ignore: a directory that cannot be read is an error, not 'missing'"
+  setup_links_env "$test_name"
+  local ok=0 d mode sub
+  run_links sync-links "$TEST_PROJECT"
+  assert_rc 0 || ok=1
+  chmod 000 "$TEST_PROJECT/.claude"
+  if [ -r "$TEST_PROJECT/.claude" ]; then
+    echo "  (skipped: cannot create an unreadable directory here, e.g. running as root)"
+    chmod 755 "$TEST_PROJECT/.claude"
+    record_result "$test_name" "$ok"
+    teardown_test_env
+    return 0
+  fi
+  chmod 755 "$TEST_PROJECT/.claude"
+
+  for d in "$TEST_PROJECT/.claude" "$TEST_PROJECT/.claude/skills" "$TEST_PROJECT/.claude/agents" \
+           "$FAKE_DIST" "$FAKE_DIST/commands"; do
+    for mode in 000 444 311; do
+      for sub in check-links sync-links check-ignore add-ignore; do
+        chmod "$mode" "$d"
+        run_links "$sub" "$TEST_PROJECT"
+        chmod 755 "$d"
+        assert_rc 3 || { echo "    ($sub, ${d#"$TEST_HOME"/} $mode)"; ok=1; }
+        assert_output_contains "$LINKS_OUTPUT" "status=error" "$sub, ${d#"$TEST_HOME"/} $mode" || ok=1
+        assert_output_contains "$LINKS_OUTPUT" "${d#"$TEST_HOME"} cannot be read" "$sub, $mode: the directory is named" || ok=1
+        assert_output_not_contains "$LINKS_OUTPUT" "missing" "$sub, ${d#"$TEST_HOME"/} $mode" || ok=1
+      done
+    done
+  done
+  assert_file_not_exists "$TEST_PROJECT/.gitignore" "nothing was written" || ok=1
+  run_links check-links "$TEST_PROJECT"
+  assert_rc 0 "readable again, nothing was changed" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Run all tests ---
 
 echo "=== kaizen-init.sh check-links / sync-links tests ==="
@@ -588,5 +628,6 @@ test_links_usage_error
 test_links_real_distribution
 test_init_skill_branches_before_questions
 test_initialized_project_sync_changes_links_only
+test_links_out_of_sight
 
 print_results

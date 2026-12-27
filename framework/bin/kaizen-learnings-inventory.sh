@@ -43,7 +43,9 @@
 # exists and fewer than half of the knowledge files changed since; then the
 # changed files are listed. In every other case it is `full`, with the reason.
 # projects/ at the top of the knowledge directory is left out: it holds the
-# mirrors of each project's own docs.
+# mirrors of each project's own docs. A directory of the knowledge repository
+# that cannot be read makes it `full` as well: git leaves out the new files in
+# it, and exits 0.
 #
 # Size of the file. An entry is a `### ` heading outside code fences. The real
 # entries are the entries that still carry a lesson of their own: an entry whose
@@ -58,6 +60,11 @@
 # committed in the same session is not listed), and `unknown` when the file is
 # not in a git repository.
 #
+# A .git that is there and that git does not open (or that there is no git
+# command for) is not "no repository" (kaizen-git-state.sh tells the two
+# apart): `knowledge_head=unknown`, `new_entries=unknown`, and a warning that
+# says which.
+#
 # Output: a [kaizen-learnings-inventory] block.
 #   file=<path>
 #   lines=<n>
@@ -68,7 +75,7 @@
 #   inventories=<n> (limit 3)                   distinct days
 #   last_inventory=<YYYY-MM-DD | none>
 #   baseline=<knowledge@<commit> | none>        from the newest inventory line
-#   knowledge_head=<knowledge@<commit> | none>  what the knowledge repository is at now
+#   knowledge_head=<knowledge@<commit> | none | unknown>  what the knowledge repository is at now
 #   scope=full | narrowed
 #   scope_reason=<text>
 #   changed=<n> of <m> file(s) since <baseline>   (scope=narrowed, or full because too many changed)
@@ -84,13 +91,17 @@
 #       (status=no-file)
 #   1 = read; an open candidate or a warning needs a decision (status=attention)
 #   2 = usage error
-#   3 = cannot determine (unreadable file, awk failure) — the block is not a result
+#   3 = cannot determine (unreadable file, a directory on the way that cannot be
+#       entered, awk failure) — the block is not a result
 #
 # Portability: bash 3.2, POSIX awk (no interval expressions), git optional.
 # The script runs in the C locale: labels are matched as bytes.
 
 set -uo pipefail
 export LC_ALL=C
+# In a hook, this names an index of the project, not the one of knowledge/
+# (kaizen-git-state.sh says more).
+unset GIT_INDEX_FILE
 
 GEN_LIMIT=3
 OLD_LINE_BYTES=240
@@ -124,7 +135,26 @@ done
 echo "[kaizen-learnings-inventory]"
 echo "file=$FILE"
 
-if [ ! -e "$FILE" ]; then
+# hidden_by <path> — the directory on the way to it that cannot be entered:
+# [ -e ] says no to everything below it, there or not. Nothing, and 1, when the
+# path was really looked up.
+hidden_by() {
+    local d="$1"
+    while [ ! -e "$d" ]; do
+        case "$d" in
+            ?*/*) d="${d%/*}" ;;
+            *) return 1 ;;
+        esac
+    done
+    [ -d "$d" ] && [ ! -x "$d" ] && printf '%s\n' "$d"
+}
+
+if [ ! -e "$FILE" ] && [ ! -L "$FILE" ]; then
+    if HIDDEN_BY="$(hidden_by "$FILE")"; then
+        echo "error=cannot tell whether $FILE is there: $HIDDEN_BY cannot be entered (check its permissions)"
+        echo "status=error"
+        exit 3
+    fi
     echo "note=there is no lessons file here: nothing to inventory, and no candidate is waiting"
     echo "status=no-file"
     exit 0
@@ -332,13 +362,28 @@ KROOT=""
 if [ -d "$KDIR" ]; then
     KROOT="$(cd "$KDIR" 2>/dev/null && pwd -P)" || KROOT=""
 fi
+# git_state <dir> — sets IS_GIT: 1 (in a git work tree), 0 (not in one), or
+# unknown, with GIT_WHY.
 IS_GIT=0
+GIT_WHY=""
+git_state() {
+    local rc=0
+    GIT_WHY="$(bash "$(dirname "${BASH_SOURCE[0]}")/kaizen-git-state.sh" "$1" 2>&1)" || rc=$?
+    case "$rc" in
+        0) IS_GIT=1 ;;
+        1) IS_GIT=0 ;;
+        *) IS_GIT=unknown; GIT_WHY="${GIT_WHY:-kaizen-git-state.sh exited $rc}" ;;
+    esac
+}
 HEAD_HASH=""
-if [ -n "$KROOT" ] && git -C "$KROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    IS_GIT=1
+[ -z "$KROOT" ] || git_state "$KROOT"
+KNOWLEDGE_GIT="$IS_GIT"
+if [ "$KNOWLEDGE_GIT" = 1 ]; then
     HEAD_HASH="$(git -C "$KROOT" rev-parse --short HEAD 2>/dev/null)" || HEAD_HASH=""
 fi
-if [ -n "$HEAD_HASH" ]; then
+if [ "$KNOWLEDGE_GIT" = unknown ]; then
+    echo "knowledge_head=unknown"
+elif [ -n "$HEAD_HASH" ]; then
     echo "knowledge_head=knowledge@$HEAD_HASH"
 else
     echo "knowledge_head=none"
@@ -351,7 +396,10 @@ NCHANGED=""
 NTOTAL=""
 if [ -z "$KROOT" ]; then
     REASON="the knowledge directory was not found ($KDIR)"
-elif [ "$IS_GIT" -eq 0 ]; then
+elif [ "$KNOWLEDGE_GIT" = unknown ]; then
+    REASON="git cannot read the repository of the knowledge directory, so what changed since the last inventory cannot be listed"
+    add_warning "the repository of the knowledge directory cannot be read — the scope falls back to full: $GIT_WHY"
+elif [ "$KNOWLEDGE_GIT" = 0 ]; then
     REASON="the knowledge directory is not a git repository, so what changed since the last inventory cannot be listed"
 elif [ -z "$LAST" ]; then
     REASON="no inventory line yet"
@@ -364,7 +412,13 @@ else
     TRACKED="$(git -C "$KROOT" -c core.quotePath=false diff --relative --name-only "$BASE_HASH" -- . ':(exclude)projects' 2>/dev/null)" || DIFF_OK=0
     UNTRACKED="$(git -C "$KROOT" -c core.quotePath=false ls-files --others --exclude-standard -- . ':(exclude)projects' 2>/dev/null)" || DIFF_OK=0
     ALL="$(git -C "$KROOT" -c core.quotePath=false ls-files --cached --others --exclude-standard -- . ':(exclude)projects' 2>/dev/null)" || DIFF_OK=0
-    if [ "$DIFF_OK" -eq 0 ]; then
+    # A directory that git cannot read costs a warning, not the exit code.
+    UNLISTED="$(find "$KROOT" \( -name .git -o -path "$KROOT/projects" \) -prune -o -type d -print 2>&1 >/dev/null)" \
+        || UNLISTED="${UNLISTED:-find failed}"
+    if [ -n "$UNLISTED" ]; then
+        REASON="a directory of the knowledge repository could not be read, so the changes since knowledge@$BASE_HASH cannot be listed in full"
+        add_warning "the changes in the knowledge repository could not be listed in full ($(head -n 1 <<<"$UNLISTED")) — the scope falls back to full"
+    elif [ "$DIFF_OK" -eq 0 ]; then
         REASON="git could not list the changes since knowledge@$BASE_HASH"
         add_warning "git failed in the knowledge repository — the scope falls back to full"
     else
@@ -400,7 +454,12 @@ NENTRIES="$(value_of entries)"
 CUR_ENTRIES="$(printf '%s\n' "$SCAN" | sed -n 's/^@entry: //p')"
 FDIR="$(cd "$(dirname "$FILE")" 2>/dev/null && pwd -P)" || FDIR=""
 FBASE="$(basename "$FILE")"
-if [ -z "$FDIR" ] || ! git -C "$FDIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+IS_GIT=0
+[ -z "$FDIR" ] || git_state "$FDIR"
+if [ "$IS_GIT" = unknown ]; then
+    echo "new_entries=unknown (git cannot read the repository of the lessons file)"
+    add_warning "the repository of $FILE cannot be read — the new entries are not listed: $GIT_WHY"
+elif [ "$IS_GIT" = 0 ]; then
     echo "new_entries=unknown (the lessons file is not in a git repository — which entries were written since the last commit cannot be listed)"
 elif ! git -C "$FDIR" cat-file -e "HEAD:./$FBASE" 2>/dev/null; then
     echo "new_entries=${NENTRIES:-0} (the file has never been committed — every entry is new)"

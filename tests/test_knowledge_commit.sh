@@ -516,7 +516,7 @@ test_gate_without_python() {
   # A PATH that has everything the script calls except python3.
   local shim="$TEST_HOME/shim" c
   mkdir -p "$shim"
-  for c in dirname git wc tr head sed grep tail; do
+  for c in bash dirname git wc tr head sed grep tail; do
     ln -s "$(command -v "$c")" "$shim/$c"
   done
   printf '\n[bad](./NOPE.md)\n' >> "$REG/meta/GUIDE.md"

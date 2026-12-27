@@ -566,6 +566,52 @@ test_verify_initialized() {
   teardown_test_env
 }
 
+# --- Test 26: a place that cannot be read is not an empty one ---
+
+test_out_of_sight() {
+  local test_name="verify / list-registries: a directory that cannot be read is an error, not 'none'"
+  setup_test_env "$test_name"
+  local ok=0 p="$TEST_HOME/proj" mode out rc
+  mkdir -p "$TEST_KNOWLEDGE_DIR/default" "$TEST_HOME/elsewhere" "$p/docs"
+  echo "# S" > "$p/docs/PROJECT_SUMMARY.md"
+  ln -s "$TEST_HOME/elsewhere" "$p/knowledge"
+  cd "$p"
+  chmod 000 "$TEST_KNOWLEDGE_DIR"
+  if [ -r "$TEST_KNOWLEDGE_DIR" ]; then
+    echo "  (skipped: cannot create an unreadable directory here, e.g. running as root)"
+  else
+    for mode in 000 444 311; do
+      chmod "$mode" "$TEST_KNOWLEDGE_DIR"
+      rc=0; out=$(KAIZEN_KNOWLEDGE_DIR="$TEST_KNOWLEDGE_DIR" bash "$KAIZEN_INIT" verify 2>&1) || rc=$?
+      [ "$rc" -eq 1 ] || { echo "  FAIL: verify, $mode: exit code $rc, expected 1"; ok=1; }
+      assert_output_contains "$out" "status=error" "verify, $mode" || ok=1
+      assert_output_contains "$out" "error=KAIZEN_KNOWLEDGE_DIR cannot be read: $TEST_KNOWLEDGE_DIR" "verify, $mode" || ok=1
+      assert_output_not_contains "$out" "registries=" "verify, $mode: not an empty list" || ok=1
+      rc=0; out=$(bash "$KAIZEN_INIT" list-registries "$TEST_KNOWLEDGE_DIR" 2>&1) || rc=$?
+      [ "$rc" -eq 1 ] || { echo "  FAIL: list-registries, $mode: exit code $rc, expected 1"; ok=1; }
+      assert_output_contains "$out" "Error: Directory cannot be read: $TEST_KNOWLEDGE_DIR" "$mode" || ok=1
+    done
+    chmod 755 "$TEST_KNOWLEDGE_DIR"
+
+    for mode in 000 444; do
+      chmod "$mode" docs
+      rc=0; out=$(KAIZEN_KNOWLEDGE_DIR="$TEST_KNOWLEDGE_DIR" bash "$KAIZEN_INIT" verify 2>&1) || rc=$?
+      chmod 755 docs
+      [ "$rc" -eq 1 ] || { echo "  FAIL: verify, docs/ $mode: exit code $rc, expected 1"; ok=1; }
+      assert_output_contains "$out" "error=docs/ cannot be read" "verify, docs/ $mode" || ok=1
+      assert_output_not_contains "$out" "initialized=" "docs/ $mode: that was not judged" || ok=1
+    done
+  fi
+  chmod 755 "$TEST_KNOWLEDGE_DIR"
+  out=$(KAIZEN_KNOWLEDGE_DIR="$TEST_KNOWLEDGE_DIR" bash "$KAIZEN_INIT" verify 2>&1) || ok=1
+  assert_output_contains "$out" "registries=default" "readable again" || ok=1
+  assert_output_contains "$out" "initialized=yes" "readable again" || ok=1
+  cd "$KAIZEN_CLI_DIR"
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Run all tests ---
 
 echo "=== kaizen-init.sh tests ==="
@@ -596,5 +642,6 @@ test_validate_project_id_error_message
 test_verify_knowledge_git_no
 test_verify_knowledge_git_yes
 test_verify_initialized
+test_out_of_sight
 
 print_results

@@ -10,6 +10,8 @@ jobs:
   test:
     runs-on: ${{ matrix.os }}
     strategy:
+      # A failure on one system does not cancel the other: both results are needed.
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     steps:

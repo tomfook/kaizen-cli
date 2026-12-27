@@ -31,6 +31,9 @@ What the ledger has to look like (what the distributed template gives):
   - nothing but entries stands between the first and the last of them;
   - a footer (a `---` rule and the **Last updated** / **最終更新** line) and
     later H2 sections may follow; they stay in the active file.
+Headings, code fences and the footer line are read by the functions of
+kaizen-check-refs.py (next to this script), so that a quoted entry is text
+here exactly where it is text for the other checks.
 The order of the entries is not assumed. The entries to cut must be one run
 at either end of the list — the top of a ledger kept oldest-first, the bottom
 of one kept newest-first. Entries of one date are never separated.
@@ -72,6 +75,7 @@ python3 standard library only.
 """
 import argparse
 import datetime
+import importlib.util
 import os
 import re
 import shutil
@@ -86,11 +90,10 @@ NAME = 'kaizen-rotate-ledger'
 # The line at which kaizen-check-knowledge.sh prints "ledger >100KB" (RED_BYTES).
 DEFAULT_TRIGGER = 102400
 TMP_SUFFIX = '.kaizen-rotate.tmp'
-# An entry: the same heading kaizen-check-knowledge.sh reads for its origin.
-ENTRY = re.compile(r'^### (\d{4}-\d{2}-\d{2})(?=\s|$)')
-HEADING = re.compile(r'^(#{1,6})\s+(.+?)\s*$')
-FENCE = re.compile(r'^[ \t]*(```|~~~)')
-FOOTER = re.compile(r'^\*\*(?:Last updated|最終更新)\*\*\s*[:：]')
+CHECK_REFS = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'kaizen-check-refs.py')
+# An entry: an H3 whose title starts with a date — the same heading
+# kaizen-check-knowledge.sh reads for its origin.
+ENTRY_DATE = re.compile(r'(\d{4}-\d{2}-\d{2})(?=\s|$)')
 ARCHIVE_TITLES = ('Archives', 'アーカイブ')
 TEXT = {
     'en': {
@@ -143,6 +146,40 @@ class Entry:
         return len(self.text.encode('utf-8'))
 
 
+def load_check_refs():
+    """Fences, headings and the footer line are read by kaizen-check-refs.py;
+    this script borrows them instead of a second reader."""
+    spec = importlib.util.spec_from_file_location('kaizen_check_refs', CHECK_REFS)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+CR = None
+
+
+def headings(text):
+    """(line index, level, title, line) of every heading outside code fences.
+    The index fits split_lines(text)."""
+    for n, line, fenced in CR.iter_lines(text):
+        h = None if fenced else CR.HEADING.match(line)
+        if h:
+            yield n - 1, len(h.group(1)), h.group(2), line
+
+
+def entry_date(level, title):
+    """The date when a heading is that of an entry, else None."""
+    m = ENTRY_DATE.match(title) if level == 3 else None
+    return m.group(1) if m else None
+
+
+def fence_left_open(text):
+    state = None
+    for line in text.split('\n'):
+        state, _ = CR.fence_update(line.rstrip('\r'), state)
+    return state is not None
+
+
 def split_lines(text):
     """Lines with their line ends, cut at \\n only (str.splitlines also cuts
     at form feeds and the like, which are text here)."""
@@ -155,7 +192,7 @@ def footer_index(lines):
     j = len(lines)
     while j > 0 and lines[j - 1].strip() == '':
         j -= 1
-    if j == 0 or not FOOTER.match(lines[j - 1].strip()):
+    if j == 0 or not CR.FOOTER.match(lines[j - 1].strip()):
         return len(lines)
     j -= 1
     k = j
@@ -171,41 +208,37 @@ def parse(text):
     stop = footer_index(lines)
     header, trailer, entries = [], [], []
     state = 'header'
-    in_fence = False
+    found = {i: (level, title) for i, level, title, _ in headings(text)}
     for i, raw in enumerate(lines):
         line = raw.rstrip('\r\n')
-        fence_line = bool(FENCE.match(line))
-        if fence_line:
-            in_fence = not in_fence
-        outside = not in_fence and not fence_line
-        m = ENTRY.match(line) if outside else None
-        h = HEADING.match(line) if outside else None
+        level, title = found.get(i, (0, ''))
+        date = entry_date(level, title)
         if state == 'header':
-            if m and i < stop:
+            if date and i < stop:
                 state = 'entries'
             else:
                 header.append(raw)
                 continue
         if state == 'entries':
-            if i >= stop or (h and len(h.group(1)) <= 2):
+            if i >= stop or level in (1, 2):
                 state = 'trailer'
-            elif m:
+            elif date:
                 try:
-                    datetime.date.fromisoformat(m.group(1))
+                    datetime.date.fromisoformat(date)
                 except ValueError:
                     raise Refuse('entry heading with a date that does not exist: %s' % line)
-                entries.append(Entry(m.group(1), line))
+                entries.append(Entry(date, line))
                 entries[-1].lines.append(raw)
                 continue
-            elif h and len(h.group(1)) == 3:
+            elif level == 3:
                 raise Refuse('a `### ` heading that is not a dated entry stands among the entries: %s' % line)
             else:
                 entries[-1].lines.append(raw)
                 continue
-        if m:
+        if date:
             raise Refuse('entries stand in two places (another section comes between them): %s' % line)
         trailer.append(raw)
-    if in_fence:
+    if fence_left_open(text):
         raise Refuse('a code fence is not closed (headings cannot be told from text)')
     if not entries:
         raise Refuse('no `### YYYY-MM-DD` entry outside code fences')
@@ -216,14 +249,7 @@ def parse(text):
 
 
 def count_entries(text):
-    n, in_fence = 0, False
-    for line in text.split('\n'):
-        if FENCE.match(line):
-            in_fence = not in_fence
-            continue
-        if not in_fence and ENTRY.match(line):
-            n += 1
-    return n
+    return sum(1 for _, level, title, _ in headings(text) if entry_date(level, title))
 
 
 def origin_of(entries, today):
@@ -241,18 +267,11 @@ def origin_of(entries, today):
 
 def log_heading(header):
     """(index, text) of the H2 the entries stand under: the last H2 of the header."""
-    lines = split_lines(header)
     found = None
-    in_fence = False
-    for i, raw in enumerate(lines):
-        line = raw.rstrip('\r\n')
-        if FENCE.match(line):
-            in_fence = not in_fence
-            continue
-        m = None if in_fence else HEADING.match(line)
-        if m and len(m.group(1)) == 2:
-            found = (i, m.group(2))
-    return lines, found
+    for i, level, title, _ in headings(header):
+        if level == 2:
+            found = (i, title)
+    return split_lines(header), found
 
 
 def add_archive_line(header, bullet, lang, eol):
@@ -261,23 +280,17 @@ def add_archive_line(header, bullet, lang, eol):
     if log is None:
         raise Refuse('no `## ` heading above the entries (the ledger keeps its entries under one H2, '
                      'as the template does)')
-    section = None
-    in_fence = False
-    for i, raw in enumerate(lines[:log[0]]):
-        line = raw.rstrip('\r\n')
-        if FENCE.match(line):
-            in_fence = not in_fence
-            continue
-        m = None if in_fence else HEADING.match(line)
-        if m and len(m.group(1)) == 2 and m.group(2) in ARCHIVE_TITLES:
-            section = i
+    section = end = None
+    for i, level, title, _ in headings(header):
+        if i < log[0] and level == 2 and title in ARCHIVE_TITLES:
+            section, end = i, None
+        elif section is not None and end is None:
+            end = i   # the log heading at the latest
     if section is not None:
-        at = section + 1
         last = None
-        while at < log[0] and not HEADING.match(lines[at].rstrip('\r\n')):
+        for at in range(section + 1, end):
             if lines[at].lstrip().startswith('- '):
                 last = at
-            at += 1
         if last is not None:
             pos, inserted = last + 1, bullet + eol
         else:
@@ -333,7 +346,7 @@ class Plan:
         self.archive_name = '%s_%s-%s.md' % (stem, self.first, self.last)
         self.archive_path = os.path.join(os.path.dirname(path_real), 'archive', self.archive_name)
         t, eol = TEXT[self.lang], self.eol
-        title = next((l for l in self.header.split('\n') if l.startswith('# ')), '# ' + stem).rstrip('\r')
+        title = next((line for _, level, _, line in headings(self.header) if level == 1), '# ' + stem)
         base = os.path.basename(path_real)
         self.archive_head = eol.join([
             t['title'] % (title, self.first, self.last), '',
@@ -421,6 +434,10 @@ def entry_table(entries, fixed, cut=None):
 
 
 def run(args, out):
+    global CR
+    if not os.path.isfile(CHECK_REFS):
+        raise BadInput('kaizen-check-refs.py not found next to this script')
+    CR = load_check_refs()
     for label, value in (('--to', args.to), ('--date', args.date)):
         if value is not None:
             try:
@@ -483,7 +500,7 @@ def run(args, out):
                 old = read_bytes(os.path.join(archive_dir, name))
             except (OSError, UnicodeDecodeError):
                 raise Refuse('cannot read the existing archive %s (it may hold these entries already)' % name)
-            dup = sorted(heads & {l.rstrip('\r') for l in old.split('\n') if ENTRY.match(l)})
+            dup = sorted(heads & {line for _, level, title, line in headings(old) if entry_date(level, title)})
             if dup:
                 raise Refuse('the archive %s already holds an entry that would be cut: %s' % (name, dup[0]))
     elif os.path.lexists(archive_dir):
