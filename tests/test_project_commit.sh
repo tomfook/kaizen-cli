@@ -24,17 +24,20 @@ run_pc() {
   OUT=$(cd "$dir" && bash "$PC" "$@" 2>&1) || RC=$?
 }
 
+# The output can hold a line that is not UTF-8 (test_secrets), and the sed of
+# macOS stops at one in a UTF-8 locale: what reads it here reads bytes.
+
 # stage <cwd> <args...> — run `stage`, set ID from the last line of what it
 # printed (or of the file it names), and let time pass
 stage() {
   local dir="$1" file
   shift
   run_pc "$dir" stage "$@"
-  file="$(sed -n 's/^diff_file=//p' <<<"$OUT")"
+  file="$(LC_ALL=C sed -n 's/^diff_file=//p' <<<"$OUT")"
   if [ -n "$file" ]; then
-    ID="$(tail -n 1 "$file" | sed -n 's/^staged=//p')"
+    ID="$(tail -n 1 "$file" | LC_ALL=C sed -n 's/^staged=//p')"
   else
-    ID="$(tail -n 1 <<<"$OUT" | sed -n 's/^staged=//p')"
+    ID="$(tail -n 1 <<<"$OUT" | LC_ALL=C sed -n 's/^staged=//p')"
   fi
   wait_for_reader "$dir"
 }
@@ -47,12 +50,12 @@ wait_for_reader() {
   done
 }
 
-has() { assert_output_contains "$OUT" "$1" "${2:-output should contain '$1'}"; }
-lacks() { assert_output_not_contains "$OUT" "$1" "${2:-output should not contain '$1'}"; }
+has() { LC_ALL=C assert_output_contains "$OUT" "$1" "${2:-output should contain '$1'}"; }
+lacks() { LC_ALL=C assert_output_not_contains "$OUT" "$1" "${2:-output should not contain '$1'}"; }
 rc_is() {
   if [ "$RC" -eq "$1" ]; then return 0; fi
   echo "  FAIL: exit code $RC (want $1)"
-  printf '%s\n' "$OUT" | sed 's/^/    | /'
+  printf '%s\n' "$OUT" | LC_ALL=C sed 's/^/    | /'
   return 1
 }
 same() {

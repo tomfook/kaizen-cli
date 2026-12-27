@@ -178,8 +178,9 @@ check_path() {
 }
 
 # secret_hits — `<file>: <word with what stands around it>` for the added lines.
-# Read as bytes: in a UTF-8 locale a tool may stop at a line in another encoding
-# (expected of the sed and grep of macOS, not tried there), and a hit would be lost. iconv drops the characters cut in half.
+# Read as bytes: in a UTF-8 locale the sed of macOS stops at a line in another
+# encoding ("illegal byte sequence"), and a hit would be lost. iconv drops the
+# characters cut in half.
 secret_hits() {
   local name hits clean
   for name in "${NAMES[@]}"; do
@@ -257,14 +258,14 @@ do_stage() {
   text="$(git -c core.quotepath=false diff --cached --name-status -- ':/' "${EXCLUDES[@]}")"
   echo "other_staged=$(count_lines "$text")"
   print_list "other_staged" "$text"
-  text="$(git -c core.quotepath=false status --short -- ':/' "${EXCLUDES[@]}" | awk 'substr($0, 2, 1) != " "')"
+  text="$(git -c core.quotepath=false status --short -- ':/' "${EXCLUDES[@]}" | LC_ALL=C awk 'substr($0, 2, 1) != " "')"
   echo "not_given=$(count_lines "$text")"
   print_list "not_given" "$text"
 
   text="$(git_paths diff --cached --name-status -- "${NAMES[@]}")"
   echo "files=$(count_lines "$text")"
   print_list "file" "$text" all
-  print_list "binary" "$(git_paths diff --cached --numstat -- "${NAMES[@]}" | sed -n 's/^-	-	//p')" all
+  print_list "binary" "$(git_paths diff --cached --numstat -- "${NAMES[@]}" | LC_ALL=C sed -n 's/^-	-	//p')" all
   text="$(secret_hits)"
   echo "secret=$(count_lines "$text")"
   print_list "secret" "$text" all
@@ -367,7 +368,7 @@ do_commit() {
   done
   raw_staged > "$run/raw.now" || { echo "error=git diff failed; nothing was committed"; finish error 2; }
   if ! cmp -s "$run/raw" "$run/raw.now"; then
-    changed="$(sort "$run/raw" "$run/raw.now" | uniq -u | cut -f 2- | sort -u)"
+    changed="$(LC_ALL=C sort "$run/raw" "$run/raw.now" | LC_ALL=C uniq -u | LC_ALL=C cut -f 2- | LC_ALL=C sort -u)"
     print_list "changed" "$changed" all
     echo "error=the files above are not what stage showed: they were edited, or another commit changed them; nothing was committed"
     echo "fix=run stage again and read the diff"
