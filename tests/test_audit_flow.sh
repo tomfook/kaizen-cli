@@ -328,9 +328,11 @@ test_correction_for_another_project() {
   assert_output_contains "$s" "**監査からの訂正依頼**" "the step exists" || ok=1
   assert_output_contains "$s" "kaizen-search-knowledge.sh\" --max-files 100 --max-lines 100 '→ project \`<project.id>\`'" "the search is written out, with its limits raised" || ok=1
   assert_output_contains "$s" "監査ログは書き換えない" "the ledger is not edited by the receiver" || ok=1
+  assert_output_contains "$s" 'ヒットがあれば、`.claude/skills/kaizen-update-docs/CASES.md § 監査からの訂正依頼がある` を読み' "a hit sends the reader to what to do with it" || ok=1
+  in_order "$s" "**卒業の照合方法**" "**監査からの訂正依頼**" || ok=1
+  s="$(bash "$EXTRACT" "${update%/*}/CASES.md" '監査からの訂正依頼がある')"
   assert_output_contains "$s" '`- **訂正依頼は採らない**: <監査の日付> — <理由>`' "a refusal is kept in the entry" || ok=1
   assert_output_contains "$s" "| 済み。何もしない |" "a request that was handled is recognized" || ok=1
-  in_order "$s" "**卒業の照合方法**" "**監査からの訂正依頼**" || ok=1
   s="$(bash "$EXTRACT" "$update" 'Step 3: 更新提案を一括表示')"
   assert_output_contains "$s" "- **監査からの訂正依頼**: " "the evidence has a line for it" || ok=1
   assert_output_contains "$s" '対象外（`knowledge/` か `docs/LEARNINGS.md` が無い）' "and a value for a project it does not apply to" || ok=1
