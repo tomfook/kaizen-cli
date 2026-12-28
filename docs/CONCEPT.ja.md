@@ -96,7 +96,7 @@ Kaizen-CLI を更新したあとは、もう一度実行します。初期化済
 - 作業中の変更に基づいて CLAUDE.md と docs/ を更新
 - `docs/PROJECT_SUMMARY.md` と `docs/LEARNINGS.md` をプロジェクトレジストリ（`knowledge/projects/`）に写し、写しから一覧表（`INDEX.md`）を作り直す
 - `docs/LEARNINGS.md` を見直し、`knowledge/` に入れるべき教訓に印を付けて、次の Reflect に渡す
-- 読む量と件数はスクリプトで数え、提案の末尾に、実際に読んだ範囲と確認した内容を示す
+- 読む量と件数はスクリプトで数え、提案の中に、実際に読んだ範囲と確認した内容を示す
 
 これにより、将来のセッションや他プロジェクトからの `/kaizen-suggest-next` でプロジェクトの文脈が正確に参照されます。
 

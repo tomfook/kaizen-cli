@@ -96,7 +96,7 @@ Run `/kaizen-update-docs` after finishing your work to bring project-side docume
 - Updates CLAUDE.md and docs/ based on changes during work
 - Copies `docs/PROJECT_SUMMARY.md` and `docs/LEARNINGS.md` to the project registry (`knowledge/projects/`), whose table (`INDEX.md`) is rebuilt from the copies
 - Reviews `docs/LEARNINGS.md`, and marks a lesson that belongs in `knowledge/` so that the next Reflect receives it
-- Counts what there is to read with a script, and ends its proposal with what it actually read and checked
+- Counts what there is to read with a script, and shows in its proposal what it actually read and checked
 
 This keeps project context accurate for future sessions and for `/kaizen-suggest-next` when run from other projects.
 

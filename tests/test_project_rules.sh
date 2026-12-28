@@ -6,9 +6,10 @@
 # Nothing fails at runtime when these files break: a pattern that matches
 # nothing never loads its rules, a file without "paths:" loads in every session,
 # and a file that CLAUDE.md does not name is not found before a shell edit
-# (Claude Code loads the rules on Read, Write and Edit only). That a rule loads,
-# through the links in .claude/ as well, was seen with an InstructionsLoaded
-# hook (2026-12-28); no test starts Claude Code.
+# (Claude Code loads the rules on Read, Write and Edit, and when a file is viewed
+# with cat; not when "sed -i" changes it). That a rule loads on Read, through the
+# links in .claude/ as well, and on cat, and not on "sed -i", was seen with an
+# InstructionsLoaded hook (2026-12-28); no test starts Claude Code.
 
 source "$(cd "$(dirname "$0")" && pwd)/helper.sh"
 
