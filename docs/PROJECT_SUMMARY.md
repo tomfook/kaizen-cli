@@ -3,9 +3,9 @@ project:
   id: "kaizen-cli"
   name: "Kaizen-CLI"
   status: released          # planning | developing | released | completed | on-hold
-  keywords: [claude-code, knowledge, workflow, framework, kaizen, registry, i18n, templates, symlink, idempotent, git-init, project-registry, testing, subagent, verification, unregister, audit, auto-memory, cross-project-learning, promotion-marker, next-steps, link-sync, static-lint, section-extract, reference-check, pathspec-commit, commit-cases, reference-gate, derived-index, criteria-split, fact-payload, payload-file, knowledge-search, purpose-criteria, deliberate-lane, promotion-candidate, inventory-log, off-script-steps, docs-inventory, evidence, ref-grep, stale-reference, approval-range, completion-checklist, reading-scope, held-back-section, reading-range, issue-source, byte-size, audit-flow, skill-skeleton, verbatim-split, ledger-rotation, merge-commit, correction-request, reread-list, rule-review, decision-sorting, registry-sync, commit-range, secret-search, mirror-restore, observation-fold, pull-request-merge, mutation-check, item-number, decision-record, doc-size, item-shortening, defect-report, two-call-commit]
+  keywords: [claude-code, knowledge, workflow, framework, kaizen, registry, i18n, templates, symlink, idempotent, git-init, project-registry, testing, subagent, verification, unregister, audit, auto-memory, cross-project-learning, promotion-marker, next-steps, link-sync, static-lint, section-extract, reference-check, pathspec-commit, commit-cases, reference-gate, derived-index, criteria-split, fact-payload, payload-file, knowledge-search, purpose-criteria, deliberate-lane, promotion-candidate, inventory-log, off-script-steps, docs-inventory, evidence, ref-grep, stale-reference, approval-range, completion-checklist, reading-scope, held-back-section, reading-range, issue-source, byte-size, audit-flow, skill-skeleton, verbatim-split, ledger-rotation, merge-commit, correction-request, reread-list, rule-review, decision-sorting, registry-sync, commit-range, secret-search, mirror-restore, observation-fold, pull-request-merge, mutation-check, item-number, decision-record, doc-size, item-shortening, defect-report, two-call-commit, docs-scan]
   created: "2026-02-18"
-  updated: "2026-12-27"
+  updated: "2026-12-28"
 ---
 
 # Kaizen-CLI
@@ -23,6 +23,7 @@ This section names the parts, and changes when a part is added, removed, or rena
 - **Shared knowledge**: `knowledge/` in each project is a symlink to a registry under `$KAIZEN_KNOWLEDGE_DIR`. Projects of one registry share it; registries are isolated from each other
 - **The cycle**: `/kaizen-init-project` sets a project up (and later syncs its links), `/kaizen-suggest-next` proposes, the user works, `/kaizen-update-docs` updates `CLAUDE.md` and `docs/` and inventories lessons and auto memory, `/kaizen-reflect-learning` writes what is worth keeping to `knowledge/`. The last two show a proposal before they edit
 - **Independent verification**: reflect delegates to a reflector and a verifier that does not see the reflector's reasons
+- **Reading `docs/`**: when there is much of it, `/kaizen-update-docs` has a read-only agent (`kaizen-docs-scanner`) read it and return the places that no longer hold
 - **Curation**: `/kaizen-audit-knowledge` trims `knowledge/` and finds lessons of several projects that are ready to be shared, with one auditor agent for each
 - **Project registry**: `knowledge/projects/` holds a copy of each project's summary and lessons and a table generated from them; `/kaizen-unregister-project` removes a project
 - **Guardrail skills**: `kaizen-editing-knowledge` for edits of `knowledge/` and skills, `kaizen-committing-project` for commits

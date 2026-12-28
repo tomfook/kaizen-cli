@@ -62,6 +62,7 @@ The only required step is **Execute (= your everyday work)**. Suggest, Update Do
 
 - Creates a symlink to `knowledge/` (connecting to the shared knowledge base)
 - Generates `CLAUDE.md`, `docs/PROJECT_SUMMARY.md`, and `docs/LEARNINGS.md`
+- Links the distributed skills, commands, and agents into `.claude/`, and offers to add the missing `.gitignore` lines for the links
 - Registers the project in the project registry
 
 This makes all knowledge accumulated from past projects immediately available.
@@ -147,7 +148,7 @@ Knowledge accumulated through work naturally falls into three categories — and
 
 | Layer | Location | Examples | Updated by |
 |-------|----------|----------|------------|
-| **Cross-project knowledge** | `knowledge/` (shared) | Domain expertise, reusable patterns, implicit rules | `/kaizen-reflect-learning` |
+| **Cross-project knowledge** | `knowledge/` (shared) | Domain expertise, reusable patterns, implicit rules | `/kaizen-reflect-learning`, `/kaizen-audit-knowledge` |
 | **Project-specific lessons** | `docs/LEARNINGS.md` | Failures, constraints, pitfalls | `/kaizen-update-docs` |
 | **Project documentation** | `CLAUDE.md`, `docs/` | Architecture, config, roadmap, team conventions | `/kaizen-update-docs` |
 
@@ -183,7 +184,7 @@ Kaizen-CLI is built from three components, each with a distinct role.
 
 | Component | Location | Nature | When It Changes |
 |-----------|----------|--------|-----------------|
-| **Reference knowledge** | `knowledge/` | Domain knowledge, patterns, guidelines | Accumulated via reflect-learning |
+| **Reference knowledge** | `knowledge/` | Domain knowledge, patterns, guidelines | Accumulated via reflect-learning, curated via audit-knowledge |
 | **Procedural knowledge** | `skills/` | Step-by-step procedures, including workflow steps such as `/kaizen-reflect-learning` and `/kaizen-update-docs` | Static (provided by Kaizen-CLI; you add your own by hand) |
 | **Operations** | `commands/` | Workflow triggers that fit in one file | Static (provided by Kaizen-CLI) |
 

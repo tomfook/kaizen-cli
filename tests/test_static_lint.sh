@@ -488,6 +488,57 @@ last="$(printf '%s\n' "$out" | grep -E '^total:' | tail -n 1)"
 EOF
 }
 
+# Each line of the fixture below is one form; the lines are reported one by one.
+mut_pipe_early_grep_sed() {
+  cat >> "$FX/bin/kaizen-tool.sh" <<'EOF'
+a="$(printf '%s\n' "$1" | grep -m 1 x)"
+b="$(printf '%s\n' "$1" | grep -F -m1 -- x | tr -d ' ')"
+c="$(printf '%s\n' "$1" | LC_ALL=C grep -E --max-count=1 x)"
+d="$(printf '%s\n' "$1" | sed 1q)"
+e="$(printf '%s\n' "$1" | sort | sed -n '/^x/{p;q;}' | tr -d ' ')"
+f="$(printf '%s\n' "$1" |
+  grep -q x)"
+g="$(printf '%s\n' "$1" | awk '{ print $1 }' | grep -q x)"
+h="$(printf '%s\n' "$1" | awk '
+  { print $1 }
+' | grep -q x)"
+EOF
+}
+
+mut_pipe_early_awk() {
+  cat >> "$FX/bin/kaizen-tool.sh" <<'EOF'
+a="$(printf '%s\n' "$1" | awk '/^x /{ exit } { print }')"
+b="$(printf '%s\n' "$1" | awk -F'|' -v want="$2" '
+  # the first row
+  $1 == want { print $2; exit }
+' | tr -d ' ')"
+c="$(printf '%s\n' "$1" | awk "{ print \$1; exit 0 }")"
+d="$(printf '%s\n' "$1" | awk 'END { if (n) { exit 1 } } /x/ { n++; exit(2) }')"
+e="$(printf '%s\n' "$1" | awk '{ n++ } END { exit !n }' | awk '{ exit }')"
+EOF
+}
+
+mut_pipe_early_allowed() {
+  # Read to the end: an exit in END (with a block inside), a flag, a word or a
+  # string that only looks like exit, a sed that prints or substitutes a q.
+  # Not a pipe: a file as the input, `||`. head is left out on purpose.
+  cat >> "$FX/bin/kaizen-tool.sh" <<'EOF'
+printf '%s\n' "$1" | awk '/a/ { s = NR } END { if (!s) { exit 2 } exit !(s && s < 9) }'
+printf '%s\n' "$1" | awk '
+  # no exit here
+  on && !/^  / { on = 0 }
+  on { exit_code = "exit"; print "exit } " $1 }
+  END {
+    exit 1
+  }'
+awk '/^x / { exit } { print }' "$file" || awk '{ exit }' "$file"
+sed 1q "$file"
+printf '%s\n' "$1" | sed -n 1p | sed 's/q/x/; s/x/q/' | sed '$q'
+printf '%s\n' "$1" | grep -c x | grep -E 'm|q' | grep -e -x-m
+printf '%s\n' "$1" | head -n 1
+EOF
+}
+
 # add_doc <path under .claude/> — append stdin
 add_doc() { cat >> "$FX/.claude/$1"; }
 
@@ -604,12 +655,23 @@ awk '
 EOF
 }
 
+# expect_lines <rule> <line>... — exactly these lines of bin/kaizen-tool.sh are reported
+expect_lines() {
+  local rule="$1" got; shift
+  run_lint
+  got="$(sed -n "s|^ERROR \\[$rule\\] bin/kaizen-tool.sh:\\([0-9]*\\):.*|\\1|p" <<<"$LINT_OUTPUT" | tr '\n' ' ')"
+  [ "$got" = "$* " ] && return 0
+  echo "  FAIL: [$rule] should be reported on the lines '$* ', got '$got'"
+  echo "$LINT_OUTPUT" | sed 's/^/    | /'
+  return 1
+}
+
 # The tests source helper.sh (set -euo pipefail), so the same shape in a test is
 # a test that fails now and then. The rule has one reader: the scripts under
 # tests/ are copied into the fixture's bin/ and linted there. This file is left
 # out — its fixtures above contain the shape on purpose.
 test_tests_have_no_pipe_grep_q() {
-  local test_name="tests/*.sh have no pipe into grep -q"
+  local test_name="tests/*.sh have no pipe into a reader that stops early"
   setup_lint_env "$test_name"
   local ok=0 f n=0
   for f in "$KAIZEN_CLI_DIR"/tests/*.sh; do
@@ -623,7 +685,7 @@ test_tests_have_no_pipe_grep_q() {
   fi
   run_lint
   if grep -qF "ERROR [pipe-grep-q]" <<<"$LINT_OUTPUT"; then
-    echo "  FAIL: a test script pipes into grep -q"
+    echo "  FAIL: a test script pipes into a reader that stops early"
     grep -F "ERROR [pipe-grep-q]" <<<"$LINT_OUTPUT" | sed 's/^/    | /'
     ok=1
   fi
@@ -761,6 +823,12 @@ run_case "pipe-grep-q: options before -q, and command grep" \
   mut_pipe_grep_q_options_first expect_only pipe-grep-q "bin/kaizen-tool.sh:2"
 run_case "pipe-grep-q: here-string, file argument, || and comments are allowed" \
   mut_pipe_grep_q_allowed expect_clean
+run_case "pipe-grep-q: grep -m, sed with q, a pipe at the end of a line, a second pipe" \
+  mut_pipe_early_grep_sed expect_lines pipe-grep-q 2 3 4 5 6 8 9 12
+run_case "pipe-grep-q: awk with an exit outside END, also over several lines" \
+  mut_pipe_early_awk expect_lines pipe-grep-q 2 3 7 8 9
+run_case "pipe-grep-q: readers that read to the end, a file as the input, and head are allowed" \
+  mut_pipe_early_allowed expect_clean
 test_tests_have_no_pipe_grep_q
 
 run_case "supporting-file: a file without a row" \
