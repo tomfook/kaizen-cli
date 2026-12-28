@@ -190,7 +190,7 @@ Kaizen-CLI is built from three components, each with a distinct role.
 
 Two more directories support them: `agents/` (the subagents that the workflow steps start) and `bin/` (scripts for the mechanical steps).
 
-A key design decision: **reflect-learning only accumulates into knowledge/**. skills/ are static files and are never modified automatically. This keeps skill behavior predictable.
+A key design decision: **reflect-learning accumulates into knowledge/ only** (a personal preference or a temporary note goes to auto memory instead, when the user approves that). skills/ are static files and are never modified automatically. This keeps skill behavior predictable.
 
 ### How Knowledge Is Stored
 
