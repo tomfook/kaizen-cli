@@ -88,9 +88,9 @@ source ~/.bashrc   # または: source ~/.zshrc
 >
 > 初期化済みのプロジェクトで `/kaizen-init-project` を実行すると、`.gitignore` で除外されていないリンクも報告します（ファイルは変えません）。足りない行を追記するには、プロジェクトのディレクトリで `bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-init.sh" add-ignore` を実行してください。
 
-> **新しい `knowledge/projects/learnings/` ディレクトリはどうなる？** アップグレード後、各登録プロジェクトで `/kaizen-update-docs` を初回実行した時に自動生成されます。手動操作は不要 — 既存の `docs/LEARNINGS.md` は次回以降の `/kaizen-audit-knowledge` クロスプロジェクトパスへの入力になります。
+> **新しい `knowledge/projects/learnings/` ディレクトリはどうなる？** アップグレード後、登録済みのプロジェクトのどれかで、最初にレジストリが同期された時に自動生成されます（`/kaizen-update-docs` を実行した時か、`docs/PROJECT_SUMMARY.md` か `docs/LEARNINGS.md` を含むコミットをコミット用スキルが行った時）。手動操作は不要 — 既存の `docs/LEARNINGS.md` は次回以降の `/kaizen-audit-knowledge` クロスプロジェクトパスへの入力になります。
 
-> **`knowledge/projects/INDEX.md` の一覧表はどうなる？** 行ごとに編集する方式をやめ、`knowledge/projects/details/*.md`（各プロジェクトの `docs/PROJECT_SUMMARY.md` のコピー）の frontmatter から生成する方式になりました。アップグレード後に最初に実行した `/kaizen-update-docs` が、表を作り直します。行は作成日の順に並びます。details ファイルの無いプロジェクトの行は、そのまま残してその旨を報告します。表の前後の文章には触れません。以後、行を変えたいときは、そのプロジェクトの `docs/PROJECT_SUMMARY.md` を編集し、そのプロジェクトで `/kaizen-update-docs` を実行してください。表を直接直しても上書きされます。
+> **`knowledge/projects/INDEX.md` の一覧表はどうなる？** 行ごとに編集する方式をやめ、`knowledge/projects/details/*.md`（各プロジェクトの `docs/PROJECT_SUMMARY.md` のコピー）の frontmatter から生成する方式になりました。アップグレード後の最初の同期（上と同じく、`/kaizen-update-docs` かコミット用スキルが行います）が、表を作り直します。行は作成日の順に並びます。details ファイルの無いプロジェクトの行は、そのまま残してその旨を報告します。表の前後の文章には触れません。以後、行を変えたいときは、そのプロジェクトの `docs/PROJECT_SUMMARY.md` を編集し、そのプロジェクトで `/kaizen-update-docs` を実行するか、コミットを頼んでください。表を直接直しても上書きされます。
 
 > **`knowledge/` を手で編集した分は、自動ではコミットされなくなりました。** 各コマンドは、自分が変更したファイルだけをコミットします。以前は knowledge のリポジトリにある未コミットの変更をすべてコミットしていたため、他のセッションが編集途中の変更まで入っていました。knowledge のファイルを手で編集したときは、自分でコミットしてください:
 >
