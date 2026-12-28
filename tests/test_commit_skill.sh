@@ -151,7 +151,7 @@ test_invoked_every_time() {
   # context when it was loaded earlier in the session. Both have to say it.
   fm="$(awk 'NR > 1 && $0 == "---" { exit } NR > 1' "$SKILL")"
   assert_output_contains "$fm" "every time, even when it is already loaded in this session." || ok=1
-  intro="$(section "$SKILL" 'kaizen-committing-project' | awk '/^## /{ exit } { print }')"
+  intro="$(section "$SKILL" 'kaizen-committing-project' | awk '/^## / { past = 1 } !past { print }')"
   assert_output_contains "$intro" "**コミットの依頼のたびに、発動し直す**" || ok=1
   assert_output_contains "$intro" "引数を付けずに発動し直せば" "how to invoke it again without loading the text twice" || ok=1
   assert_output_contains "$intro" "前の回の引数を使い回さない" || ok=1

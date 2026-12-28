@@ -39,11 +39,19 @@
 #                             .claude/. Name the tool and the skill in prose: the
 #                             reader is a model, and markup in its instructions can be
 #                             copied into a reply as text, where nothing runs it.
-#   pipe-grep-q               in a script under bin/ (*.sh): a pipe into `grep -q`.
-#                             grep -q exits at the first match; when the writer has
-#                             not finished, it dies of SIGPIPE, and under pipefail the
-#                             match comes back as "no match" now and then. Feed the
-#                             text with a here-string: grep -q … <<<"$text"
+#   pipe-grep-q               in a script under bin/ (*.sh): a pipe into a reader that
+#                             stops before the end of its input: `grep -q`, `grep -m`,
+#                             awk with an `exit` outside END, sed with `q`. When the
+#                             writer has not finished, it dies of SIGPIPE, and under
+#                             pipefail the pipe fails now and then: a match comes back
+#                             as "no match", or `set -e` stops the script. Feed the
+#                             text with a here-string (grep -q … <<<"$text"), or read
+#                             to the end (awk: clear a flag instead of `exit`; sed -n 1p).
+#                             `head` stops early too but is not reported: the scripts
+#                             use it where nobody looks at the exit code. Where one
+#                             does (x="$(printf … | head -n 1)" under set -e), it
+#                             fails in the same way. A program that comes from a
+#                             variable or a file (awk "$PROG", awk -f) is not read.
 #   supporting-file           a *.md beside SKILL.md that nobody is told to read: no row
 #                             with a condition names it in a table of SKILL.md whose
 #                             header says 読む条件, and no agent definition names its
@@ -448,17 +456,84 @@ while IFS= read -r hit; do
 done < <(find "$ROOT/.claude" -type f -name '*.md' \
   -exec grep -HnE '<([a-z]+:)?(invoke|parameter)[[:space:]]+name=|<([a-z]+:)?function_calls>' {} + | sort)
 
-# --- no pipe into `grep -q` in a script ---
+# --- no pipe into a reader that stops early, in a script ---
 
 if [ -d "$ROOT/bin" ]; then
   while IFS= read -r file; do
-    while IFS= read -r hit; do
+    while IFS=$'\t' read -r hit reader; do
       [ -n "$hit" ] || continue
-      err pipe-grep-q "${file#"$ROOT"/}:$hit" "pipe into grep -q — under pipefail a match can come back as no match; feed the text with a here-string"
-    done < <(awk '
-      /^[ \t]*#/ { next }
-      /(^|[^|])\|[ \t]*(command[ \t]+)?grep([ \t]+-[A-Za-z]+)*[ \t]+-[A-Za-z]*q/ { print NR }
-    ' "$file")
+      err pipe-grep-q "${file#"$ROOT"/}:$hit" "pipe into $reader — it stops before the end, and under pipefail the pipe can fail although nothing is wrong; feed the text with a here-string, or read to the end"
+    done < <(awk -v SQ="'" '
+      # walk(s): s is shell text after the name of a command. Adds what the command is
+      # given to arg, the quotes taken off, with a newline between two words. Returns
+      # the place of the character that ends the command, 0 when it goes on in the
+      # next line (an open quote, or a backslash at the end).
+      function walk(s,   i, c, n) {
+        n = length(s)
+        for (i = 1; i <= n; i++) {
+          c = substr(s, i, 1)
+          if (quote != "") {
+            if (c == quote) { quote = ""; continue }
+            if (c == "\\" && quote == "\"") c = substr(s, ++i, 1)
+            arg = arg c
+          } else if (c == "\\") {
+            if (i == n) return 0
+            arg = arg substr(s, ++i, 1)
+          } else if (c == SQ || c == "\"") quote = c
+          else if (c ~ /[|;&)]/) return i
+          else arg = arg (c ~ /[ \t]/ ? "\n" : c)
+        }
+        if (quote != "") { arg = arg "\n"; return 0 }
+        return n + 1
+      }
+      # t without its END blocks: an exit in there comes after the last line was read.
+      function without_end(t,   i, c, depth, head) {
+        while (match(t, /(^|[^A-Za-z0-9_])END[ \t\n]*\{/)) {
+          head = substr(t, 1, RSTART - 1)
+          depth = 1
+          for (i = RSTART + RLENGTH; i <= length(t) && depth > 0; i++) {
+            c = substr(t, i, 1)
+            depth += (c == "{") - (c == "}")
+          }
+          t = head "\n" substr(t, i)
+        }
+        return t
+      }
+      function judge() {
+        if (command == "awk") {
+          gsub(/"([^"\\]|\\.)*"/, "\"\"", arg)
+          if (without_end(arg) ~ /(^|[^A-Za-z0-9_\/])exit([^A-Za-z0-9_]|$)/) print from "\tawk with an exit outside END"
+        } else if (arg ~ /(^|[0-9\/{;!I \t\n])[qQ][ \t]*[0-9]*[ \t]*([;}\n]|$)/) print from "\tsed with q"
+        command = ""
+      }
+
+      command == "" && /^[ \t]*#/ { next }
+      {
+        # A pipe at the end of the line before belongs to the command of this line.
+        rest = (piped ? "|" : "") $0
+        piped = (rest ~ /(^|[^|])\|[ \t]*\\?$/)
+        if (command == "" && rest ~ GREP) print NR "\tgrep -q or -m"
+        while (1) {
+          if (command == "") {
+            if (!match(rest, AWK_SED)) break
+            command = (substr(rest, RSTART, RLENGTH) ~ /awk[ \t]*$/) ? "awk" : "sed"
+            from = NR; arg = ""; quote = ""
+            rest = substr(rest, RSTART + RLENGTH)
+          } else if ($0 ~ /^[ \t]*#/ && quote != "") break   # a comment in the program
+          at = walk(rest)
+          if (at == 0) break
+          judge()
+          rest = substr(rest, at)
+          if (rest ~ GREP) print NR "\tgrep -q or -m"
+        }
+      }
+      BEGIN {
+        PIPE = "(^|[^|])[|][ \t]*(command[ \t]+|[A-Za-z_][A-Za-z0-9_]*=[^ \t]*[ \t]+)*"
+        GREP = PIPE "[ef]?grep([ \t]+-[A-Za-z][^ \t]*|[ \t]+--[a-z][^ \t]*)*[ \t]+(-[A-Za-z]*[qm]|--quiet|--silent|--max-count)"
+        AWK_SED = PIPE "([gmn]?awk|sed)([ \t]|$)"
+      }
+      END { if (command != "") judge() }
+    ' "$file" | sort -n -u)
   done < <(find "$ROOT/bin" -type f -name '*.sh' | sort)
 fi
 
