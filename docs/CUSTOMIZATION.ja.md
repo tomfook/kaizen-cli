@@ -68,7 +68,7 @@ bash setup.sh   # テンプレートが新しいレジストリに展開され�
 echo "ja" > $KAIZEN_KNOWLEDGE_DIR/default/.lang
 ```
 
-これは今後の `/kaizen-init-project` 実行時に生成されるファイル（CLAUDE.md、PROJECT_SUMMARY.md、LEARNINGS.md）にのみ影響します。レジストリ内の既存ファイル（knowledgeテンプレート、プロジェクトファイル）は変更・翻訳されません。`/kaizen-audit-knowledge` が監査ログ（`meta/AUDIT_HISTORY.md`）を新しく作るときは、既にある `meta/DOCUMENTATION_GUIDELINES.md` の言語に合わせます。`.lang` が使われるのは、そのファイルから決まらないときだけです。
+これは今後の `/kaizen-init-project` 実行時に生成されるファイル（CLAUDE.md、PROJECT_SUMMARY.md、LEARNINGS.md）と、`projects/INDEX.md` が無くて作り直すときの言語に影響します。レジストリ内の既存ファイル（knowledgeテンプレート、プロジェクトファイル）は変更・翻訳されません。`/kaizen-audit-knowledge` が監査ログ（`meta/AUDIT_HISTORY.md`）を新しく作るときは、既にある `meta/DOCUMENTATION_GUIDELINES.md` の言語に合わせます。`.lang` が使われるのは、そのファイルから決まらないときだけです。
 
 ### 重要な注意点
 

@@ -102,6 +102,8 @@ suggest-next → 計画・実行 → update-docs → reflect-learning → sugges
 3. **Update Docs**: `/kaizen-update-docs` — プロジェクトドキュメントを更新し、レジストリに同期
 4. **Reflect**: `/kaizen-reflect-learning` — セッション終了時、学びをknowledgeに蓄積
 
+Update Docs と Reflect は、逆の順でも使えます。どちらも、相手が扱うものを相手に渡すためです。Update Docs は、`knowledge/` に移すべき教訓に印を付けて、次の Reflect に渡します。Reflect は、`docs/` に書くべき項目を示し、同じセッションで実行した Update Docs がそれを追加します。
+
 蓄積された知識が次のsuggestの質を高め、サイクルを回すほど改善が加速します。
 
 ---
