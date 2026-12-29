@@ -3,7 +3,7 @@ project:
   id: "kaizen-cli"
   name: "Kaizen-CLI"
   status: released          # planning | developing | released | completed | on-hold
-  keywords: [claude-code, knowledge, workflow, framework, kaizen, registry, i18n, templates, symlink, idempotent, git-init, project-registry, testing, subagent, verification, unregister, audit, auto-memory, cross-project-learning, promotion-marker, next-steps, link-sync, static-lint, section-extract, reference-check, pathspec-commit, commit-cases, reference-gate, derived-index, criteria-split, fact-payload, payload-file, knowledge-search, purpose-criteria, deliberate-lane, promotion-candidate, inventory-log, off-script-steps, docs-inventory, evidence, ref-grep, stale-reference, approval-range, completion-checklist, reading-scope, held-back-section, reading-range, issue-source, byte-size, audit-flow, skill-skeleton, verbatim-split, ledger-rotation, merge-commit, correction-request, reread-list, rule-review, decision-sorting, registry-sync, commit-range, secret-search, mirror-restore, observation-fold, pull-request-merge, mutation-check, item-number, decision-record, doc-size, item-shortening, defect-report, two-call-commit, docs-scan]
+  keywords: [claude-code, knowledge, workflow, framework, kaizen, registry, i18n, templates, symlink, idempotent, git-init, project-registry, testing, subagent, verification, unregister, audit, auto-memory, cross-project-learning, promotion-marker, next-steps, link-sync, static-lint, section-extract, reference-check, pathspec-commit, commit-cases, reference-gate, derived-index, criteria-split, fact-payload, payload-file, knowledge-search, purpose-criteria, deliberate-lane, promotion-candidate, inventory-log, off-script-steps, docs-inventory, evidence, ref-grep, stale-reference, approval-range, completion-checklist, reading-scope, held-back-section, reading-range, issue-source, byte-size, audit-flow, skill-skeleton, verbatim-split, ledger-rotation, merge-commit, correction-request, reread-list, rule-review, decision-sorting, registry-sync, commit-range, secret-search, mirror-restore, observation-fold, pull-request-merge, mutation-check, item-number, decision-record, doc-size, item-shortening, defect-report, two-call-commit, docs-scan, path-scoped-rules]
   created: "2026-02-18"
   updated: "2026-12-28"
 ---
@@ -29,6 +29,7 @@ This section names the parts, and changes when a part is added, removed, or rena
 - **Guardrail skills**: `kaizen-editing-knowledge` for edits of `knowledge/` and skills, `kaizen-committing-project` for commits
 - **Scripts** (`framework/bin/`): what can be counted, searched, compared, or moved mechanically is done by a script, and the skills read its output. A check that did not run is never reported as "nothing found"
 - **Tests** (`tests/`): shell tests and a static lint of the distributed files, and a mutation check that shows which broken rules the tests do not notice (`mutation_check.py`, run by hand, not in CI)
+- **Development rules** (`.claude/rules/`): the rules of this repository that matter only for part of its files; not distributed
 
 ## Tech Stack
 
@@ -43,6 +44,7 @@ This section names the parts, and changes when a part is added, removed, or rena
 See [DESIGN_PRINCIPLES.md](./DESIGN_PRINCIPLES.md) for architecture decisions and knowledge management patterns.
 
 - **D1. The design of what is distributed is recorded in `DESIGN_PRINCIPLES`, not copied to `docs/decisions/`** — Reason: users read it in both languages and the rules in `CLAUDE.md` point there; a second copy goes stale / Scope: this repository, the design of the distributed files
+- **D2. Rules that only matter for part of the files live in `.claude/rules/`, not in `CLAUDE.md`** — Reason: `CLAUDE.md` is read in full in every session / Scope: the development rules of this repository, not what is distributed
 
 ## Notes
 

@@ -1018,10 +1018,14 @@ test_close_watched_item() {
 test_reread_uniform() {
   local test_name="Step 4: one word replaced everywhere counts as read back only with both conditions, and the report counts it apart"
   setup_test_env "$test_name"
-  local ok=0 step4 rule repo d="$KAIZEN_CLI_DIR/docs"
+  local ok=0 step4 part rule repo d="$KAIZEN_CLI_DIR/docs"
   step4="$(section 'Step 4: 承認後に更新実行')"
-  rule="$(printf '%s\n' "$step4" | awk '/^- \*\*1 語の一律の置きかえは/ { on = 1; print; next } on && !/^  / { on = 0 } on { print }')"
+  part="$(section '節全体を読まずに済ませる条件' "$CASES")"
+  rule="$(printf '%s\n' "$part" | awk '/^- \*\*1 語の一律の置きかえは/ { on = 1; print; next } on && !/^  / { on = 0 } on { print }')"
 
+  # The first condition can only be met before the edit: Step 4 and the table say when to read it.
+  assert_output_contains "$step4" "一律の置きかえは、置きかえる前に読む（置きかえたあとでは満たせない条件がある）" || ok=1
+  assert_output_contains "$(section '分冊と読む条件')" "1 語を、すべての箇所で一律に置きかえる（置きかえる前に読む）" || ok=1
   assert_output_contains "$rule" "次の 2 つを両方満たした節を、読み返したと数える" || ok=1
   assert_output_contains "$rule" "片方だけでは足りない" || ok=1
   assert_output_contains "$rule" "置きかえたあとの意味が正しいことは分からない" || ok=1
@@ -1046,8 +1050,8 @@ test_reread_uniform() {
   rm -rf "$repo"
 
   # The two other skills point here and do not repeat the conditions.
-  assert_file_contains "$COMMITTING" "同じ項の「1 語の一律の置きかえ」の条件を満たせば、\`--replaced '<旧>' '<新>'\` を足して" || ok=1
-  assert_output_not_contains "$(cat "$COMMITTING")" "git grep -n -F" "the conditions are written once, in Step 4" || ok=1
+  assert_file_contains "$COMMITTING" "\`.claude/skills/kaizen-update-docs/CASES.md § 節全体を読まずに済ませる条件\` の「1 語の一律の置きかえ」の条件を満たせば、\`--replaced '<旧>' '<新>'\` を足して" || ok=1
+  assert_output_not_contains "$(cat "$COMMITTING")" "git grep -n -F" "the conditions are written once, in CASES.md" || ok=1
   assert_file_contains "$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-editing-knowledge/FILE_OPERATIONS.md" "同じ節の「1 語の一律の置きかえ」にある" || ok=1
 
   assert_file_contains "$d/DESIGN_PRINCIPLES.md" "The other exception is one word replaced everywhere." || ok=1
@@ -1068,9 +1072,10 @@ test_reread_uniform() {
 test_reread_by_item() {
   local test_name="Step 4: in a list with one item per line the rewritten items are read whole, and a deleted item asks for the whole section"
   setup_test_env "$test_name"
-  local ok=0 step4 rule repo d="$KAIZEN_CLI_DIR/docs" ops
+  local ok=0 step4 part rule repo d="$KAIZEN_CLI_DIR/docs" ops
   step4="$(section 'Step 4: 承認後に更新実行')"
-  rule="$(printf '%s\n' "$step4" | awk '/^- \*\*1 行 1 項目の一覧は/ { on = 1; print; next } on && !/^  / { on = 0 } on { print }')"
+  part="$(section '節全体を読まずに済ませる条件' "$CASES")"
+  rule="$(printf '%s\n' "$part" | awk '/^- \*\*1 行 1 項目の一覧は/ { on = 1; print; next } on && !/^  / { on = 0 } on { print }')"
   ops="$(section 'Bash・スクリプトで書いたあとの Edit' "$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-editing-knowledge/FILE_OPERATIONS.md")"
 
   assert_output_contains "$rule" "**1 行 1 項目の一覧は、書き換えた項目の全体を読めば、読み返したと数える**" || ok=1
@@ -1084,13 +1089,14 @@ test_reread_by_item() {
   # How it is read, and what it does not show.
   assert_output_contains "$rule" "\`git diff HEAD -U0 -- <file>\`" || ok=1
   assert_output_contains "$rule" "途中で切れた出力は数えない" || ok=1
-  assert_output_contains "$rule" "旧い値を、下の「参照の確認」に \`--term\` で渡す" || ok=1
+  assert_output_contains "$rule" "旧い値を、Step 4 の「参照の確認」に \`--term\` で渡す" || ok=1
+  assert_output_contains "$step4" "条件を 1 つでも満たさない節は、全体を読む" || ok=1
   # The general rule names its one exception, and the report counts it apart.
   assert_output_contains "$step4" "例外は、次の 2 つ（「1 行 1 項目の一覧」と「一律の置きかえ」）だけである" || ok=1
   assert_output_contains "$step4" "項目だけで済ませた節は、\`<M>\` に入れない" || ok=1
   # The editing skill points here and does not repeat the conditions.
-  assert_output_contains "$ops" "の「1 行 1 項目の一覧は、書き換えた項目の全体を読めば、読み返したと数える」" || ok=1
-  assert_output_not_contains "$ops" "同じハンク" "the conditions are written once, in Step 4" || ok=1
+  assert_output_contains "$ops" "CASES.md § 節全体を読まずに済ませる条件\` の「1 行 1 項目の一覧は、書き換えた項目の全体を読めば、読み返したと数える」" || ok=1
+  assert_output_not_contains "$ops" "同じハンク" "the conditions are written once, in CASES.md" || ok=1
 
   assert_file_contains "$d/DESIGN_PRINCIPLES.md" "One kind of section is read by the item" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.md" "a list of steps or rules is never read by the item" || ok=1
@@ -1412,9 +1418,10 @@ test_skipped_substitute() {
 test_reread_and_narrowed_scope() {
   local test_name="Step 1 and Step 2: a file is left unread only while its text is in the context, and a narrowed scope is decided from the diff of the changed files"
   setup_test_env "$test_name"
-  local ok=0 step1 step2 tpl store k P r1 base d="$KAIZEN_CLI_DIR/docs"
+  local ok=0 step1 step2 how tpl store k P r1 base d="$KAIZEN_CLI_DIR/docs"
   step1="$(section 'Step 1: 現状把握')"
   step2="$(section 'Step 2: 作業履歴から更新候補を抽出')"
+  how="$(section '関係しうるエントリの決め方' "$CASES")"
   tpl="$(template)"
 
   # Step 1: the two conditions, and what does not stand in for the read.
@@ -1434,15 +1441,16 @@ test_reread_and_narrowed_scope() {
   # start, and how an empty diff and a heading are read.
   assert_output_contains "$step2" "決め方は、下の「関係しうるエントリの決め方」" || ok=1
   assert_output_contains "$step2" "**関係しうるエントリの決め方**" || ok=1
+  # The core of the rule stays in the step; the way to read the diff is behind the condition.
   assert_output_contains "$step2" "ファイル名だけで決めない" || ok=1
-  assert_output_contains "$step2" \
+  assert_output_contains "$how" \
     'git -C knowledge diff <baseline= の knowledge@ のあとのコミット> -- <changed: の行のパス>' || ok=1
-  assert_output_contains "$step2" "一覧を自分で取り直さない" || ok=1
-  assert_output_contains "$step2" "**差分が空のファイルは、「変わっていない」ではない**" || ok=1
-  assert_output_contains "$step2" "節は、変わった行より上にある直近の見出しである" || ok=1
-  assert_output_contains "$step2" \
+  assert_output_contains "$how" "一覧を自分で取り直さない" || ok=1
+  assert_output_contains "$how" "**差分が空のファイルは、「変わっていない」ではない**" || ok=1
+  assert_output_contains "$how" "節は、変わった行より上にある直近の見出しである" || ok=1
+  assert_output_contains "$how" \
     'bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" --list knowledge/<changed: の行のパス>' || ok=1
-  assert_output_contains "$step2" "差分に語があっただけでは、卒業としない" || ok=1
+  assert_output_contains "$how" "差分に語があっただけでは、卒業としない" || ok=1
   in_order "$step2" "範囲を絞れるのは、卒業の判定が" "**関係しうるエントリの決め方**" || ok=1
   in_order "$step2" "**関係しうるエントリの決め方**" "**卒業の照合方法**" \
     "the scope is decided before the entries are compared" || ok=1
@@ -1609,11 +1617,14 @@ test_decision_sorting() {
   local ok=0 step2 sorting tpl lang f d="$KAIZEN_CLI_DIR/docs"
   step2="$(section 'Step 2: 作業履歴から更新候補を抽出')"
   tpl="$(template)"
-  sorting="$(awk '/^\*\*判断の仕分け\*\*/ { on = 1 } /^\*\*教訓の振り分け基準\*\*/ { on = 0 } on' <<<"$step2")"
+  sorting="$(section '判断の仕分け' "$CASES")"
 
   # The category row sends its reader to the sorting, which says what it covers.
   assert_output_contains "$step2" "| **意思決定の記録** | 設計判断、採用したアプローチとその理由（書き先は、下の「判断の仕分け」で決める） |" || ok=1
   assert_output_contains "$sorting" "事実・仕様・教訓には掛けない" || ok=1
+
+  # The step carries the core of the rule, for a run that does not open the section.
+  assert_output_contains "$step2" "\`.claude/skills/kaizen-update-docs/CASES.md § 判断の仕分け\` を読み、暫定（既定）か前例かを決める。理由か範囲を書けない判断には、番号を付けず、原本・Design Decisions・\`CLAUDE.md\` に書く提案にもしない" || ok=1
 
   # The two kinds: what is written, and where.
   assert_output_contains "$sorting" "| | 暫定の判断（既定） | 前例にしてよい判断 |" || ok=1
@@ -1685,20 +1696,22 @@ test_decision_sorting() {
 test_same_day_line() {
   local test_name="inventory line: a second run on the same day writes the total of the day, and adds up only what graduated"
   setup_test_env "$test_name"
-  local ok=0 step2 k doc h1 h2 day d="$KAIZEN_CLI_DIR/docs" t="$KAIZEN_CLI_DIR/framework/templates"
+  local ok=0 step2 how k doc h1 h2 day d="$KAIZEN_CLI_DIR/docs" t="$KAIZEN_CLI_DIR/framework/templates"
   step2="$(section 'Step 2: 作業履歴から更新候補を抽出')"
+  how="$(section '同じ日にもう一度棚卸しをした' "$CASES")"
 
   assert_output_contains "$step2" "書き換えた行は、最後の回だけではなく、その日の合計を表す" || ok=1
-  assert_output_contains "$step2" "- **卒業**: 書き換える前の行の件数に、今回の件数を足す。" || ok=1
-  assert_output_contains "$step2" "回ごとの件数を \`卒業 3（1 + 2）\` の形で添え、今回が 0 件でも省かない（\`卒業 1（1 + 0）\`）" || ok=1
-  assert_output_contains "$step2" "「数値の規律」の「暗算で足さない」の例外はこの合計だけで、内訳があるので読む側が確かめられる" || ok=1
-  assert_output_contains "$step2" "前の回に数えたエントリは、本文が残っていても今回の件数に入れない" || ok=1
+  assert_output_contains "$step2" "（卒業は足し、候補と先送りは足さない）" || ok=1
+  assert_output_contains "$how" "- **卒業**: 書き換える前の行の件数に、今回の件数を足す。" || ok=1
+  assert_output_contains "$how" "回ごとの件数を \`卒業 3（1 + 2）\` の形で添え、今回が 0 件でも省かない（\`卒業 1（1 + 0）\`）" || ok=1
+  assert_output_contains "$how" "「数値の規律」の「暗算で足さない」の例外はこの合計だけで、内訳があるので読む側が確かめられる" || ok=1
+  assert_output_contains "$how" "前の回に数えたエントリは、本文が残っていても今回の件数に入れない" || ok=1
   # What is left over is counted by every run: adding it up counts it twice.
-  assert_output_contains "$step2" \
+  assert_output_contains "$how" \
     "- **候補・先送り**: 足さない。棚卸しを終えた時点で残っている件数（スクリプトの \`candidates=\` の \`open\` と \`deferred\`）を書く。" || ok=1
-  assert_output_contains "$step2" \
+  assert_output_contains "$how" \
     "- **範囲**: \`全件\` の回が 1 回でもあれば \`全件\`、無ければ \`絞り込み\`。\`knowledge@<commit>\` は、今回の \`record=\` の値にする" || ok=1
-  assert_output_contains "$step2" "前の回が書いた内訳の文は、残したまま今回の分を足す" || ok=1
+  assert_output_contains "$how" "前の回が書いた内訳の文は、残したまま今回の分を足す" || ok=1
 
   # The templates and the design principles say the same, in both languages.
   assert_file_contains "$t/ja/knowledge/meta/DOCUMENTATION_GUIDELINES.md" \

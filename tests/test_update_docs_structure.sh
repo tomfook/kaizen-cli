@@ -152,6 +152,15 @@ test_every_run_steps_stay() {
     done
   done
 
+  # The whole file is loaded on every run. The limit is the "over" mark that the
+  # command itself uses for a file of docs/ (105,802 bytes before the last split).
+  local bytes
+  bytes="$(wc -c < "$SKILL" | tr -d ' ')"
+  if [ "$bytes" -gt 102400 ]; then
+    echo "  FAIL: SKILL.md has $bytes bytes (limit 102400): move what only some runs need to CASES.md"
+    ok=1
+  fi
+
   # After a compaction, Claude Code may put back only the beginning of a long
   # skill (seen with a 200K context window: this file was cut inside Step 2, and
   # invoking the skill again brought back all of it). The line that says so has
@@ -184,7 +193,7 @@ test_references() {
       echo "  FAIL: '$ref' is referred to, and there is no such section"
       ok=1
     fi
-  done < <(cat "$DIST"/skills/*/*.md "$DIST"/commands/*.md "$DIST"/agents/*.md "$KAIZEN_CLI_DIR/CLAUDE.md" \
+  done < <(cat "$DIST"/skills/*/*.md "$DIST"/commands/*.md "$DIST"/agents/*.md "$KAIZEN_CLI_DIR/CLAUDE.md" "$KAIZEN_CLI_DIR"/.claude/rules/*.md \
              | tr '`' '\n' | grep -E '^\.claude/skills/kaizen-update-docs/[A-Z_]+\.md § ' | sort -u)
   [ "$n" -ge 9 ] || { echo "  FAIL: $n references found (want at least 9)"; ok=1; }
 

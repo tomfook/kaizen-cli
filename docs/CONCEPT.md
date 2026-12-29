@@ -96,7 +96,7 @@ Run `/kaizen-update-docs` after finishing your work to bring project-side docume
 - Updates CLAUDE.md and docs/ based on changes during work
 - Copies `docs/PROJECT_SUMMARY.md` and `docs/LEARNINGS.md` to the project registry (`knowledge/projects/`), whose table (`INDEX.md`) is rebuilt from the copies
 - Reviews `docs/LEARNINGS.md`, and marks a lesson that belongs in `knowledge/` so that the next Reflect receives it
-- Counts what there is to read with a script, and ends its proposal with what it actually read and checked
+- Counts what there is to read with a script, and shows in its proposal what it actually read and checked
 
 This keeps project context accurate for future sessions and for `/kaizen-suggest-next` when run from other projects.
 
@@ -190,7 +190,7 @@ Kaizen-CLI is built from three components, each with a distinct role.
 
 Two more directories support them: `agents/` (the subagents that the workflow steps start) and `bin/` (scripts for the mechanical steps).
 
-A key design decision: **reflect-learning only accumulates into knowledge/**. skills/ are static files and are never modified automatically. This keeps skill behavior predictable.
+A key design decision: **reflect-learning accumulates into knowledge/ only** (a personal preference or a temporary note goes to auto memory instead, when the user approves that). skills/ are static files and are never modified automatically. This keeps skill behavior predictable.
 
 ### How Knowledge Is Stored
 
