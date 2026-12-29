@@ -102,6 +102,8 @@ suggest-next → plan & execute → update-docs → reflect-learning → suggest
 3. **Update Docs**: `/kaizen-update-docs` — Update project documents and sync to registry
 4. **Reflect**: `/kaizen-reflect-learning` — At session end, accumulate learnings in knowledge
 
+Update Docs and Reflect also work in the other order, because each hands over what belongs to the other: Update Docs marks a lesson that the next Reflect should move to `knowledge/`, and Reflect shows the entries that Update Docs, run in the same session, adds to `docs/`.
+
 Accumulated knowledge improves the quality of subsequent suggestions, accelerating improvement with each cycle.
 
 ---

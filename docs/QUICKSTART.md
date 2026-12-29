@@ -199,9 +199,33 @@ Wait, I'm using uv, not venv. Fix that.
 
 This "correction" is the kind of signal that Reflect captures as knowledge. The natural friction that arises during work — that becomes the raw material for knowledge.
 
-### 3-3: Reflect — Turn Friction into Knowledge
+### 3-3: Update Docs — Sync Project Documents and Registry
 
-After the work is done, reflect on what you learned.
+After the work is done, bring your project-side documentation up to date.
+
+```
+/kaizen-update-docs
+```
+
+Claude Code analyzes CLAUDE.md and docs/, and proposes updates (an excerpt of the output; [Tips](#tips) describes what else a proposal carries):
+
+```markdown
+## Documentation Update Proposal
+
+### Updates to docs/
+
+#### PROJECT_SUMMARY.md
+- Tech stack: Add uv as the dependency management tool
+- status: planning → developing
+
+Do you approve?
+```
+
+Once approved, PROJECT_SUMMARY.md is updated. The changes are also automatically synced to the project registry (`knowledge/projects/INDEX.md`). This means that when you run `/kaizen-suggest-next` from another project, the latest status of this project will be available.
+
+### 3-4: Reflect — Turn Friction into Knowledge
+
+Once the documents are up to date, reflect on what you learned.
 
 ```
 /kaizen-reflect-learning
@@ -230,30 +254,6 @@ Once approved, the insight is written to knowledge/. This insight **becomes imme
 
 The next time you initialize a Python project, Claude Code reads this insight from knowledge/ and will confirm the dependency management tool instead of guessing.
 
-### 3-4: Update Docs — Sync Project Documents and Registry
-
-Once knowledge/ has been updated, bring your project-side documentation up to date as well.
-
-```
-/kaizen-update-docs
-```
-
-Claude Code analyzes CLAUDE.md and docs/, and proposes updates (an excerpt of the output; [Tips](#tips) describes what else a proposal carries):
-
-```markdown
-## Documentation Update Proposal
-
-### Updates to docs/
-
-#### PROJECT_SUMMARY.md
-- Tech stack: Add uv as the dependency management tool
-- status: planning → developing
-
-Do you approve?
-```
-
-Once approved, PROJECT_SUMMARY.md is updated. The changes are also automatically synced to the project registry (`knowledge/projects/INDEX.md`). This means that when you run `/kaizen-suggest-next` from another project, the latest status of this project will be available.
-
 ---
 
 ## This Is the Kaizen Cycle
@@ -262,6 +262,8 @@ Once approved, PROJECT_SUMMARY.md is updated. The changes are also automatically
 2. **Execute**: Do the actual work (= your regular tasks)
 3. **Update Docs**: Sync project documents and registry
 4. **Reflect**: Turn friction into knowledge
+
+Update Docs and Reflect also work in the other order, because each hands over what belongs to the other: Update Docs marks a lesson that the next Reflect should move to `knowledge/`, and Reflect shows the entries that Update Docs, run in the same session, adds to `docs/`.
 
 With each cycle, knowledge/ grows, and repeated explanations, rework, and known pitfalls decrease over time.
 
@@ -274,7 +276,7 @@ With each cycle, knowledge/ grows, and repeated explanations, rework, and known 
 - **Removing a project from the registry**: Run `/kaizen-unregister-project <project-id>` to remove the registry entry. Symlinks and project files are not deleted — clean them up manually if needed
 - **Auditing knowledge quality**: Run `/kaizen-audit-knowledge` periodically. It runs two passes — one trims redundancy / SSOT violations / stale content inside `knowledge/`, the other scans every project's `docs/LEARNINGS.md` for lessons worth promoting to shared `knowledge/`. Both proposals require your approval before anything is modified. To review one oversized file alone, name it: `/kaizen-audit-knowledge meta/GETTING_STARTED.md`. A proposal you put off is handed to `/kaizen-update-docs` as an item for `docs/NEXT_STEPS.md`, so run that command after the audit. If the audit leaves a correction to a lesson of another project, run `/kaizen-update-docs` in that project: it finds the request in the audit log by its project id. If `knowledge/` is a git repository, file dates and "what changed since the last audit" come from its history, so commit `knowledge/` regularly; without git, the audit falls back to the `**Last updated**:` line at the end of each file. When you approve a split of a large file, or the audit log has grown past 100KB, the move is done by a script (`kaizen-split-section.py`, `kaizen-rotate-ledger.py`): it shows a dry run first and writes only after it has shown that the original can be restored. Old log entries go to `meta/archive/`. Both need python3; without it the audit gives the manual steps
 - **Marking promoted lessons**: When a lesson in `docs/LEARNINGS.md` has been moved into `knowledge/`, the next `/kaizen-update-docs` proposes to remove the entry, or to keep it with a trailing `- **Promoted**: → knowledge/<path>.md § <section>` bullet. You can also add the bullet by hand. The cross-project auditor reads this marker and skips the entry on later runs (otherwise the same lesson keeps re-surfacing as a candidate). The line stands for the whole entry: when an entry holds two or more lessons, add it only once all of them are in `knowledge/`, and write a later lesson as a new entry
-- **When Kaizen-CLI itself has a defect**: If a `kaizen-` skill, command, or script turns out to be wrong while you work in your own project, `/kaizen-reflect-learning` (and `/kaizen-update-docs`) offers to report it as a GitHub issue of kaizen-cli instead of filing it in your `docs/NEXT_STEPS.md`. It searches the existing issues first, shows you the full text, and sends nothing until you approve that report. Your project's name, paths, and commits are left out unless you say otherwise. This needs `gh`, signed in to GitHub; without it you get the text to post yourself
+- **When Kaizen-CLI itself has a defect**: If a `kaizen-` skill, command, or script turns out to be wrong while you work in your own project, `/kaizen-reflect-learning` (and `/kaizen-update-docs` and `/kaizen-audit-knowledge`) offers to report it as a GitHub issue of kaizen-cli instead of filing it in your `docs/NEXT_STEPS.md`. It searches the existing issues first, shows you the full text, and sends nothing until you approve that report. Your project's name, paths, and commits are left out unless you say otherwise. This needs `gh`, signed in to GitHub; without it you get the text to post yourself
 - **Lessons waiting to be promoted**: When `/kaizen-update-docs` finds a lesson that belongs in `knowledge/` and is not there yet, it adds a `- **Promotion candidate**: <why>` bullet to the entry. The next `/kaizen-reflect-learning` receives every such line, so the finding is not lost when reflect runs in a later session. To put a candidate off, append `(deferred until: <condition>)`; a candidate without a condition keeps the inventory open
 - **The evidence in a proposal**: A proposal from `/kaizen-update-docs` shows, among other things, the files it read in full and their lines, a table with the words searched, the section read and the verdict for each lesson, and the number of memory files it read. The counts are copied from the output of `kaizen-docs-inventory.sh`. For a lesson about to be added, a table compares the sections where the search of `knowledge/` had a hit with the ones that were read; `重複なし（未読 N 節）` means "no duplicate, with N sections unread", and those sections are named with the reason. What is read in full is `CLAUDE.md` and the files directly under `docs/`; a subdirectory is read only when the work touched it. When the files besides `PROJECT_SUMMARY.md`, `LEARNINGS.md`, and `NEXT_STEPS.md` are over 60KB together, a read-only subagent (`kaizen-docs-scanner`) reads them, and the evidence says how many of its findings were confirmed; a project that was set up before needs its links synced and a new session to have it. In a second run of the same session, the subagent is not started again when only `docs/` and `CLAUDE.md` have changed since; a file that the command reads itself is left unread only while its text is still in the conversation. Either is then named under "not read"; when the inventory was narrowed, the table also says how many of the changed knowledge files had their diff read. The row of an entry proposed for removal gives the number of lessons in it and how many of them were confirmed as promoted, stale, or internalized; an entry where the two differ is not removed as a whole. A file named under "not read", or a lesson without a row in the table, was not checked in that run — look there before you approve
 - **Numbers in `docs/NEXT_STEPS.md`**: Each item has a number (`N12`), so you can say "do N12" or "drop N12". `/kaizen-update-docs` gives the number when it adds an item. A number is never changed, and that of a deleted item is not used again, so gaps are normal; the next number is taken from the file and its git history (in a project that is not under git, from the file alone). For a file from before the numbers, the command proposes once to number all items, as a separate choice
