@@ -13,7 +13,7 @@ Registries let you maintain separate knowledge bases for different contexts — 
 The easiest way is to type a new name at the registry prompt during `/kaizen-init-project` (recommended):
 
 ```
-Available registries: default
+Available registries: default (en)
 Registry [default]: work    ← enter a name that doesn't exist yet
 ```
 
@@ -37,11 +37,11 @@ bash setup.sh   # templates will be expanded into the new registry
 When you run `/kaizen-init-project` in a project that is not initialized yet, you'll be asked which registry to use:
 
 ```
-Available registries: default, work
+Available registries: default (en), work (ja)
 Registry [default]: work
 ```
 
-The `knowledge/` symlink will point to the selected registry. All knowledge accumulated in this project via `/kaizen-reflect-learning` will go into that registry.
+The language next to each name is the one in which the project's documents are created (see [Template Language](#template-language)). The `knowledge/` symlink will point to the selected registry. All knowledge accumulated in this project via `/kaizen-reflect-learning` will go into that registry.
 
 ### Use Cases
 
@@ -57,7 +57,7 @@ The `knowledge/` symlink will point to the selected registry. All knowledge accu
 Each registry has a template language (`en` or `ja`) stored in `$REGISTRY_DIR/.lang`. This determines which language is used for generated files (CLAUDE.md, PROJECT_SUMMARY.md, LEARNINGS.md, knowledge templates).
 
 - Language is selected when creating a new registry (default: `en`)
-- Existing registries without `.lang` default to `en`
+- Existing registries without `.lang` default to `en`, and so does a value other than `en` and `ja`. When `.lang` cannot be read, `/kaizen-init-project` stops with the reason instead of assuming `en`
 - Language applies to newly generated files only — already-expanded templates are not overwritten
 
 **Changing the language later**:

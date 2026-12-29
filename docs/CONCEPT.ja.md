@@ -60,6 +60,7 @@ Kaizen-CLI はこの問題を、別のプロセスを追加するのではなく
 
 **プロジェクトごとに一度**。新しいプロジェクトでKaizen-CLIを使い始めるときに `/kaizen-init-project` を実行します。
 
+- プロジェクトに既にある文書（README、`CLAUDE.md`、`docs/` の企画書など）を読み、名前・目的・概要の案を示して確認する
 - `knowledge/` のsymlinkを作成（共有ナレッジベースへの接続）
 - `CLAUDE.md`・`docs/PROJECT_SUMMARY.md`・`docs/LEARNINGS.md` を生成
 - 配布物（スキル・コマンド・エージェント）へのリンクを `.claude/` に作成し、リンクを除外する行が `.gitignore` に足りなければ、追記を提案

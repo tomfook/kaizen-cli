@@ -117,11 +117,15 @@ Inside Claude Code:
 
 Answer a few questions:
 
-- **Registry**: `default` (press Enter to accept; type a different name to select another registry)
+- **Registry**: `default` (press Enter to accept; type a different name to select another registry). The language of each registry is shown next to its name, for example `default` (en): the project's documents are created in that language
 - **Project name**: My Python Project
 - **Project ID**: `my-python-project` (auto-suggested from the directory name; press Enter to accept)
 - **Project purpose**: A collection of Python scripts to automate daily tasks
 - **Summary (one line)**: A collection of Python utility scripts
+
+> **If the project already has documents** (a README, a `CLAUDE.md`, a plan in `docs/`), they are read first, and the name, purpose, and summary are proposed from them for you to confirm or correct. When `docs/PROJECT_SUMMARY.md` does not exist yet, its overview, tech stack, and keywords are proposed too if the documents state them; what they do not state is left blank rather than guessed.
+
+> **If you want the documents in the other language**, choose a registry of that language, or type a new name to create one. To change the language of an existing registry, edit its `.lang` file before you run the command: see [Template Language](./CUSTOMIZATION.md#template-language).
 
 > **If the project was registered before and `docs/PROJECT_SUMMARY.md` is gone**, the registry may still have its copy. When the `knowledge/` link is still there and the copy has the name of the directory, you are asked before these questions, and before anything is written, whether to restore the file from the copy (`docs/LEARNINGS.md` too, if it is missing) or to start new. Starting new replaces the copy. If the project was registered under another ID, the same choice comes after you enter the ID.
 
