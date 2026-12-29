@@ -60,6 +60,7 @@ The only required step is **Execute (= your everyday work)**. Suggest, Update Do
 
 **Once per project**. Execute `/kaizen-init-project` when you start using Kaizen-CLI in a new project.
 
+- Reads the documents the project already has (a README, a `CLAUDE.md`, a plan in `docs/`) and proposes the name, purpose, and summary from them for you to confirm
 - Creates a symlink to `knowledge/` (connecting to the shared knowledge base)
 - Generates `CLAUDE.md`, `docs/PROJECT_SUMMARY.md`, and `docs/LEARNINGS.md`
 - Links the distributed skills, commands, and agents into `.claude/`, and offers to add the missing `.gitignore` lines for the links

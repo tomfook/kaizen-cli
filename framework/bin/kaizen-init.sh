@@ -7,7 +7,11 @@
 #   verify                        — Validate environment and list registries
 #                                   Output includes knowledge_git=yes|no|unknown (git status of knowledge dir;
 #                                   unknown: a .git is there that cannot be read, see knowledge_git_reason=)
-#                                   and initialized=yes|no (is $PWD a project that is already set up)
+#                                   and initialized=yes|no (is $PWD a project that is already set up),
+#                                   and one `registry: <name> lang=<en|ja>` line per registry: the
+#                                   language in which the documents of a project are made there.
+#                                   A reason follows in parentheses when it is not what .lang says
+#                                   (lang=unknown: it cannot be read)
 #   list-registries               — List registry names (one per line)
 #   validate-registry-name <name> — Validate a registry name
 #   validate-project-id <id>      — Validate a project ID (rejects generic words)
@@ -73,6 +77,7 @@ do_verify() {
   local error=""
   local knowledge_dir=""
   local registries=""
+  local reg_output=""
   local template_dir="$KAIZEN_CLI_DIR/framework/templates"
 
   # 1. Validate KAIZEN_CLI_DIR (framework/ must exist)
@@ -99,7 +104,6 @@ do_verify() {
 
   # 3. List registries (subdirectories of KAIZEN_KNOWLEDGE_DIR)
   if [ "$status" = "ok" ]; then
-    local reg_output
     reg_output="$(do_list_registries "$knowledge_dir")"
     if [ -n "$reg_output" ]; then
       registries="$(printf '%s' "$reg_output" | tr '\n' ',')"
@@ -136,6 +140,10 @@ do_verify() {
     echo "kaizen_cli_dir=$KAIZEN_CLI_DIR"
     echo "knowledge_dir=$knowledge_dir"
     echo "registries=$registries"
+    local name
+    while IFS= read -r name; do
+      [ -z "$name" ] || echo "registry: $name lang=$(registry_lang "$knowledge_dir/$name")"
+    done <<<"$reg_output"
     echo "knowledge_git=${knowledge_git%% *}"
     [ "${knowledge_git%% *}" != "unknown" ] || echo "knowledge_git_reason=${knowledge_git#* }"
     echo "template_dir=$template_dir"
@@ -149,6 +157,25 @@ do_verify() {
     return 1
   fi
   return 0
+}
+
+# registry_lang <registry_dir> — the language of the templates that are used for
+# a project of this registry. The fallback to en is the one of setup.sh and
+# kaizen-registry.sh; the reason in parentheses says that it was taken.
+registry_lang() {
+  local lang
+  if shut "$1" "$1/.lang" >/dev/null; then
+    echo "unknown (.lang cannot be read: check the permissions)"
+  elif [ ! -f "$1/.lang" ]; then
+    echo "en (no .lang)"
+  else
+    lang="$(tr -d '[:space:]' < "$1/.lang")"
+    if is_valid_slug "$lang" && [ -d "$KAIZEN_CLI_DIR/framework/templates/$lang" ]; then
+      echo "$lang"
+    else
+      echo "en (no templates for the language in .lang: '$lang')"
+    fi
+  fi
 }
 
 # git_state <dir> — yes | no: is it in a git work tree? `unknown` and the reason

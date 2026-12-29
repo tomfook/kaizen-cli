@@ -612,6 +612,52 @@ test_out_of_sight() {
   teardown_test_env
 }
 
+# --- Test 27: the language of each registry ---
+
+test_verify_registry_lang() {
+  local test_name="verify: the language of each registry, and why it is not what .lang says"
+  setup_test_env "$test_name"
+  local ok=0 out k="$TEST_KNOWLEDGE_DIR"
+  mkdir -p "$k/a-en" "$k/b-ja" "$k/c-none" "$k/d-other" "$k/e-empty" "$k/f-crlf" "$k/g-path"
+  echo en > "$k/a-en/.lang"
+  echo ja > "$k/b-ja/.lang"
+  echo fr > "$k/d-other/.lang"
+  : > "$k/e-empty/.lang"
+  printf 'ja\r\n' > "$k/f-crlf/.lang"
+  echo ../templates/ja > "$k/g-path/.lang"
+  out=$(KAIZEN_KNOWLEDGE_DIR="$k" bash "$KAIZEN_INIT" verify) || ok=1
+  local got want
+  got="$(grep '^registry: ' <<<"$out" || true)"
+  want="registry: a-en lang=en
+registry: b-ja lang=ja
+registry: c-none lang=en (no .lang)
+registry: d-other lang=en (no templates for the language in .lang: 'fr')
+registry: e-empty lang=en (no templates for the language in .lang: '')
+registry: f-crlf lang=ja
+registry: g-path lang=en (no templates for the language in .lang: '../templates/ja')"
+  if [ "$got" != "$want" ]; then echo "  FAIL: unexpected lines:"; echo "$got"; ok=1; fi
+
+  # Not read is not `en`, and the other registries are still listed.
+  chmod 000 "$k/b-ja/.lang" "$k/a-en"
+  if [ -r "$k/b-ja/.lang" ]; then
+    echo "  (skipped: cannot create an unreadable file here, e.g. running as root)"
+  else
+    out=$(KAIZEN_KNOWLEDGE_DIR="$k" bash "$KAIZEN_INIT" verify) || ok=1
+    assert_output_contains "$out" "registry: a-en lang=unknown (.lang cannot be read" "a closed registry" || ok=1
+    assert_output_contains "$out" "registry: b-ja lang=unknown (.lang cannot be read" "a closed file" || ok=1
+    assert_output_contains "$out" "registry: f-crlf lang=ja" "the others" || ok=1
+  fi
+  chmod 755 "$k/a-en"; chmod 644 "$k/b-ja/.lang"
+
+  # No registry: no line.
+  mkdir -p "$TEST_HOME/none"
+  out=$(KAIZEN_KNOWLEDGE_DIR="$TEST_HOME/none" bash "$KAIZEN_INIT" verify) || ok=1
+  assert_output_contains "$out" "status=ok" || ok=1
+  assert_output_not_contains "$out" "registry: " "no registry, no line" || ok=1
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Run all tests ---
 
 echo "=== kaizen-init.sh tests ==="
@@ -643,5 +689,6 @@ test_verify_knowledge_git_no
 test_verify_knowledge_git_yes
 test_verify_initialized
 test_out_of_sight
+test_verify_registry_lang
 
 print_results
