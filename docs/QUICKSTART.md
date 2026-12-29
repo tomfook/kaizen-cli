@@ -20,8 +20,6 @@ git clone https://github.com/tomfook/kaizen-cli.git
 bash kaizen-cli/setup.sh
 ```
 
-> While the repository is private, `git clone` needs an account that has access to it.
-
 setup.sh does the following:
 
 1. Auto-detects `$KAIZEN_CLI_DIR`, and sets it together with `$KAIZEN_KNOWLEDGE_DIR` (step 2) in the startup file of your shell (`~/.zshrc` for zsh, `~/.bashrc` for bash, `~/.bash_profile` for bash on macOS when that file exists, `~/.profile` otherwise)

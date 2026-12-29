@@ -20,8 +20,6 @@ git clone https://github.com/tomfook/kaizen-cli.git
 bash kaizen-cli/setup.sh
 ```
 
-> リポジトリが非公開の間は、`git clone` に、アクセス権のあるアカウントが必要です。
-
 setup.sh が以下を行います:
 
 1. `$KAIZEN_CLI_DIR` を自動検出し、`$KAIZEN_KNOWLEDGE_DIR`（手順 2）とともに、シェルの設定ファイルに書く（zsh は `~/.zshrc`、bash は `~/.bashrc`、macOS の bash で `~/.bash_profile` があればそのファイル、ほかは `~/.profile`）
