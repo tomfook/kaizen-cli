@@ -278,6 +278,9 @@ test_one_file() {
   has_in "$split" "**範囲は、決定が効く期間と場所を書く**" || ok=1
   has_in "$split" "要約の行を足さずに、その行を置き換える" || ok=1
   has_in "$split" "番号を付けずに残す決定があれば、ファイルも残す" "a decision without a number is not deleted with the file" || ok=1
+  has_in "$split" "元のファイル自身の冒頭（「新しい決定は下に追記する」など）" "the file that stays must not ask for new decisions" || ok=1
+  has_in "$split" "**「比べた案」に「なし」と書くのは、元のファイルに、採らなかった案が無いと確かめたときだけである**" || ok=1
+  has_in "$split" "日付の次に \`- **決定**: \` の項目を足して、元の文を写す" || ok=1
   has_in "$split" "（言い換えない。足りない理由を補わない）" || ok=1
   has_in "$split" "**「上記」「前述」「このファイルの」を、原本に残さない**" || ok=1
   has_in "$split" "**移した決定は、同じ回に元のファイルから消す**" || ok=1
