@@ -246,6 +246,69 @@ test_rules() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 6: decisions that were collected in one file ---
+test_one_file() {
+  local test_name="decisions: a large docs/decisions.md is split into originals, one decision at a time, over several runs"
+  setup_test_env "$test_name"
+  local ok=0 out s split table skill="$SKILL_DIR/SKILL.md"
+  s="$(section)"
+  split="$(bash "$BIN/kaizen-extract-section.sh" "$CASES" 'docs/ の大きいファイルを分ける')"
+  table="$(bash "$BIN/kaizen-extract-section.sh" "$skill" '分冊と読む条件')"
+
+  # The way there: from the row of the script to both sections.
+  has_in "$table" "\`decisions_file:\` のファイルを分ける | \`.claude/skills/kaizen-update-docs/CASES.md § $CASE_SECTION\` |" || ok=1
+  assert_file_contains "$skill" "新しい決定をそこに書き足さない。\`doc_large:\` にも出た回は、「\`docs/\` の大きさ」で分ける。" || ok=1
+  has_in "$split" "| 決定を書きためたファイル（\`docs/decisions.md\` など、\`decisions_file:\` の行のファイル。" || ok=1
+  has_in "$split" "古い節を、番号の無いまま別のファイルへ移すだけにしない。" || ok=1
+  has_in "$split" "**決定を書きためたファイルを分ける**" || ok=1
+  has_in "$s" "決定を書きためたファイルが大きくなって分ける回" "the occasions of rule 7 include this one" || ok=1
+  has_in "$split" "これは、成果物別のファイルへ移すときだけの扱いである" "the other rule does not reach here" || ok=1
+  has_in "$s" "新しい決定から \`docs/decisions/\` に書くことを、提案で聞く" || ok=1
+
+  # One at a time, and nothing is lost or made up.
+  has_in "$split" "**1 件ずつ読んで、行き先を決める**。サイズを理由に、まとめて番号を付けない" || ok=1
+  has_in "$split" "| 理由と範囲が書かれていて、いまも成り立つ決定 | 番号を付けて、" || ok=1
+  has_in "$split" "無ければ、番号を付けず、元のファイルにそのまま残す |" || ok=1
+  has_in "$split" "| 経緯、実測、未確定の案、もう成り立たない決定 | 番号を付けず、逐語で、別のサブディレクトリ" || ok=1
+  # What the first real proposal got wrong (a file of 63 KB, 16 decisions).
+  has_in "$split" "**ファイルにある決定を、番号を付けないものも含めてすべて挙げ**" "a decision that is not listed is lost in the history" || ok=1
+  has_in "$split" "前に経緯を移したディレクトリ（\`docs/history/\` など）があれば、そこに置く。" || ok=1
+  has_in "$split" "| そのうち、保留にした案 |" "what is on hold stays in what every run reads" || ok=1
+  has_in "$split" "**あとの節が改めた決定は、いまの形で 1 件にする**" || ok=1
+  has_in "$split" "**範囲は、決定が効く期間と場所を書く**" || ok=1
+  has_in "$split" "要約の行を足さずに、その行を置き換える" || ok=1
+  has_in "$split" "番号を付けずに残す決定があれば、ファイルも残す" "a decision without a number is not deleted with the file" || ok=1
+  has_in "$split" "元のファイル自身の冒頭（「新しい決定は下に追記する」など）" "the file that stays must not ask for new decisions" || ok=1
+  has_in "$split" "**「比べた案」に「なし」と書くのは、元のファイルに、採らなかった案が無いと確かめたときだけである**" || ok=1
+  has_in "$split" "日付の次に \`- **決定**: \` の項目を足して、元の文を写す" || ok=1
+  has_in "$split" "（言い換えない。足りない理由を補わない）" || ok=1
+  has_in "$split" "**「上記」「前述」「このファイルの」を、原本に残さない**" || ok=1
+  has_in "$split" "**移した決定は、同じ回に元のファイルから消す**" || ok=1
+  has_in "$split" "**件数が多ければ、数回に分けてよい**" || ok=1
+  assert_file_contains "$KAIZEN_CLI_DIR/docs/DESIGN_PRINCIPLES.md" "Decisions already collected in one file (\`docs/decisions.md\`) move when that file grows large" || ok=1
+  assert_file_contains "$KAIZEN_CLI_DIR/docs/DESIGN_PRINCIPLES.ja.md" "既に 1 ファイル（\`docs/decisions.md\`）に書きためた決定は" || ok=1
+
+  # The state between two runs: one decision has moved, one is still in the
+  # file, and the history is in a directory of its own.
+  make_project
+  printf '# Decisions\n\n## 週次で集計する\n\nのこりもの\n' > "$P/docs/decisions.md"
+  original 2 "日次で集計しない" > "$P/docs/decisions/D2.md"
+  mkdir "$P/docs/decision-notes"
+  printf '# Notes\n\n## 実測\n\nはかったもの\n' > "$P/docs/decision-notes/history.md"
+  out="$(inventory)"
+  has_in "$out" "decisions=2 original(s), 1 in the summary; next D3 " || ok=1
+  has_in "$out" "decisions_file: docs/decisions.md " || ok=1
+  hasnt_in "$out" "decisions_other=" "the history is not among the originals" || ok=1
+  # Every part is still found by the search for an earlier decision.
+  has_in "$(search 'のこりもの')" "docs/decisions.md § 週次で集計する" || ok=1
+  has_in "$(search 'はかったもの')" "docs/decision-notes/history.md § 実測" || ok=1
+  rm "$P/docs/decisions.md"
+  hasnt_in "$(inventory)" "decisions_file:" || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Run ---
 echo "=== decision record tests ==="
 echo ""
@@ -254,5 +317,6 @@ test_search
 test_references
 test_same_number
 test_rules
+test_one_file
 
 print_results

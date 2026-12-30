@@ -45,7 +45,7 @@ description: >-
 | 同じ日の「棚卸しの記録」の行が、もうある | `.claude/skills/kaizen-update-docs/CASES.md § 同じ日にもう一度棚卸しをした` |
 | ヒットがあった（Step 2 の「監査からの訂正依頼」の検索） | `.claude/skills/kaizen-update-docs/CASES.md § 監査からの訂正依頼がある` |
 | 決めたことを記録する候補が出た（「〜する」「〜しない」「〜を採る」） | `.claude/skills/kaizen-update-docs/CASES.md § 判断の仕分け` |
-| 前例にしてよい判断（Step 2 の「判断の仕分け」）を書く・改める。`docs/PROJECT_SUMMARY.md § Design Decisions` の行を足す・直す・削る。`decision_no_original:` か `decision_replaced:` の行がある | `.claude/skills/kaizen-update-docs/CASES.md § 決定の原本と要約` |
+| 前例にしてよい判断（Step 2 の「判断の仕分け」）を書く・改める。`docs/PROJECT_SUMMARY.md § Design Decisions` の行を足す・直す・削る。`decision_no_original:` か `decision_replaced:` の行がある。`decisions_file:` のファイルを分ける | `.claude/skills/kaizen-update-docs/CASES.md § 決定の原本と要約` |
 | `CLAUDE.md` の記述を `docs/` に切り出す | `.claude/skills/kaizen-update-docs/CASES.md § 切り出し時の記載形式` |
 | `docs/PROJECT_SUMMARY.md` の `status` を `completed` に変える | `.claude/skills/kaizen-update-docs/CASES.md § プロジェクト完了時チェックリスト` |
 | `docs/PROJECT_SUMMARY.md` を新しく作る。`updated` 以外の frontmatter か、節の見出しを変える | `.claude/skills/kaizen-update-docs/CASES.md § PROJECT_SUMMARY.md フォーマット維持ルール` |
@@ -84,7 +84,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-docs-inventory.sh" --memory "<この�
 | `next_steps=` / `next_steps_fold:` | Step 2 の「NEXT_STEPS の棚卸し」。`next_steps_fold:` は、畳んでいない観測が 5 件以上ある項目（行番号、件数、件名）。`no-file` はファイルが無い。`not-counted` は 0 件ではない（読めていない） |
 | `next_steps_ids=` / `next_steps_no_id:` / `next_steps_twice:` | Step 2 の「項目の番号」。新しい項目の番号は、`next` から採る。`next_steps_no_id:` は番号の無い項目、`next_steps_twice:` は 2 つ以上の項目に付いている番号 |
 | `next_steps_long:` | Step 2 の「`docs/` の大きさ」。`docs/NEXT_STEPS.md` が目安を超えた回にだけ出る、1,000 バイト以上の項目（行の範囲、バイト、件名） |
-| `decisions=` / `decisions_other=` / `decision_no_original:` / `decision_replaced:` | Step 2 の「判断の仕分け」。新しい決定の番号は、`next` から採る。`decision_no_original:` は、書かれているのに原本の無い番号、`decision_replaced:` は、置き換え済みなのに要約に残っている決定。`not-counted` と `summary not read` は 0 件ではない |
+| `decisions=` / `decisions_other=` / `decisions_file:` / `decision_no_original:` / `decision_replaced:` | Step 2 の「判断の仕分け」。新しい決定の番号は、`next` から採る。`decision_no_original:` は、書かれているのに原本の無い番号、`decision_replaced:` は、置き換え済みなのに要約に残っている決定。`decisions_file:` は、名前から見て、決定を 1 ファイルに書きためている `docs/` 直下のファイル（中身は見ていない）。新しい決定をそこに書き足さない。`doc_large:` にも出た回は、「`docs/` の大きさ」で分ける。`not-counted` と `summary not read` は 0 件ではない |
 | `memory=` / `memory:` / `memory_unindexed:` / `memory_missing:` / `memory_refs=` | Step 2 の「auto memoryの棚卸し」 |
 | `[kaizen-learnings-inventory]` のブロック | Step 2 の「教訓の棚卸し」 |
 
