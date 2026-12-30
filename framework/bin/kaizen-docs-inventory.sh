@@ -59,6 +59,11 @@
 #                             and the files disagree. A file says that it was
 #                             replaced in a line that starts with 「D15 で置き換え」
 #                             or "Replaced by D15".
+#                             And a file directly under docs/ that, by its name,
+#                             keeps the decisions together (docs/decisions.md):
+#                             its size alone does not say that the decisions in
+#                             it have no originals. The name is all that is
+#                             looked at; what is in it is for the reader.
 #   - docs/LEARNINGS.md       left to kaizen-learnings-inventory.sh, whose block
 #                             follows this one unchanged
 #   Not here: the search of knowledge/ (kaizen-search-knowledge.sh) and the
@@ -89,6 +94,7 @@
 #   decisions=<n> original(s), summary not read; next D<x> (<what was looked at>)
 #   decisions=not-counted (<why>)
 #   decisions_other=<n> file(s) directly under docs/decisions/ that are not D<number>.md
+#   decisions_file: docs/<file>.md <b> byte(s) (by its name: decisions kept in one file)
 #   decision_no_original: D<x> <file> L<line>     named there, and there is no such file
 #   decision_replaced: D<x> docs/PROJECT_SUMMARY.md L<line> (replaced by D<y>)
 #   memory=<n> file(s) | not-given | no-dir (<path>) | not-counted (<why>)
@@ -284,6 +290,18 @@ fi
 
 NEXT_STEPS="docs/NEXT_STEPS.md"
 LONG_FROM=0       # ITEM_LONG when docs/NEXT_STEPS.md is over the mark
+DEC_FILES=""      # the decisions_file: rows, printed with the decisions
+
+# keeps_decisions <path> — is this the name of a file that collects decisions?
+# Whole names only: decision-making.md is a guide, not a record.
+keeps_decisions() {
+    case "$(printf '%s' "${1##*/}" | tr 'A-Z' 'a-z' | tr '_' '-')" in
+        decision.md|decisions.md|decision-log.md|decisions-log.md) return 0 ;;
+        decision-record.md|decision-records.md|design-decisions.md|adr.md|adrs.md) return 0 ;;
+        決定.md|決定記録.md|決定事項.md|意思決定.md|意思決定記録.md|設計判断.md) return 0 ;;
+    esac
+    return 1
+}
 if [ ! -d "docs" ]; then
     echo "docs=absent"
 elif ! can_list "docs"; then
@@ -319,6 +337,8 @@ else
                     elif [ "$b" -gt "$DOC_CONSIDER_BYTES" ]; then
                         DOC_LARGE="${DOC_LARGE}doc_large: consider $f $b byte(s) (over $DOC_CONSIDER_BYTES, $((DOC_MUST_BYTES - b)) byte(s) left before $DOC_MUST_BYTES)"$'\n'
                     fi
+                    keeps_decisions "$f" \
+                        && DEC_FILES="${DEC_FILES}decisions_file: $f $b byte(s) (by its name: decisions kept in one file)"$'\n'
                     [ "$f" = "$NEXT_STEPS" ] && [ "$b" -gt "$DOC_CONSIDER_BYTES" ] && LONG_FROM="$ITEM_LONG"
                 else
                     echo "unread: $f"
@@ -633,6 +653,7 @@ else
     [ "$DEC_OTHER" -gt 0 ] && echo "decisions_other=$DEC_OTHER file(s) directly under $DECISIONS/ that are not D<number>.md"
     printf '%s' "$DEC_LIST"
 fi
+printf '%s' "$DEC_FILES"
 
 # --- The auto memory directory --------------------------------------------------
 

@@ -863,6 +863,23 @@ test_decisions() {
   has "decisions=4 original(s), 0 in the summary; next D11 " || ok=1
   has "decisions_other=3 file(s) directly under docs/decisions/ that are not D<number>.md" || ok=1
 
+  # Decisions that are kept in one file: known by the whole name, and said
+  # without a judgment, whatever is in docs/decisions/.
+  hasnt "decisions_file:" "docs/decisions/ is not such a file" || ok=1
+  printf 'x\n' > "$p/docs/decision-making.md"
+  printf 'x\n' > "$d/decisions.md"
+  run_doc --project "$p"
+  hasnt "decisions_file:" "a guide, or a file in a subdirectory, is not one" || ok=1
+  rm "$d/decisions.md" "$p/docs/decision-making.md"
+  for lang in decisions.md DECISION_LOG.md 決定記録.md; do
+    printf 'abc\n' > "$p/docs/$lang"
+    run_doc --project "$p"
+    rc_is 0 "a file to look at is not a finding by itself" || ok=1
+    has "decisions_file: docs/$lang 4 byte(s) (by its name: decisions kept in one file)" || ok=1
+    has "decisions=4 original(s), 0 in the summary; next D11 " "it is not counted as an original" || ok=1
+    rm "$p/docs/$lang"
+  done
+
   # A number that is taken on a branch which is not merged yet.
   rm "$d/README.md" "$d/0001-use-x.md" "$d/D9-title.md" "$d/D10.md"
   git -C "$p" init -q
@@ -1035,6 +1052,7 @@ EOF
   mkdir -p "$p/docs/decisions"
   printf '# D1. a\n\n> **D2 で置き換え**（2026-12-01）\n' > "$p/docs/decisions/D1.md"
   echo x > "$p/docs/decisions/README.md"
+  echo x > "$p/docs/decisions.md"
   echo '- **D1. a** — x' >> "$p/docs/PROJECT_SUMMARY.md"
 
   run_doc --project "$p" --memory "$m"
@@ -1049,7 +1067,7 @@ EOF
              "memory=not-given" "memory=no-dir" "next_steps=" "next_steps_fold:" \
              "next_steps_ids=" "next_steps_no_id:" "next_steps_twice:" \
              "doc_large:" "docs_scan=" "next_steps_long:" \
-             "decisions=" "decisions_other=" "decision_no_original:" "decision_replaced:" \
+             "decisions=" "decisions_other=" "decisions_file:" "decision_no_original:" "decision_replaced:" \
              "entries=" "bloat=" "new_entries=" "new_entry:" "scope=" "record=" "status="; do
     assert_output_contains "$all" "$key" "the scripts should print a line with '$key'" || ok=1
     assert_file_contains "$UPDATE_DOCS" "\`$key" "update-docs should name the line '$key' in backticks" || ok=1
