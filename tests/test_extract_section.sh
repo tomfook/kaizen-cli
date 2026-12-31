@@ -301,6 +301,9 @@ test_fixed_string_match() {
   expect_out "closed heading (## X ##)" $'cl-1\n' 0 "$DOC" "Closed" || ok=1
   expect_err "prefix does not match; candidates are listed" 1 "Alpha beta" "$DOC" "Alpha b" || ok=1
   expect_err "passing '## Alpha' does not match (title only)" 1 "heading not found" "$DOC" "## Alpha" || ok=1
+  expect_err "and the hint names the cause and the title to pass" 1 "Hint: pass the title without the leading #: Alpha" "$DOC" "## Alpha" || ok=1
+  run_es "$DOC" "zzz-not-exist"
+  if grep -qF "without the leading #" "$ES_ERR"; then echo "  FAIL: the hint is only for a title with a leading #"; ok=1; fi
 
   record_result "$test_name" "$ok"
   teardown_test_env
