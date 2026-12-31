@@ -592,6 +592,42 @@ test_unpushed_commits() {
   teardown_test_env
 }
 
+# --- Test 12b: the search before a push, as it is distributed ---
+
+test_push_secret_search() {
+  local test_name="push: the search before a push has the words of the project commit, finds them in every unpushed commit, and reads no removed line"
+  setup_repo "$test_name"
+  local ok=0 branch cmd out f="$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-editing-knowledge/FILE_OPERATIONS.md"
+  branch="$(git -C "$KN" symbolic-ref --short HEAD)"
+
+  cmd="$(grep -F "git -C knowledge log -p -U0 --no-color '@{u}..HEAD' | grep -iE " \
+    "$f" || true)"
+  assert_output_contains "${cmd:-none}" "($(sed -n "s/^SECRET_WORDS='\(.*\)'$/\1/p" "$KAIZEN_CLI_DIR/framework/bin/kaizen-project-commit.sh"))" || ok=1
+
+  # In a shell of Claude Code, grep can be ugrep, which refuses this pattern with
+  # a counted context around it: an error that looks like no hit.
+  assert_output_not_contains "$cmd" '.{0,' || ok=1
+  assert_file_contains "$f" "エラーが出た回は、検索されていない（0 件と読まない）" || ok=1
+
+  echo "old_token = pushed-before" >> "$REG/aws/S3.md"
+  git -C "$KN" commit -q -m "before" -- default/aws/S3.md
+  git init -q --bare "$TEST_HOME/remote.git"
+  git -C "$KN" remote add origin "$TEST_HOME/remote.git"
+  git -C "$KN" push -q -u origin "$branch" 2>/dev/null
+  # Added in one commit and removed in the next: it still goes out.
+  echo "PASSWORD=hunter2" >> "$REG/aws/OTHER.md"
+  git -C "$KN" commit -q -m "add" -- default/aws/OTHER.md
+  grep -v PASSWORD "$REG/aws/OTHER.md" > "$TEST_HOME/other"; cat "$TEST_HOME/other" > "$REG/aws/OTHER.md"
+  grep -v old_token "$REG/aws/S3.md" > "$TEST_HOME/s3"; cat "$TEST_HOME/s3" > "$REG/aws/S3.md"
+  git -C "$KN" commit -q -m "remove" -- default/aws/OTHER.md default/aws/S3.md
+
+  out="$(cd "$P" && bash -c "$cmd" 2>&1)" || ok=1
+  assert_eq "$out" "+PASSWORD=hunter2" "only the added line, although the last commit no longer has it" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Test 13: the number in a report is the one the script counted ---
 
 test_unpushed_is_reported() {
@@ -605,6 +641,11 @@ test_unpushed_is_reported() {
   assert_file_contains "$f" "最後に fetch か push をした時点との比較である" || ok=1
   assert_file_contains "$f" "\`not counted (…)\` は 0 件ではない。" || ok=1
   assert_file_contains "$f" "git -C knowledge log --oneline '@{u}..HEAD'" || ok=1
+  # A push that was asked for: what goes out, where to, and the search for secrets.
+  assert_file_contains "$f" "push を頼まれたら、下の「push を頼まれたら」を行う" || ok=1
+  assert_file_contains "$f" "\`PRIVATE\` でない、または確かめられないなら、push せずに、そのことを伝えて確認する" || ok=1
+  assert_file_contains "$f" "本物があれば、push せずにユーザーに伝える" || ok=1
+  assert_file_contains "$fw/skills/kaizen-editing-knowledge/SKILL.md" "knowledge/ を手動でコミットする・push する。" || ok=1
   for f in skills/kaizen-reflect-learning/SKILL.md skills/kaizen-update-docs/SKILL.md commands/kaizen-audit-knowledge.md; do
     assert_file_matches "$fw/$f" '`unpushed=` の値（.*未 push のコミット。ほかのセッションのものも入る）は、報告に写す' || ok=1
     assert_file_contains "$fw/$f" '`not counted` は 0 件ではない' || ok=1
@@ -637,6 +678,7 @@ test_gate_blocks
 test_gate_scope
 test_gate_without_python
 test_unpushed_commits
+test_push_secret_search
 test_unpushed_is_reported
 
 print_results

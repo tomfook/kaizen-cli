@@ -21,7 +21,7 @@ knowledge/ディレクトリやskills/編集時のチェックリスト。
 | 分冊 | 読む条件（成立したら、作業の前に Read する） |
 |---|---|
 | [DELETION_MOVE.md](DELETION_MOVE.md) | ファイル・節を削除／移動／改名する。節を集約・圧縮・分割・再分類する。監査ログの古いエントリを切り出す |
-| [FILE_OPERATIONS.md](FILE_OPERATIONS.md) | knowledge/ を手動でコミットする。`git rm` / `git mv` を使う。Edit が拒否された。長い文・表・見出しを Edit で書き換える。スクリプトや Bash でファイルを書き換える。バックアップを取る |
+| [FILE_OPERATIONS.md](FILE_OPERATIONS.md) | knowledge/ を手動でコミットする・push する。`git rm` / `git mv` を使う。Edit が拒否された。長い文・表・見出しを Edit で書き換える。スクリプトや Bash でファイルを書き換える。バックアップを取る |
 | [SKILL_DEVELOPMENT.md](SKILL_DEVELOPMENT.md) | スキルを新しく作る・分冊に分ける。分冊構成のスキルへ追記する。サブエージェントへ委譲する構成にする |
 | [RATIONALE.md](RATIONALE.md) | チェックの理由・実例を確かめたい（チェックの作業中は読まなくてよい） |
 
@@ -83,7 +83,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" <file> '<見出�
 サブエージェント（Explore等）や Bash 出力を後段の判断材料（記録・コミット・昇格・分類）に使う場合:
 
 - [ ] 要約だけでなく**本文を自分で Read** してから使ったか？（要約のみだと報告書に明記された情報を見落とす）
-- [ ] サブエージェントの**否定的事実報告**（「knowledge/ に記載が無い」等）を根拠に記録・コミット・昇格する前に、自分で検索・Read して**実体確認**したか？ `knowledge/` の検索は `bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" <kw>...` で行う（素の再帰 grep は symlink を黙って取りこぼす。0 件の読み方: `.claude/skills/kaizen-reflect-learning/CRITERIA.md § knowledge/ の検索方法`） → なぜ: RATIONALE.md §4
+- [ ] サブエージェントの**否定的事実報告**（「knowledge/ に記載が無い」等）を根拠に記録・コミット・昇格する前に、自分で検索・Read して**実体確認**したか？ `knowledge/` の検索は `bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" -- <kw>...` で行う（素の再帰 grep は symlink を黙って取りこぼす。0 件の読み方: `.claude/skills/kaizen-reflect-learning/CRITERIA.md § knowledge/ の検索方法`） → なぜ: RATIONALE.md §4
 
 ---
 

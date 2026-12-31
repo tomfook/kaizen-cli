@@ -84,7 +84,7 @@ kaizen-reflect-learning の判定基準 CRITERIA.md を読み、「何を残す�
 通過した知見について、`.claude/skills/kaizen-reflect-learning/CRITERIA.md § ファイル反映のルール` に従い反映先を決める:
 
 1. 既存のknowledge/ファイルへの追記を優先。新規ファイル作成は最後の手段
-2. 既存記述の有無は `bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" <識別語>...` で確認する（knowledge/ の実体と配布物の skills / commands / agents を 1 回で走査し、ヒット行の所在節と未コミット変更も返す）。識別語は、装飾記号をまたがない最短の語を 2〜3 個。**0 件は不在を意味しない** — 出力の読み方と、0 件になる原因の一覧は `.claude/skills/kaizen-reflect-learning/CRITERIA.md § knowledge/ の検索方法`。ヒットしたファイルは Read ツールで該当節を読む（Glob は不可）
+2. 既存記述の有無は `bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" -- <識別語>...` で確認する（knowledge/ の実体と配布物の skills / commands / agents を 1 回で走査し、ヒット行の所在節と未コミット変更も返す）。識別語は、装飾記号をまたがない最短の語を 2〜3 個。**0 件は不在を意味しない** — 出力の読み方と、0 件になる原因の一覧は `.claude/skills/kaizen-reflect-learning/CRITERIA.md § knowledge/ の検索方法`。ヒットしたファイルは Read ツールで該当節を読む（Glob は不可）
 3. 候補ファイルを読み、追記すべきセクションを特定
 4. **既存ドキュメントに記載済みの場合**: ペイロードで失敗・非効率が起きた知見が、既に別のファイルに記載されているとき、「記載済みだから不要」で終えない。記載があったのに届かなかった、ということなので、より目に付く場所への追加・作業の地点から既存記載への参照・既存記載の改善を提案する（同じ内容を書き足す提案にしない）
 5. **追記先の節を通読する**: 新しく勧める書き方・手順が、同じ節の別の規約と両立するかを確かめる（重複の確認とは別の問い。`.claude/skills/kaizen-reflect-learning/CRITERIA.md § ファイル反映のルール` の 5）。衝突するなら、衝突しない形に直した案を出す

@@ -587,7 +587,7 @@ test_links_met_on_the_way() {
   assert_output_contains "$SK_OUT" "  ./CLAUDE.md" || ok=1
   assert_output_contains "$SK_OUT" "  ./docs/REF.md" || ok=1
   assert_file_contains "$FW/skills/kaizen-editing-knowledge/DELETION_MOVE.md" \
-    "kaizen-search-knowledge.sh\" --also . '<語>'" || ok=1
+    "kaizen-search-knowledge.sh\" --also . -- '<語>'" || ok=1
 
   # A link inside knowledge/ is where the script stops too, and it does not say
   # so in its output: the criteria have to.
@@ -856,6 +856,20 @@ test_call_sites() {
   if ! bash "$BIN/kaizen-extract-section.sh" "$FW/skills/kaizen-reflect-learning/CRITERIA.md" \
        'knowledge/ の検索方法' > /dev/null 2>&1; then
     echo "  FAIL: CRITERIA.md has no section 'knowledge/ の検索方法' (the callers refer to it)"
+    ok=1
+  fi
+
+  # Every form with a word to fill in has `--` before it: a word that starts
+  # with `-` was read as an option again and again, and nothing was searched.
+  local forms
+  forms="$(grep -rnE 'kaizen-search-knowledge\.sh" .*<(keyword|kw|語|識別語|キーワード)>' "$FW" || true)"
+  if [ "$(grep -c . <<<"$forms")" -lt 10 ]; then
+    echo "  FAIL: expected at least 10 forms with a word to fill in, got:"; printf '%s\n' "$forms" | sed 's/^/    | /'
+    ok=1
+  fi
+  forms="$(grep -vE "kaizen-search-knowledge\.sh\" [^\`]*-- '?<" <<<"$forms" || true)"
+  if [ -n "$forms" ]; then
+    echo "  FAIL: a form without -- before the word:"; printf '%s\n' "$forms" | cut -c1-200 | sed 's/^/    | /'
     ok=1
   fi
 

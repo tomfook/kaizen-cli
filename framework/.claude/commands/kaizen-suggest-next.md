@@ -133,7 +133,7 @@ gh issue list --state open --limit 100
 1. 提案候補のトピックからキーワード抽出（例:「INDEX の逆引き登録」→ `["INDEX", "逆引き"]`）
 2. 関連スキル / knowledge / 既決事項を検索:
    ```bash
-   bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --also docs --also .claude/skills <keyword> [<keyword>...]
+   bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --also docs --also .claude/skills -- <keyword> [<keyword>...]
    ```
    - 1 回で、`knowledge/` の実体（`projects/` を除く）、配布物の skills / commands / agents、プロジェクトの `docs/`、プロジェクト独自のスキル（`.claude/skills/` 配下のうち、リンクではない実ファイル）を走査する。自分で `grep -r` を組まない（`knowledge/` は symlink で、エラーなしに 0 件を返すことがある）
    - **0 件は「既存規約なし」を意味しない**。表記を変えた語でも試す（0 件になる原因の一覧: `.claude/skills/kaizen-reflect-learning/CRITERIA.md § knowledge/ の検索方法`）

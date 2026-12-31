@@ -134,7 +134,7 @@ ls "$(readlink -f knowledge/projects/learnings)"/*.md 2>/dev/null
 
 | 主張 | 照合のしかた |
 |---|---|
-| **否定的な報告**（「〜にはもう記述が無い」「該当するファイルは無い」） | 指された場所を Read する。`knowledge/` 全体に無いという主張は `bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" <語>...` で引く（0 件の読み方: `.claude/skills/kaizen-reflect-learning/CRITERIA.md § knowledge/ の検索方法`） |
+| **否定的な報告**（「〜にはもう記述が無い」「該当するファイルは無い」） | 指された場所を Read する。`knowledge/` 全体に無いという主張は `bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" -- <語>...` で引く（0 件の読み方: `.claude/skills/kaizen-reflect-learning/CRITERIA.md § knowledge/ の検索方法`） |
 | **矛盾の構図**（「A と B で値が違う」） | 両方の箇所を読む。指摘先に既に注記があれば、矛盾ではなく、注記済みの差である |
 | **重複を集約する向き**（どちらが本文でどちらがポインタか） | 両方を読み、どちらが詳しいか・どちらが参照されているかを確かめる。向きを逆にすると、本文の側が消える |
 | **件数・サイズ** | 機械チェックのファイル（Step 1.5）の値と突き合わせる。auditor が数え直した値を採らない |

@@ -267,7 +267,7 @@ INDEX は、1 行を探すために全体が読まれる。行は節の数だけ
 
 knowledge/ へ昇格後の知見が誤りと判明した場合、以下の手順で訂正する（放置すると他プロジェクトで誤情報として参照される）。
 
-1. **影響範囲の特定**: `bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" <識別語>...` で、誤った記述と、それを引用した記述を列挙する（knowledge/ の実体と配布物を走査する。プロジェクトの `docs/` も見るなら `--also docs`）
+1. **影響範囲の特定**: `bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" -- <識別語>...` で、誤った記述と、それを引用した記述を列挙する（knowledge/ の実体と配布物を走査する。プロジェクトの `docs/` も見るなら `--also docs`）
    - **識別語は、装飾記号と助詞をまたがない最短の語に切る**。本文ではインラインコードや強調が語の途中に入るので、語句で探すと、誤った主張を引用した別のファイルが 0 件のまま残る（0 件になる原因の一覧: `.claude/skills/kaizen-reflect-learning/CRITERIA.md § knowledge/ の検索方法`）
    - **誤りの原因が値の出自（部分的な期間、別の条件で測った値）なら、値の語ではなく出自で洗う**: `git -C knowledge log -S "<値>" --oneline` で反映したコミットを特定し、`git -C knowledge show <commit>` で、同じ出自から入ったほかの値を列挙する
    - **数値を訂正したら、その数値が支えていた見出し・症状・対策の主張も、同じ回に見直す**（数値だけを直すと、それを根拠にした見出しが残る）

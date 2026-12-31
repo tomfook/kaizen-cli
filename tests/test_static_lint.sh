@@ -612,6 +612,7 @@ In the project itself: `grep -rn '<old name>' .`
 bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-tool.sh" --recursive knowledge
 git diff --cached | grep -iE '^\+.*token' | sort -r
 find knowledge/ -name '*.md' | sort
+git -C knowledge log -p | grep '^+' | grep -oiE 'token'
 git grep -n -F -e '<old>'
 ```
 EOF

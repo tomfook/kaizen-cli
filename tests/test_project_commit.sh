@@ -358,6 +358,21 @@ test_long_diff() {
   has "status=committed" || ok=1
   assert_file_not_exists "$file" || ok=1
 
+  # The search the skill gives for skipping a generated file: one line for each
+  # file, also in the diff by character, and none for a line that looks like one.
+  assert_file_contains "$KAIZEN_CLI_DIR/framework/.claude/skills/kaizen-committing-project/COMMIT_CASES.md" \
+    "   grep -n '^diff --git ' <diff_file の値>" || ok=1
+  head -c 30000 /dev/zero | tr '\0' x > "$R/bundle.min.js"
+  printf 'diff --git a/fake b/fake\n' > "$R/notes.md"
+  for i in "" --chars; do
+    stage "$R" $i -- bundle.min.js notes.md
+    file="$(sed -n 's/^diff_file=//p' <<<"$OUT")"
+    same "$(grep '^diff --git ' "$file" | tr '\n' ';')" \
+      "diff --git a/bundle.min.js b/bundle.min.js;diff --git a/notes.md b/notes.md;" || ok=1
+  done
+  run_pc "$R" commit --staged "$ID" -F "$TEST_HOME/msg.txt"
+  has "status=committed" || ok=1
+
   # What was never committed goes away after a week, and not before.
   printf 'two\n' >> "$R/a.txt"
   stage "$R" -- a.txt

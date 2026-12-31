@@ -46,7 +46,7 @@ Step 4 の `kaizen-ref-grep.py` の出力を読むときの規則。スクリプ
 - **実行できない回は、語で探す**: git の管理外（`status=skipped`）と、`python3` が無い環境では、`kaizen-ref-grep.py` は何も判定しない。その回は、今回の編集で消えた・書き換わった名前（改名した見出しの旧名、動かした・消したファイルの名前、訂正した語）を自分で挙げ、プロジェクトルートで次を実行する（スクリプトは、変更から名前を拾えていない。ここでも `grep` をその場で組まない）:
 
   ```bash
-  bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --also . --also "<このセッションの memory ディレクトリ>" <語> [<語>...]
+  bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --also . --also "<このセッションの memory ディレクトリ>" -- <語> [<語>...]
   ```
 
   - 2 つ目の `--also` は Step 1 の `--memory` と同じパス（memory の本文に残った語も、同じ検索で出る。memory の仕組みが無いセッションでは、その `--also` ごと省く）
