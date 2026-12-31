@@ -458,7 +458,15 @@ test_index_rows() {
   assert_output_contains "$sect" "が同じ行が既にあれば、行を足さない" || ok=1
   assert_output_contains "$sect" "**1 列目は 1 文にする**" || ok=1
   assert_output_contains "$sect" "に案内行を置く" || ok=1
-  assert_output_contains "$sect" "Step 9 のコミットには、2 つの INDEX を両方渡す" || ok=1
+  assert_output_contains "$sect" "には、2 つの INDEX を両方渡す" || ok=1
+
+  assert_output_contains "$sect" "Other Directories / ほかのディレクトリ" "the place of the pointer row is named" || ok=1
+  assert_output_contains "$sect" "どの INDEX にも載っていなかった既存の節は、行を作らず" || ok=1
+  assert_output_contains "$sect" "話題の語を 1 つ足す" "an existing pointer row is looked at as well" || ok=1
+
+  # The audit adds sections too, and points here instead of repeating the rules.
+  assert_file_contains "$DIST/commands/kaizen-audit-knowledge.md" \
+    ".claude/skills/kaizen-reflect-learning/SKILL.md § 逆引きの登録" || ok=1
 
   # The template carries the same rules in both languages, and no line limit.
   for lang in en ja; do
