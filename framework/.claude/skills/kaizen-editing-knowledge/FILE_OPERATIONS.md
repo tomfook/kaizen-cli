@@ -112,9 +112,23 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-knowledge-commit.sh" \
 - `other:` の行は、今回のコミットに含めなかった他の未コミット変更（他セッションが作業中のファイルを含む）。**触らない**。あることだけをユーザーに伝える
 - `unpushed=` と `unpushed:` の行は、追跡先より先にあるコミットの件数と一覧（`committed` の回だけ出る）。ほかのセッションのコミットも入る — push すれば、その全部が出ていく
   - **未 push の件数を報告に書くときは、この値を写す**（自分が作ったコミットの数を書かない）
-  - スクリプトは fetch も push もしない。最後に fetch か push をした時点との比較である。push を頼まれたら、その時点で `git -C knowledge log --oneline '@{u}..HEAD'` を読み直す
+  - スクリプトは fetch も push もしない。最後に fetch か push をした時点との比較である。push を頼まれたら、下の「push を頼まれたら」を行う
   - `not counted (…)` は 0 件ではない。追跡先が無い（`no upstream`）、追跡先が消えている、ブランチの上にいない、のどれかで、比べていない
 - `gate=` は参照ゲートの結果。`passed` 以外（`skipped (python3 not found)`・`incomplete`・`not run` など）は、検査が走らなかったか完了しなかったことを表す。報告にそのまま書く
+
+**push を頼まれたら**: 未 push のコミットは、ほかのセッションのものも、全部が出ていく。push の前に、次の 3 つを、すべて見る（頼まれていない push はしない）。
+
+```bash
+git -C knowledge log --oneline '@{u}..HEAD'
+git -C knowledge remote -v
+git -C knowledge log -p -U0 --no-color '@{u}..HEAD' | grep -iE '^\+.*(password|passwd|secret|token|api[_-]?key|private[_-]?key|BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16})'
+```
+
+1. **出ていくコミット**: 1 つ目の一覧。追跡先が無い（初めての push）なら、3 つ目も含めて `'@{u}..HEAD'` を `HEAD` に替える（全部の履歴が出ていく）
+2. **送り先**: 2 つ目の URL が、ユーザーの意図した場所か、非公開か。GitHub なら `gh repo view <owner>/<repo> --json visibility` で分かる。`PRIVATE` でない、または確かめられないなら、push せずに、そのことを伝えて確認する
+3. **鍵・認証情報**: 3 つ目のヒットの値が、本物か（語の説明やキーワードの一覧だけか）を見る。本物があれば、push せずにユーザーに伝える（消すコミットを足しても、履歴には残って出ていく）。エラーが出た回は、検索されていない（0 件と読まない）。0 件でも、決まった名前や形を持たない値は当たらない
+
+どれにも問題が無ければ、あらためて確認を取らずに push し、件数と送り先を報告に書く。
 
 **参照ゲート**: コミットの前に、**今回コミットする行だけ**を照合する（リンク先のファイル、リンクのアンカー、「ファイル名 § 見出し」形式の参照が指す見出し）。
 

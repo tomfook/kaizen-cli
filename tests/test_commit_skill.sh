@@ -223,7 +223,7 @@ test_commit_form() {
 test_stage_and_look() {
   local test_name="stage: what was staged is listed and read before the message is written, and an edit after it starts over"
   setup_test_env "$test_name"
-  local ok=0 body stage msg label
+  local ok=0 body stage msg list label
 
   body="$(cat "$SKILL")"
   in_order "$body" "## コミット前チェックリスト" "## ステージと確認" || ok=1
@@ -248,6 +248,19 @@ test_stage_and_look() {
     assert_output_contains "$stage" "\`$label:\`" || ok=1
     assert_file_contains "$KAIZEN_CLI_DIR/framework/bin/kaizen-project-commit.sh" "print_list \"$label\"" || ok=1
   done
+
+  # Two calls in one response are chained as well: the checks may stand beside
+  # stage, and commit stands alone.
+  assert_output_contains "$stage" "と \`stage\` は、同じ応答の中で並べて呼び出してよい（\`stage\` はコミットしない）。\`commit\` は、何とも並べない。並べたものすべての結果を読んだあとの、次の応答で呼び出す。結果を受けて 1 か所でも編集したら、\`stage\` からやり直す。ファイルを書き換えるもの（生成物の作り直し、整形など）は、並べずに、先に済ませる。" || ok=1
+  assert_file_contains "$SKILL" "同じ応答に並べた 2 つの呼び出しは、別の呼び出しに数えない" || ok=1
+
+  # The project's own checks: after the last edit, and the report says so.
+  list="$(section "$SKILL" 'コミット前チェックリスト')" || ok=1
+  assert_output_contains "$list" "- [ ] **最後の編集のあとで、検証を流したか**: " || ok=1
+  assert_output_contains "$list" "最後に流したのが、最後の編集よりあとかを見る。あとでなければ、流し直す" || ok=1
+  assert_output_contains "$list" "  - コミットの報告に 1 行書く: \`検証: <コマンド> — 最後の編集のあとに流した（<結果>） / 一部だけ流した（<流したもの>、<理由>） / 流していない（<理由>）\`。" || ok=1
+  # The reference scan can end in an edit, so it comes first.
+  in_order "$list" "- [ ] **参照陳腐化スキャン**" "- [ ] **最後の編集のあとで、検証を流したか**" || ok=1
 
   # Before anything is staged: what another session staged is recognised and left alone.
   assert_file_contains "$SKILL" "- [ ] \`git status --short\` で変更対象を確認。**1 列目に印のあるファイル（既にステージされている変更）が、自分でステージしたものかを見る**。" || ok=1
@@ -343,6 +356,17 @@ test_cases_wording() {
   assert_output_contains "$part" "\`bash -n <一時ファイル>\` に通す" || ok=1
   assert_output_contains "$part" "プレースホルダを仮の値に置き換えてから通す" || ok=1
 
+  part="$(section "$CASES" '全部は読まない生成物')" || ok=1
+  # An output nobody rebuilt is not in the change, so its source is a condition too.
+  assert_file_contains "$SKILL" "リポジトリに入っている生成物の、生成元を変えた | \`" || ok=1
+  assert_output_contains "$part" "は、ソースの最後の編集のあとで作り直してから、\`stage\` する。" || ok=1
+  assert_output_contains "$part" "- \`not_given:\` の行に、生成元のファイルがあれば、出力は、コミットに入らない変更からも作られている。" || ok=1
+  assert_output_contains "$part" "と、作り方の分からないものは、作り直さない" || ok=1
+  assert_output_contains "$part" "2. **残りの差分は、全部読む**" || ok=1
+  assert_output_contains "$part" "- 飛ばす範囲の外を、Read の \`offset\` と \`limit\` で、\`staged=\` の行まで読む。" || ok=1
+  assert_output_contains "$part" "3. **コミットの報告に 1 行書く**: \`全部は読まなかった生成物: " || ok=1
+  assert_file_contains "$SKILL" "いまのソースから作ったものかの確かめ方は \`.claude/skills/kaizen-committing-project/COMMIT_CASES.md § 全部は読まない生成物\`" || ok=1
+
   part="$(section "$CASES" 'リネーム・移動・削除を含むコミット')" || ok=1
   assert_output_contains "$part" 'kaizen-project-commit.sh" stage -- <old> <new> <other-changed-files>' || ok=1
   assert_output_contains "$part" "- **新しいパスだけを渡すと、旧パスの削除がステージに残る**" || ok=1
@@ -361,6 +385,8 @@ test_cases_wording() {
   # Read at the commit, when the edits are done: it has to say what is still possible (#143).
   assert_output_contains "$part" "どのファイルも 1 つの意図だけに属するなら、分けてよい" || ok=1
   assert_output_contains "$part" "同じファイルに混ざってから気づいたら、無理に分けず 1 コミットにし" || ok=1
+  assert_output_contains "$part" "- **次の \`stage\` は、前の \`commit\` の結果（\`status=\`、\`remaining:\`）を読んだあとの、次の応答で呼び出す**" || ok=1
+  assert_output_contains "$part" "- 検証は、すべての変更がそろった状態で流せばよい。" || ok=1
   assert_output_contains "$part" "\`.claude/skills/kaizen-update-docs/SKILL.md § Step 3: 更新提案を一括表示\`" || ok=1
   assert_output_contains "$(bash "$EXTRACT" "$UPDATE_DOCS" 'Step 3: 更新提案を一括表示' 2>&1)" "**コミットを分けるなら、ここで決める**" \
     "the words the supporting file quotes should be in Step 3 of the command" || ok=1
@@ -450,6 +476,11 @@ test_pull_request_wording() {
   assert_output_contains "$part" "   gh pr view <番号> --json state,mergeable,baseRefName,headRefOid" || ok=1
   assert_output_contains "$part" "が、テストを流したコミットと違えば、いまの先頭で流し直す" || ok=1
   assert_output_contains "$part" "失敗か実行中のものがあれば、マージせずに、ユーザーに伝える。\`no checks reported\` は合格ではない" || ok=1
+  # A failure is looked into, and running it again is not Claude's decision.
+  assert_output_contains "$part" "   - **失敗は、原因を調べてから伝える**（GitHub Actions の場合）: \`gh run view <run の番号>\` を読む" || ok=1
+  assert_output_contains "$part" "テストは始まっていない。\`--log-failed\` は、エラーなしに空を返す" || ok=1
+  assert_output_contains "$part" "   - **再実行するかは、ユーザーが決める**: " || ok=1
+  assert_output_contains "$part" "実行環境の都合で落ちた回も、そのジョブは合格していないので、マージしない。" || ok=1
   # A cancelled job is shown as "fail" while the exit code stays 0, so the rows
   # are read, and the merge is a call of its own.
   assert_output_contains "$part" "**判定は、終了コードではなく、出力の全部の行で行う**" || ok=1
@@ -537,8 +568,8 @@ test_docs_both_languages() {
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "どの節をいつ読むかは \`SKILL.md\` の表が決める" || ok=1
   assert_file_contains "$d/CUSTOMIZATION.md" "a look at what was staged, in a call of its own (\`kaizen-project-commit.sh\`), and a commit that names its paths." || ok=1
   assert_file_contains "$d/CUSTOMIZATION.md" "are in its supporting file \`COMMIT_CASES.md\` |" || ok=1
-  assert_file_contains "$d/CUSTOMIZATION.md" "(additions that must not change existing lines, changes that must not change behavior, commands added to docs, renames, untracking, split commits, branch choice, merge commits, merging a pull request, a commit without the script)" || ok=1
-  assert_file_contains "$d/CUSTOMIZATION.ja.md" "（追記だけのはずの変更、挙動を変えないはずの変更、docs に足したコマンド、リネーム、追跡の解除、コミットの分割、ブランチの選び方、マージコミット、プルリクエストのマージ、スクリプトを使わないコミット）" || ok=1
+  assert_file_contains "$d/CUSTOMIZATION.md" "(additions that must not change existing lines, changes that must not change behavior, commands added to docs, generated files that are not read in full, renames, untracking, split commits, branch choice, merge commits, merging a pull request, a commit without the script)" || ok=1
+  assert_file_contains "$d/CUSTOMIZATION.ja.md" "（追記だけのはずの変更、挙動を変えないはずの変更、docs に足したコマンド、全部は読まない生成物、リネーム、追跡の解除、コミットの分割、ブランチの選び方、マージコミット、プルリクエストのマージ、スクリプトを使わないコミット）" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.md" "A merge commit is the one commit the checklist is not applied to" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.md" "git refuses a commit with paths while a merge is in progress" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "マージコミットだけは、チェックリストを当てない。" || ok=1
@@ -551,6 +582,16 @@ test_docs_both_languages() {
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "マージを、テストした版に結び付ける" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.md" "So the rows are read, and the merge is a call of its own" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "行を読んでから、マージは別の呼び出しで行う" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "Running it again is the user's decision, and until it has passed nothing is merged" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "再実行するかはユーザーが決め、合格するまではマージしない" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "The project's own checks count only when they ran after the last edit" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "プロジェクトの検証は、最後の編集よりあとに流したものだけを数える。" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "is built again from the sources being committed" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "は、コミットするソースから作り直す。" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "\`commit\` stands alone, after all of their results" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "\`commit\` は、それらの結果をすべて読んだあとに、単独で呼び出す" || ok=1
+  assert_file_contains "$d/QUICKSTART.md" "whether to run it again is your decision" || ok=1
+  assert_file_contains "$d/QUICKSTART.ja.md" "再実行するかは、あなたが決めます" || ok=1
   assert_file_contains "$d/QUICKSTART.md" "only the commit that was tested is merged" || ok=1
   assert_file_contains "$d/QUICKSTART.ja.md" "テストした版に限ってマージし" || ok=1
   assert_file_contains "$d/CUSTOMIZATION.ja.md" "呼び出しを分けた、ステージしたものの確認（\`kaizen-project-commit.sh\`）・パスを付けたコミット。" || ok=1

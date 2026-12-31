@@ -403,7 +403,7 @@ while IFS= read -r file; do
       PLACE = "knowledge|KAIZEN_KNOWLEDGE_DIR"
     }
     function searches(cmd) {
-      return cmd ~ RECURSIVE || cmd ~ (START "rg[ \t]") || cmd ~ (START "find[ \t].*[ \t]([ef]?grep|rg)[ \t]") || (cmd ~ (START "git[ \t].*[ \t]grep[ \t]") && cmd ~ PLACE)
+      return cmd ~ RECURSIVE || cmd ~ (START "rg[ \t]") || cmd ~ (START "find[ \t].*[ \t]([ef]?grep|rg)[ \t]") || (cmd ~ (START "git[ \t]([^|;&]*[ \t])?grep[ \t]") && cmd ~ PLACE)
     }
     # Is there a word to search for before the place? "grep -r knowledge/" names the command only.
     function has_word(cmd,   n, i, w) {
