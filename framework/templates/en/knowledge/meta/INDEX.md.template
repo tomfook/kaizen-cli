@@ -23,7 +23,7 @@ Guides for project operations, knowledge management, and Kaizen-CLI configuratio
 | Check INDEX.md design rules | [DOCUMENTATION_GUIDELINES.md § INDEX Design](./DOCUMENTATION_GUIDELINES.md#indexmd-design-guidelines) |
 | Check quality checklist | [DOCUMENTATION_GUIDELINES.md § Quality](./DOCUMENTATION_GUIDELINES.md#document-quality) |
 
-<!-- Add domain-specific sections here as your knowledge base grows -->
+<!-- Files outside meta/: a new directory gets its own INDEX.md, and one pointer row here (the symptoms and tasks to be found there, and a link to that INDEX.md) -->
 
 ## File List
 

@@ -117,7 +117,7 @@ $KAIZEN_KNOWLEDGE_DIR/default/
 
 **ポイント**:
 - ディレクトリ名は英語小文字・ハイフン区切り
-- 各ディレクトリに INDEX.md を配置（→ [DESIGN_PRINCIPLES.ja.md § INDEX逆引きパターン](./DESIGN_PRINCIPLES.ja.md#index-逆引きパターン)）
+- 各ディレクトリに INDEX.md を配置（→ [DESIGN_PRINCIPLES.ja.md § INDEX逆引きパターン](./DESIGN_PRINCIPLES.ja.md#index-逆引きパターン)）し、`meta/INDEX.md` に案内行を置く。INDEX.md の無いディレクトリに節を足すときは、`/kaizen-reflect-learning` が両方を行う
 - `meta/` と `projects/` は Kaizen-CLI が使用するため、別の用途で上書きしない
 - ドメインサブディレクトリはレジストリ内に作成する（例: `default/aws/`）。`$KAIZEN_KNOWLEDGE_DIR` 直下ではない
 

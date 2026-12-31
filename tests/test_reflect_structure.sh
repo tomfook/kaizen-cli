@@ -441,6 +441,39 @@ test_claims_and_size() {
   teardown_test_env
 }
 
+# --- Test 10b: where a reverse-lookup row goes, and what a directory without an INDEX gets ---
+
+test_index_rows() {
+  local test_name="reflect: an INDEX row goes to the directory of its file; a missing INDEX is created with a pointer row"
+  setup_test_env "$test_name"
+  local ok=0 sect lang tpl
+
+  assert_file_contains "$SKILL_MD" "下の「逆引きの登録」に従って、同じディレクトリの \`INDEX.md\` に登録する（無ければ作る）" || ok=1
+  sect="$(bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" "$SKILL_MD" '逆引きの登録' 2>/dev/null)" || {
+    echo "  FAIL: SKILL.md should have the section on INDEX rows"
+    sect=""
+    ok=1
+  }
+  assert_output_contains "$sect" "ほかのディレクトリのファイルを指す行を足さない" || ok=1
+  assert_output_contains "$sect" "が同じ行が既にあれば、行を足さない" || ok=1
+  assert_output_contains "$sect" "**1 列目は 1 文にする**" || ok=1
+  assert_output_contains "$sect" "に案内行を置く" || ok=1
+  assert_output_contains "$sect" "Step 9 のコミットには、2 つの INDEX を両方渡す" || ok=1
+
+  # The template carries the same rules in both languages, and no line limit.
+  for lang in en ja; do
+    tpl="$KAIZEN_CLI_DIR/framework/templates/$lang/knowledge/meta/DOCUMENTATION_GUIDELINES.md"
+    assert_file_contains "$tpl" "50KB" || ok=1
+    assert_file_lacks "$tpl" "INDEX.md under 100 lines" || ok=1
+    assert_file_lacks "$tpl" "INDEX.mdは100行以内" || ok=1
+  done
+  assert_has_heading "$KAIZEN_CLI_DIR/framework/templates/en/knowledge/meta/DOCUMENTATION_GUIDELINES.md" "### Adding Rows" || ok=1
+  assert_has_heading "$KAIZEN_CLI_DIR/framework/templates/ja/knowledge/meta/DOCUMENTATION_GUIDELINES.md" "### 行の足し方" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Test 11: steps that were not followed, and candidates left by update-docs ---
 
 test_offscript_and_candidates() {
@@ -820,6 +853,7 @@ test_migration_from_command
 test_purpose_criteria
 test_deliberate_lane
 test_claims_and_size
+test_index_rows
 test_offscript_and_candidates
 test_own_flow_exception
 test_payload_file

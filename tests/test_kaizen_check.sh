@@ -290,6 +290,37 @@ test_size_bytes_and_lines() {
   teardown_test_env
 }
 
+# --- Test 5b: an INDEX.md is warned about earlier than other files ---
+
+test_index_size() {
+  local test_name="check-knowledge: an INDEX.md over 50KB warns, another file of that size does not"
+  setup_test_env "$test_name"
+  local ok=0 kn="$TEST_KNOWLEDGE_DIR" out row
+
+  create_test_knowledge "$kn"
+  mkdir -p "$kn/at" "$kn/over" "$kn/red"
+  pad_file "$kn/at/INDEX.md" 100 511        # 51,200B: at the mark, not over it
+  pad_file "$kn/over/INDEX.md" 100 512      # 51,300B
+  pad_file "$kn/over/NOTES.md" 100 512      # the same size under another name
+  pad_file "$kn/over/MY_INDEX.md" 100 512   # not an INDEX.md
+  pad_file "$kn/red/INDEX.md" 210 500       # 105,210B
+  out=$(run_check "$kn") || ok=1
+
+  row=$(row_of "$out" "at/INDEX.md")
+  assert_output_contains "$row" "| 50.0KB |" "50KB exactly is not over the mark" || ok=1
+  row=$(row_of "$out" "over/INDEX.md")
+  assert_output_contains "$row" "⚠️ INDEX >50KB (move rows to the INDEX.md of the directory" "an INDEX.md over 50KB warns, with what to do" || ok=1
+  row=$(row_of "$out" "over/NOTES.md")
+  assert_output_contains "$row" "| 50.1KB |" "another file of the same size has no warning" || ok=1
+  row=$(row_of "$out" "over/MY_INDEX.md")
+  assert_output_contains "$row" "| 50.1KB |" "a name that only ends in INDEX.md is another file" || ok=1
+  row=$(row_of "$out" "red/INDEX.md")
+  assert_output_contains "$row" "🔴 >100KB" "the red limit is the same for an INDEX.md" || ok=1
+
+  record_result "$test_name" "$ok"
+  teardown_test_env
+}
+
 # --- Test 6: the audit ledger gets its own label, never a split warning ---
 
 test_ledger_label() {
@@ -1153,6 +1184,7 @@ test_target_subdir_projects_yields_empty_inventory
 test_projects_above_knowledge_dir
 test_auditor_recipe_below_projects
 test_size_bytes_and_lines
+test_index_size
 test_ledger_label
 test_archive_left_out
 test_index_deviation_parent_links

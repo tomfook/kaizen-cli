@@ -23,7 +23,7 @@
 | INDEX.md の設計ルールを確認する | [DOCUMENTATION_GUIDELINES.md § INDEX設計](./DOCUMENTATION_GUIDELINES.md#indexmd-設計ガイドライン) |
 | 品質チェックリストを確認する | [DOCUMENTATION_GUIDELINES.md § 品質](./DOCUMENTATION_GUIDELINES.md#ドキュメント品質) |
 
-<!-- ナレッジベースの成長に伴い、ドメイン別セクションをここに追加 -->
+<!-- meta/ の外のファイル: 新しいディレクトリには専用の INDEX.md を作り、ここには案内行を 1 行置く（そこで引ける症状・作業の語と、その INDEX.md へのリンク） -->
 
 ## ファイル一覧
 
