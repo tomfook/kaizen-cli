@@ -208,6 +208,8 @@ Skill 発動後、承認された各候補の反映方法（削減・統合・�
 - どちらも、元のバイト列を復元できることを確かめてから書く（`verify=round trip ok`）。`status=applied` 以外の回は、書かれていないか、不完全である
 - `python3` が無い環境では使えない。同じ節の末尾にある手作業の手順に従い、検算を自分で行ったことをユーザーに伝える
 
+**`knowledge/` に新しい節かファイルを足したとき**（教訓の昇格を含む。上のスクリプトでの分割は、`--index` が逆引きを張り替えるので除く）は、`.claude/skills/kaizen-reflect-learning/SKILL.md § 逆引きの登録` を読み、そのとおりに `INDEX.md` に登録する（同じディレクトリに無ければ作る）。登録しない節は、逆引きから見つからない。
+
 **ファイルの移動・改名・削除、見出しの統廃合を含む編集のあと**は、リンクとアンカーだけをもう一度検査する（数秒。壊れた参照はエラーを出さない）:
 
 ```bash
@@ -267,7 +269,7 @@ Step 1.5 の時点には無かった行が「Broken relative links」「Broken a
      -m "kaizen audit: trim knowledge files and reflect cross-project learnings" \
      -- knowledge/meta/AUDIT_HISTORY.md knowledge/<編集したファイル> knowledge/<削除したファイル>
    ```
-   ファイルだけを渡す（ディレクトリは拒否される）。削除・移動したファイルは、消えた側のパスも渡す。分割・切り出しをした回は、新しくできたファイル（分冊、`meta/archive/` の下のファイル）と、書き換えた INDEX も渡す。`git add -A` やパスを付けない `git commit` は使わない — 他セッションが編集途中のファイルまで自分のコミットに入る。
+   ファイルだけを渡す（ディレクトリは拒否される）。削除・移動したファイルは、消えた側のパスも渡す。分割・切り出しをした回は、新しくできたファイル（分冊、`meta/archive/` の下のファイル）と、書き換えた・作った INDEX も渡す（節を足した回も同じ）。`git add -A` やパスを付けない `git commit` は使わない — 他セッションが編集途中のファイルまで自分のコミットに入る。
 2. 出力の `[kaizen-knowledge-commit]` ブロックの `status` で分岐:
 
    | 終了コード | `status` | 対応 |

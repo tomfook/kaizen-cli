@@ -117,7 +117,7 @@ $KAIZEN_KNOWLEDGE_DIR/default/
 
 **Key points**:
 - Use lowercase English with hyphens for directory names
-- Place an INDEX.md in each directory (see [DESIGN_PRINCIPLES.md § INDEX Reverse-Lookup Pattern](./DESIGN_PRINCIPLES.md#index-reverse-lookup-pattern)), and a pointer row to it in `meta/INDEX.md`. `/kaizen-reflect-learning` does both when it adds a section to a directory that has no INDEX.md
+- Place an INDEX.md in each directory (see [DESIGN_PRINCIPLES.md § INDEX Reverse-Lookup Pattern](./DESIGN_PRINCIPLES.md#index-reverse-lookup-pattern)), and a pointer row to it in `meta/INDEX.md`. `/kaizen-reflect-learning` and `/kaizen-audit-knowledge` do both when they add a section to a directory that has no INDEX.md
 - Do not overwrite `meta/` or `projects/` for other purposes, as they are used by Kaizen-CLI
 - Domain subdirectories are created inside a registry (e.g., `default/aws/`), not at the `$KAIZEN_KNOWLEDGE_DIR` root
 
