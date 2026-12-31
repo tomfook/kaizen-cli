@@ -450,6 +450,11 @@ test_pull_request_wording() {
   assert_output_contains "$part" "   gh pr view <番号> --json state,mergeable,baseRefName,headRefOid" || ok=1
   assert_output_contains "$part" "が、テストを流したコミットと違えば、いまの先頭で流し直す" || ok=1
   assert_output_contains "$part" "失敗か実行中のものがあれば、マージせずに、ユーザーに伝える。\`no checks reported\` は合格ではない" || ok=1
+  # A cancelled job is shown as "fail" while the exit code stays 0, so the rows
+  # are read, and the merge is a call of its own.
+  assert_output_contains "$part" "**判定は、終了コードではなく、出力の全部の行で行う**" || ok=1
+  assert_output_contains "$part" "**確認とマージを、1 回の呼び出しにまとめない**" || ok=1
+  in_order "$part" "**確認とマージを、1 回の呼び出しにまとめない**" "   gh pr merge <番号> --merge" || ok=1
   assert_output_contains "$part" "   gh pr merge <番号> --merge --match-head-commit <headRefOid の値>" || ok=1
   assert_output_contains "$part" "は、ユーザーが求めたときだけ付ける" || ok=1
   assert_output_contains "$part" "   git fetch origin <baseRefName の値> pull/<番号>/head" || ok=1
@@ -544,6 +549,8 @@ test_docs_both_languages() {
   assert_file_contains "$d/QUICKSTART.ja.md" "マージのあとに同じ更新をします" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.md" "is given the tested commit and refuses any other head" || ok=1
   assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "マージを、テストした版に結び付ける" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "So the rows are read, and the merge is a call of its own" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "行を読んでから、マージは別の呼び出しで行う" || ok=1
   assert_file_contains "$d/QUICKSTART.md" "only the commit that was tested is merged" || ok=1
   assert_file_contains "$d/QUICKSTART.ja.md" "テストした版に限ってマージし" || ok=1
   assert_file_contains "$d/CUSTOMIZATION.ja.md" "呼び出しを分けた、ステージしたものの確認（\`kaizen-project-commit.sh\`）・パスを付けたコミット。" || ok=1
