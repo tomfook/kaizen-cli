@@ -83,7 +83,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" <file> '<見出�
 サブエージェント（Explore等）や Bash 出力を後段の判断材料（記録・コミット・昇格・分類）に使う場合:
 
 - [ ] 要約だけでなく**本文を自分で Read** してから使ったか？（要約のみだと報告書に明記された情報を見落とす）
-- [ ] サブエージェントの**否定的事実報告**（「knowledge/ に記載が無い」等）を根拠に記録・コミット・昇格する前に、自分で検索・Read して**実体確認**したか？ `knowledge/` の検索は `bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" <kw>...` で行う（素の再帰 grep は symlink を黙って取りこぼす。0 件の読み方: `.claude/skills/kaizen-reflect-learning/CRITERIA.md § knowledge/ の検索方法`） → なぜ: RATIONALE.md §4
+- [ ] サブエージェントの**否定的事実報告**（「knowledge/ に記載が無い」等）を根拠に記録・コミット・昇格する前に、自分で検索・Read して**実体確認**したか？ `knowledge/` の検索は `bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" -- <kw>...` で行う（素の再帰 grep は symlink を黙って取りこぼす。0 件の読み方: `.claude/skills/kaizen-reflect-learning/CRITERIA.md § knowledge/ の検索方法`） → なぜ: RATIONALE.md §4
 
 ---
 

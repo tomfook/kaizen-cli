@@ -274,6 +274,36 @@ test_step4_follows_range() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 5d: what was written before the command ran is approved as well (#175) ---
+test_written_before() {
+  local test_name="Step 2: a change to docs/ made before the command is listed as already written, and a decision record is searched for before it is approved"
+  setup_test_env "$test_name"
+  local ok=0 step2 step3 item d="$KAIZEN_CLI_DIR/docs"
+  step2="$(section 'Step 2: 作業履歴から更新候補を抽出')" || ok=1
+  step3="$(section 'Step 3: 更新提案を一括表示')" || ok=1
+
+  for item in '**このコマンドより前に書いた変更も、提案に載せる**' \
+              '`git status --short -- CLAUDE.md docs/` に出る変更のうち、今回の作業のものを、Step 3 の該当する節に、行頭に `[記述済み]` と付けて並べる' \
+              '直すところがあれば、承認の前に編集せず、直す案を同じ行に書く。理由が記録と合わないなど、ユーザーに聞かないと直せない点は、聞くことを同じ行に書く' \
+              '実装の前に案が選ばれていても、原本の文面（理由、範囲）は承認されていない。Step 3 の前に、`.claude/skills/kaizen-update-docs/CASES.md § 決定の原本と要約` の 1 の検索を通し' \
+              '承認されなかった変更は、戻すか直すかをユーザーに聞く（自分で戻さない）'; do
+    assert_output_contains "$step2" "$item" "written before: $item" || ok=1
+  done
+  assert_output_contains "$step3" '- [記述済み] [このコマンドより前に書いた変更の要約。' || ok=1
+  assert_output_contains "$step3" '- **このコマンドより前に書いた変更**: [N ファイル（名前）。' "it shows in the evidence" || ok=1
+  # The supporting file is opened for it, and says the same.
+  assert_output_contains "$(section '分冊と読む条件')" 'このコマンドより前に書いた、まだコミットしていない原本がある。' || ok=1
+  assert_output_contains "$(section '決定の原本と要約' "$CASES")" 'まだコミットしていない原本にも、いまこの検索を通す' || ok=1
+
+  assert_file_contains "$d/DESIGN_PRINCIPLES.md" "is in the proposal too, marked as already written" || ok=1
+  assert_file_contains "$d/DESIGN_PRINCIPLES.ja.md" "実装と一緒に書いた変更も、記述済みと印を付けて提案に載せる" || ok=1
+  assert_file_contains "$d/QUICKSTART.md" 'marked `[記述済み]` (already written)' || ok=1
+  assert_file_contains "$d/QUICKSTART.ja.md" '`[記述済み]` と付いて並ぶ' || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Test 5c: the numbers of the items in NEXT_STEPS ---
 test_next_steps_numbers() {
   local test_name="Step 2: an item gets the next free number, keeps it, and the files that start an item leave the number to this command"
@@ -1283,7 +1313,7 @@ test_skipped_substitute() {
   assert_output_contains "$sub" "\`python3\` が無い環境では、\`kaizen-ref-grep.py\` は何も判定しない。" || ok=1
   assert_output_contains "$sub" "今回の編集で消えた・書き換わった名前（改名した見出しの旧名、動かした・消したファイルの名前、訂正した語）" || ok=1
   assert_output_contains "$sub" \
-    '  bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --also . --also "<このセッションの memory ディレクトリ>" <語> [<語>...]' || ok=1
+    '  bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --also . --also "<このセッションの memory ディレクトリ>" -- <語> [<語>...]' || ok=1
   assert_output_contains "$sub" "2 つ目の \`--also\` は Step 1 の \`--memory\` と同じパス" || ok=1
   assert_output_contains "$sub" "直したあとで、同じ検索をもう一度実行する。" || ok=1
   n="$(cat "$UPDATE_DOCS_DIR"/*.md | grep -cF 'kaizen-search-knowledge.sh" --also . ' || true)"
@@ -1846,6 +1876,7 @@ test_noninteractive
 test_step4_follows_range
 test_next_steps_observations
 test_next_steps_numbers
+test_written_before
 test_close_watched_item
 test_fold_git_claims
 test_commit_step

@@ -45,7 +45,7 @@ description: >-
 | 同じ日の「棚卸しの記録」の行が、もうある | `.claude/skills/kaizen-update-docs/CASES.md § 同じ日にもう一度棚卸しをした` |
 | ヒットがあった（Step 2 の「監査からの訂正依頼」の検索） | `.claude/skills/kaizen-update-docs/CASES.md § 監査からの訂正依頼がある` |
 | 決めたことを記録する候補が出た（「〜する」「〜しない」「〜を採る」） | `.claude/skills/kaizen-update-docs/CASES.md § 判断の仕分け` |
-| 前例にしてよい判断（Step 2 の「判断の仕分け」）を書く・改める。`docs/PROJECT_SUMMARY.md § Design Decisions` の行を足す・直す・削る。`decision_no_original:` か `decision_replaced:` の行がある。`decisions_file:` のファイルを分ける | `.claude/skills/kaizen-update-docs/CASES.md § 決定の原本と要約` |
+| 前例にしてよい判断（Step 2 の「判断の仕分け」）を書く・改める。このコマンドより前に書いた、まだコミットしていない原本がある。`docs/PROJECT_SUMMARY.md § Design Decisions` の行を足す・直す・削る。`decision_no_original:` か `decision_replaced:` の行がある。`decisions_file:` のファイルを分ける | `.claude/skills/kaizen-update-docs/CASES.md § 決定の原本と要約` |
 | `CLAUDE.md` の記述を `docs/` に切り出す | `.claude/skills/kaizen-update-docs/CASES.md § 切り出し時の記載形式` |
 | `docs/PROJECT_SUMMARY.md` の `status` を `completed` に変える | `.claude/skills/kaizen-update-docs/CASES.md § プロジェクト完了時チェックリスト` |
 | `docs/PROJECT_SUMMARY.md` を新しく作る。`updated` 以外の frontmatter か、節の見出しを変える | `.claude/skills/kaizen-update-docs/CASES.md § PROJECT_SUMMARY.md フォーマット維持ルール` |
@@ -76,7 +76,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-docs-inventory.sh" --memory "<この�
 
 | 行 | 使う場所 |
 |---|---|
-| `claude_md=` | Step 3 の「現在のサイズ」。`consider`（200 行以上、または 12,000 バイト以上）と `over`（300 行超、または 18,000 バイト超）は、行数とバイトの重い方で決まり、`by` のあとにどちらの軸かが出る。どちらの回も、Step 2 の「`CLAUDE.md` の見直し」を行い、`docs/` への切り出しを提案に含める |
+| `claude_md=` | Step 3 の「現在のサイズ」。`consider`（200 行以上、または 12,000 バイト以上）と `over`（300 行超、または 18,000 バイト超）は、行数とバイトの重い方で決まり、`by` のあとにどちらの軸かが出る。どちらの回も、Step 2 の「`CLAUDE.md` の見直し」を行い、規則でない記述があれば、`docs/` への切り出しを提案に含める |
 | `doc:` / `docs=` / `read_all=` | 下の 1〜2 で全文を読む範囲と、その量。Step 3 の「読んだ範囲」の分母 |
 | `doc_large:` | 直下のファイルのうち、大きさの目安を超えたもの。`consider` は 61,440 バイト（60KB）超、`over` は 102,400 バイト（100KB）超で、`knowledge/` のファイルと同じ目安である。行がある回は、Step 2 の「`docs/` の大きさ」を行う |
 | `docs_scan=` | 下の 2 で、直下のファイルを自分で読むか、一部を走査に任せるか。`yes` は、`docs/PROJECT_SUMMARY.md`・`docs/LEARNINGS.md`・`docs/NEXT_STEPS.md` のほかの合計が 61,440 バイト（60KB）を超えた回 |
@@ -133,7 +133,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-docs-inventory.sh" --memory "<この�
 2. 次のコマンドで既存記述を探す（knowledge/ の実体と、配布物の skills / commands / agents を走査する。`knowledge/projects/` は対象外）:
 
    ```bash
-   bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" <keyword> [<keyword>...]
+   bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" -- <keyword> [<keyword>...]
    ```
 
    - **`[R]` に並んだ節を読んでから、重複かどうかを判定する**: `[R]` の件数が、ヒットした節の数である。「載っている」は、その 1 節を読めば決まる。「載っていない」は、読んだ節の範囲でしか言えない
@@ -368,6 +368,13 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 
 **見つけた課題は、承認より前に編集しない**: Step 1〜2 の調査中に見つけた課題（陳腐化した記述、完了マークの漏れ、新しい教訓の候補）は、文言にして Step 3 の提案に載せる。その場で編集すると、承認が事後のレビューになる。完了マークのように、作業の直接の成果物に見える更新も同じである（承認を待たずに書いてよいのは、Step 3 の「ユーザーに確認できないセッション」の場合だけ）。
 
+**このコマンドより前に書いた変更も、提案に載せる**: 実装と一緒に書いた `docs/` と `CLAUDE.md` の変更は、文面をまだ承認されていない。`git status --short -- CLAUDE.md docs/` に出る変更のうち、今回の作業のものを、Step 3 の該当する節に、行頭に `[記述済み]` と付けて並べる（これから書く変更と見分けるため）。
+
+- 「はい」が覆うのは、書いてあるとおりに残すことと、範囲に書いたコミットである。直すところがあれば、承認の前に編集せず、直す案を同じ行に書く。理由が記録と合わないなど、ユーザーに聞かないと直せない点は、聞くことを同じ行に書く
+- **番号を付けた決定の原本も同じである**: 実装の前に案が選ばれていても、原本の文面（理由、範囲）は承認されていない。Step 3 の前に、`.claude/skills/kaizen-update-docs/CASES.md § 決定の原本と要約` の 1 の検索を通し、「決定」の節に、原本と要約の行を組で載せる
+- 承認されなかった変更は、戻すか直すかをユーザーに聞く（自分で戻さない）
+- 今回の作業のものではない変更（ほかのセッションの書きかけなど）は、載せずに、あることを伝える。git の管理外では、会話履歴から拾う
+
 **実施の証跡を Step 3 に書く（必須）**: 上の棚卸しと自己検証は、手順として書かれていても、長いセッションでは流される。実施したかどうかが出力に残らない手順は、飛ばしても気づかれない。Step 3 の提案の「実施の証跡」には、結果が「該当なし」でも全項目を書く。**書けない項目は未実施なので、Step 3 に進まず Step 2 に戻る。**
 
 - 証跡は、実施の代わりにならない。数値は Step 1 の出力から写し（ヒットした節の件数は、検索の `[R]` の行から写す）、表の行は、実際に検索した語と読んだ節で埋める
@@ -399,6 +406,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 
 #### [ファイル名].md
 - [追加/更新内容の要約]
+- [記述済み] [このコマンドより前に書いた変更の要約。直す案か、聞くことがあれば添える]
 
 #### 決定（番号を付けるもの。無ければこの節を省く。原本と要約の行を、組で示す）
 - 原本 `docs/decisions/D12.md`: [決めたこと、理由、範囲、比べた案とやめた理由]
@@ -456,6 +464,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 - **NEXT_STEPS の番号**: `next_steps_ids=` の行を転記。新しく付ける番号: [N◯ 件名 / なし]。番号の無い項目: [N 件（別枠の項目 / 今回付ける） / なし]
 - **auto memory**: 全 N 件（`memory=` から転記）のうち、本文を読んだのは M 件。索引との不一致: 未索引 N 件 / 実体なし N 件（`memory=not-given` なら「memory なし」と書く）
 - **`CLAUDE.md` の見直し**: [規則 N 件: 縮める N / 外す N / 残す N。縮める規則ごとに、違反の検出を確かめた方法と、細目の移し先 / 対象外（`claude_md=` が `ok`）]
+- **このコマンドより前に書いた変更**: [N ファイル（名前）。上の節に `[記述済み]` で載せた / なし]
 - **判断の仕分け**: `decisions=` の行を転記。[前例 N 件（番号か、番号を付けずに `CLAUDE.md` に書く行、理由、範囲。同じ論点の決定を探した語と結果） / 暫定・保留 N 件（置き場、見直すきっかけ） / なし]。食い違い: [`decision_no_original:`・`decision_replaced:` の N 件（直し方） / なし]
 - **棚卸しの記録**: 承認後に Step 4 で書く。書いた行と、書いたあとの再実行の結果は、最後の報告に書く
 - **旧い語の残り**: この提案で消える・書き換わる語（状態・名称・値）は [語 / なし]。語があれば、承認を求める前に `--term` で探した結果: 上の提案に無いファイルのヒット [ファイル / なし]
@@ -536,7 +545,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" <file> '<見出�
 - `other_changed:` の行（Markdown でないファイルと、新しいファイル）は、読み返す節が無いので、差分を読む。`untracked:` の行は、git が追跡していないファイルで、`git diff` に出ない。前からあった無関係なファイルも出るので、今回の作業で作ったものだけを選んで Read する（`rewritten` と `other_changed` の件数には入らない）
 - **全文を読んだと数えるのは、節の最後までが、切れずに出た回だけである**: `head`・`tail`・`grep`・`cut` を通した出力と、差分だけを見た節は数えない。読んだあとでもう一度書き換えた節は、読み直す。例外は、次の 2 つ（「1 行 1 項目の一覧」と「一律の置きかえ」）だけである
   - どちらかで済ませる回は、先に `.claude/skills/kaizen-update-docs/CASES.md § 節全体を読まずに済ませる条件` を読む。一律の置きかえは、置きかえる前に読む（置きかえたあとでは満たせない条件がある）。条件を 1 つでも満たさない節は、全体を読む
-- 出力が途中で切れる長い節は、ファイル全体を Read で最後まで読む（1 回で終わらなければ、ファイルの末尾まで続けて読む。これは、下で禁じる行範囲の表示には当たらない）。節の大きさは、`rewritten:` の行のバイト数で分かる
+- 出力が途中で切れる長い節は、ファイル全体を Read で最後まで読む（大きさで拒否されたら、`allow_large: true` を付ける。1 回で終わらなければ、ファイルの末尾まで続けて読む。これは、下で禁じる行範囲の表示には当たらない）。節の大きさは、`rewritten:` の行のバイト数で分かる
 - 見出し名は、`rewritten:` の行の `§` のあとから、末尾の `(line …)` の手前までを、そのまま渡す。一覧も抽出も、次の見出しの手前までを 1 つの節とする（小見出しの下も書き換えていれば、別の行に出る）。`(before the first heading)` の行（frontmatter、冒頭の説明）は抽出できないので、ファイルの先頭から最初の見出しまでを読む
 - 節の読み返しを、行範囲の表示で代えない（`sed -n`、`awk`、行を指定した Read）。節の終わりを自分で決めることになり、見た範囲の外に残った本文は見えない。上の、最初の見出しより前の行だけは、抽出できないので例外である
 - 終了コードが 0 でない回は、抽出されていない。空の出力を「節が空だった」と読まない。見出しが見つからなければ、`--list <file>` で確かめてやり直す。同じ見出しが複数ある節（`rewritten:` の行に `Read the file` と出る）は抽出できないので、ファイル全体を Read で読む

@@ -173,6 +173,11 @@ test_text() {
   has_in "$shorten" "記憶からではなく、項目の全文を読んで書く。番号、件名、チェックボックス、置き場" || ok=1
   has_in "$shorten" "残すもの: まだ決めていないこと、残っている案、見直すきっかけ、入れた手当てと閉じる条件、続けて問題の無かった回数" || ok=1
   has_in "$shorten" "要約だけで決めない" || ok=1
+  # What a summary dropped is seen only beside the old text.
+  has_in "$shorten" "- **書いたあとで、旧い文と読み比べる**: \`git diff -U0 -- docs/NEXT_STEPS.md\` の" || ok=1
+  has_in "$shorten" "見た件数を、最後の報告に書く（\`縮めた項目: N 件、旧い文と読み比べた N 件" || ok=1
+  has_in "$(cat "$d/DESIGN_PRINCIPLES.md")" "The old text and the summary are then read side by side" || ok=1
+  has_in "$(cat "$d/DESIGN_PRINCIPLES.ja.md")" "旧い文と要約を読み比べる" || ok=1
   has_in "$shorten" "違いが出たら、まだコミットしていない変更がある。先にコミットするか、次の回に縮める" || ok=1
   has_in "$shorten" "| grep -F -- '**N12. '" "the asterisks are characters, not a pattern" || ok=1
   has_in "$shorten" "件数が減っていないことを見る" || ok=1

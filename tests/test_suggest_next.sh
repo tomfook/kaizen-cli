@@ -155,7 +155,7 @@ test_decision_originals() {
   has_in "$s1" "決めたこと・採らなかったことの要約。載っていない決定がある" || ok=1
   has_in "$s25" "**要約だけで「記録が無い」と判定しない**" || ok=1
   has_in "$s25" '原本は `docs/decisions/` にあり、手順 2 の検索（`--also docs`）に入っている' || ok=1
-  has_in "$s25" '--also docs --also .claude/skills <keyword>' "the search covers docs/" || ok=1
+  has_in "$s25" '--also docs --also .claude/skills -- <keyword>' "the search covers docs/" || ok=1
 
   # A decision that was changed is not in force, and an alternative that was
   # dropped with a reason is a rejection.
