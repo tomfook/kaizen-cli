@@ -37,6 +37,8 @@
 #       pair of byte thresholds for every language (the conservative side).
 #       The audit ledger (meta/AUDIT_HISTORY.md) only grows by appending: it
 #       gets its own label (archive the oldest entries), never a split warning.
+#       An INDEX.md is read whole to find one row, so its byte warning comes
+#       earlier (>50KB instead of >60KB) and names what to do about the rows.
 #   1c. Long lines (information only): lines over 3000 bytes.
 #   2.  Freshness (days since the last update). The date is that of the last
 #       commit (git log) when the knowledge directory is inside a git work
@@ -334,6 +336,7 @@ is_ledger() {
     return 1
 }
 WARN_BYTES=61440     # 60KB
+INDEX_BYTES=51200    # 50KB, for an INDEX.md
 RED_BYTES=102400     # 100KB
 
 echo "### File inventory (lines, size, freshness)"
@@ -364,6 +367,11 @@ while IFS= read -r file; do
         fi
         if [ "$bytes" -gt "$RED_BYTES" ]; then
             level="🔴"; reasons="${reasons:+$reasons, }>100KB"
+        elif [ "$(basename "$file")" = "INDEX.md" ]; then
+            if [ "$bytes" -gt "$INDEX_BYTES" ]; then
+                [ "$level" = "🔴" ] || level="⚠️"
+                reasons="${reasons:+$reasons, }INDEX >50KB (move rows to the INDEX.md of the directory they point at, or shorten them)"
+            fi
         elif [ "$bytes" -gt "$WARN_BYTES" ]; then
             [ "$level" = "🔴" ] || level="⚠️"
             reasons="${reasons:+$reasons, }>60KB"

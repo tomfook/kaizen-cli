@@ -189,7 +189,9 @@ Place an INDEX.md in each subdirectory of knowledge/. An INDEX.md is not a table
 - The "find by what you want to do" table is the most important element. Look up by task, not by filename
 - Each entry links to a specific section (not an entire file)
 - File listings include line counts
-- Keep INDEX.md itself under 100 lines
+- A row sits in the INDEX.md of the directory that holds its file. `meta/INDEX.md` is the entry point and keeps one or a few pointer rows for each other directory. `/kaizen-reflect-learning` creates a missing INDEX.md when it adds a section there; otherwise every row lands in the one INDEX.md that exists
+- One row per target, one sentence in the first column: symptoms and tasks, not the remedy. An INDEX.md gains a row with almost every new section, and the rows get longer as well
+- Keep INDEX.md small enough to be read in one go (about 50KB; the mechanical check warns past it). The size is in bytes because a line count does not see long rows
 
 > Standard structure template: `knowledge/meta/INDEX.md`
 

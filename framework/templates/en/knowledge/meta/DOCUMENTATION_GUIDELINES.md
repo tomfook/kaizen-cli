@@ -15,7 +15,7 @@ Keep `knowledge/` files under approximately 800 lines.
 **Thresholds**:
 - Per file: 800 lines maximum
 - Warning sign: Consider improvement when exceeding 600 lines
-- Bytes are a second axis: a warning at 60KB, the limit at 100KB. Lines measure how much was written; bytes measure what a reader has to load. A dense file (long lines, Japanese text) stops fitting into one read well before it reaches 600 lines, so a file inside the line limits can still be too large. `/kaizen-audit-knowledge` reports both
+- Bytes are a second axis: a warning at 60KB, the limit at 100KB. Lines measure how much was written; bytes measure what a reader has to load. A dense file (long lines, Japanese text) stops fitting into one read well before it reaches 600 lines, so a file inside the line limits can still be too large. `/kaizen-audit-knowledge` reports both. For an `INDEX.md` the warning comes at 50KB
 - The audit log (`meta/AUDIT_HISTORY.md`) is the exception: it only grows by appending, so it is never split — past 100KB, move its oldest entries, verbatim, to a file under `meta/archive/` (`kaizen-rotate-ledger.py`)
 - `meta/archive/` holds frozen files. Nothing is appended or corrected there, so they are left out of the checks of size, freshness, and references (an `archive/` anywhere else is checked as usual)
 - Improvement priority: **1st: Review and reduce content** → **2nd: Split files**
@@ -72,7 +72,7 @@ Do not move a section by cut and paste: use `kaizen-split-section.py` (it moves 
 
 ## INDEX.md Design Guidelines
 
-Place an INDEX.md as a **task dispatcher** in each subdirectory of `knowledge/`.
+Place an INDEX.md as a **task dispatcher** in each subdirectory of `knowledge/`. `meta/INDEX.md` is the entry point: it holds the rows for the files in `meta/`, and one or a few pointer rows for each other directory.
 
 ### Role of INDEX.md
 
@@ -86,7 +86,7 @@ INDEX.md is a "reverse lookup reference by task" — **the first file Claude Cod
 **What to include in INDEX.md**:
 1. **Find by Task** (required): Reverse lookup table by task
 2. **File List** (required): Overview and line count for each file
-3. **Related Guides** (required): Links to other directories
+3. **Related Guides** (required): Links to other directories (in `meta/INDEX.md`, the pointer rows take its place)
 
 **What not to include in INDEX.md**:
 - Detailed content descriptions (place at the top of each file)
@@ -119,13 +119,23 @@ INDEX.md is a "reverse lookup reference by task" — **the first file Claude Cod
 - **[Category]**: [Link](./path) - [One-line description]
 ```
 
+### Adding Rows
+
+An INDEX.md is read whole to find one row, and it gains a row with almost every new section. Keep its growth in check:
+
+- **Put the row in the INDEX.md of the directory that holds the file.** Do not add a row for a file in another directory to `meta/INDEX.md`
+- **A directory without an INDEX.md gets one with its first new section**: create it, move the rows of that directory out of `meta/INDEX.md`, and leave a pointer row there that names the symptoms and tasks to be found in the new INDEX.md
+- **Same target, same row**: when a row already points at the same file and section, add the missing symptom words to it instead of a second row
+- **The first column is one sentence**: what you want to do, or the symptom (error text, command name). Leave the cause and the remedy to the section it points at
+
 ### INDEX.md Design Checklist
 
 - [ ] Is there a "Find by Task" table?
 - [ ] Does each entry link to a specific section?
 - [ ] Does the File List include line counts?
 - [ ] Are there links to Related Guides?
-- [ ] Is INDEX.md under 100 lines?
+- [ ] Does each row sit in the INDEX.md of the directory that holds its file?
+- [ ] Can INDEX.md be read in one go (about 50KB at most)? `/kaizen-audit-knowledge` reports a larger one. Lines do not measure this: the rows get longer, not only more
 
 ---
 
