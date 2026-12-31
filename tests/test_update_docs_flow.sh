@@ -1451,6 +1451,15 @@ test_reread_and_narrowed_scope() {
   assert_output_contains "$how" \
     'bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" --list knowledge/<changed: の行のパス>' || ok=1
   assert_output_contains "$how" "差分に語があっただけでは、卒業としない" || ok=1
+  # The diff only decides the scope: with every entry compared it is not needed.
+  assert_output_contains "$how" "**絞らずに全エントリを照合する回は、この節の差分を読まなくてよい**" || ok=1
+  assert_output_contains "$how" "1 件でも外すなら、下のとおりに読んで決める" || ok=1
+  assert_output_contains "$step2" "（絞らずに全エントリを照合する回は、差分を読まなくてよい）" || ok=1
+
+  # Step 1: a record that only grows is told without reading its text.
+  assert_output_contains "$step1" "   - **追記だけの経緯の記録も、ファイルで決める**: サブディレクトリにある、" || ok=1
+  assert_output_contains "$step1" "今回の作業で、既存の行を消しても書き換えてもいない（\`git diff\` に \`-\` の行が無い）。どちらかが欠ける・確かめられないファイルと、前からある節に更新候補が関わるファイルは、全文を読む" || ok=1
+  assert_output_contains "$step1" "足した節だけを読んだファイルは、「読まなかったもの」に、読んだ節を添えて挙げる" || ok=1
   in_order "$step2" "範囲を絞れるのは、卒業の判定が" "**関係しうるエントリの決め方**" || ok=1
   in_order "$step2" "**関係しうるエントリの決め方**" "**卒業の照合方法**" \
     "the scope is decided before the entries are compared" || ok=1
@@ -1712,6 +1721,17 @@ test_same_day_line() {
   assert_output_contains "$how" \
     "- **範囲**: \`全件\` の回が 1 回でもあれば \`全件\`、無ければ \`絞り込み\`。\`knowledge@<commit>\` は、今回の \`record=\` の値にする" || ok=1
   assert_output_contains "$how" "前の回が書いた内訳の文は、残したまま今回の分を足す" || ok=1
+  # An earlier verdict is taken over only under all four conditions.
+  assert_output_contains "$step2" "前の回の判定を引き継げるエントリがある（\`.claude/skills/kaizen-update-docs/CASES.md § 同じ日にもう一度棚卸しをした\`）" || ok=1
+  assert_output_contains "$how" "次の 4 つがすべて成り立つエントリだけは" || ok=1
+  assert_output_contains "$how" "1 つでも欠けるか、迷ったら、照合し直す" || ok=1
+  assert_output_contains "$how" "いまの文脈に原文のまま残っている" || ok=1
+  assert_output_contains "$how" "- そのあと、エントリの本文が変わっていない" || ok=1
+  assert_output_contains "$how" "- 判定のために読んだ節のファイルが、どれも \`changed:\` に出ていない" || ok=1
+  assert_output_contains "$how" "- 今回、消す提案にするエントリではない" || ok=1
+  assert_output_contains "$how" "今回照合したとは書かない" || ok=1
+  # The line is a record of the end of the run.
+  assert_output_contains "$step2" "- **コマンドを終えたあとで候補の状態が変わっても、行は書き換えない**" || ok=1
 
   # The templates and the design principles say the same, in both languages.
   assert_file_contains "$t/ja/knowledge/meta/DOCUMENTATION_GUIDELINES.md" \

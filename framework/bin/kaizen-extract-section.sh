@@ -22,7 +22,7 @@
 #   - Backticks are optional: an exact match wins; otherwise the titles are
 #     compared with backticks removed, so the text of a `§ Heading` reference
 #     can be passed as is. Such a match is noted on stderr.
-#   - Pass the title only — not `## Title`.
+#   - Pass the title only — not `## Title` (not found; a hint says so).
 #
 # Code fences follow CommonMark: ``` and ~~~, 3 or more characters, indented,
 # opened right after a list marker (`- `, `1. `), closed by the same character
@@ -296,6 +296,9 @@ run_awk -v BINMODE=3 -v mode="$MODE" "$SHARED_AWK"'
         if (!decided) decide()
         if (hits == 0) {
             printf "Error: heading not found: %s\n", needle > "/dev/stderr"
+            if (match(needle, /^#+[ \t]+/)) {
+                printf "  Hint: pass the title without the leading #: %s\n", substr(needle, RLENGTH + 1) > "/dev/stderr"
+            }
             if (ncand > 0) {
                 print "  Headings that contain the text (not used: only a whole-title match counts):" > "/dev/stderr"
                 for (i = 1; i <= ncand; i++) print "    " cand[i] > "/dev/stderr"

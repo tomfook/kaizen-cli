@@ -158,6 +158,11 @@ test_scan_contract() {
   assert_file_contains "$AGENT" "**列挙から抜けたもの**" || ok=1
   assert_file_contains "$AGENT" "語の検索を、読むことの代わりにしない" || ok=1
   assert_file_contains "$AGENT" "読み終えていない" || ok=1
+  # A record of the past is left as it is, but a line that guides today's
+  # reader stays a finding wherever it stands, and a doubt is not swallowed.
+  assert_file_contains "$AGENT" "- **過去の記録が、あとの変更と合わないこと**: " || ok=1
+  assert_file_contains "$AGENT" "日付つきの節の中でも、いまの仕様・手順・場所を案内している行は、指摘にする。どちらか決められなければ、「不確か」と書いて返す" || ok=1
+  assert_output_contains "$cases" "| 過去の記録で、当時は正しかった（日付つきの経緯など。あとの節で変わった） | 据え置き、" || ok=1
   for word in "SKILL.md" "CASES.md" "NEXT_STEPS" "起票" "要熟考"; do
     assert_file_lacks "$AGENT" "$word" "a subagent that reads the routing judges toward it" || ok=1
   done

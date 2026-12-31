@@ -272,6 +272,7 @@ test_reference_scan() {
   assert_file_contains "$SKILL" "\`refs_total=\` の行が無い回と、\`d4=not-run\`・\`changed=0\` の回は「問題なし」ではなく、参照を判定していない。" || ok=1
   assert_file_contains "$SKILL" "  - 参照を判定するのは、\`docs/\` 配下と \`CLAUDE.md\` に書いたものだけである。" || ok=1
   assert_file_contains "$SKILL" "  - **既存の記述を訂正・撤回・限定した変更**なら、\`--term <旧い記述の語>\` を足す（複数可）。渡すのは、消した側の値・名前である。" || ok=1
+  assert_file_contains "$SKILL" "  - **保留・先送り・検討中だった論点が決着した変更**（先送りを解いた回も）なら、\`--pending\` を足す。" || ok=1
 
   # The skill does not bring a second gate: one script, read in one place.
   if grep -nE 'check-refs[^`]*--staged' "$SKILL" "$CASES" >/dev/null 2>&1; then
