@@ -95,7 +95,7 @@ test_scope_in_template() {
   for item in \
     "- **更新（Step 4）**: 上の提案（別枠の項目を除く）と、作業中に出た残件の \`docs/NEXT_STEPS.md\` への起票" \
     "- **レジストリ同期（Step 5〜6）**: [あり — 自分のプロジェクトのミラーと INDEX を、\`knowledge/\` のリポジトリにコミットする / なし（理由: " \
-    "- **プロジェクト内のコミット（Step 7）**: [あり — ファイル名を列挙、N コミット / なし（理由: git の管理外、変更なし）]" \
+    "- **プロジェクト内のコミット（Step 7）**: [あり — ファイル名を列挙、N コミット、コミット先: <ブランチ>（いまのブランチ / 切り替える / 新しく切る。根拠: <決まりの場所 / 履歴>） / なし（理由: git の管理外、変更なし）]" \
     "- **含まないもの**: push（どのリポジトリにも行わない）、選ばれなかった別枠の項目、上にも、選ばれた項目の「コミットに加わるファイル」にも無いファイルのコミット" \
     "- **省く Step**: [なし / Step N（理由）]"; do
     assert_output_contains "$tpl" "$item" "the range should have the line '$item'" || ok=1
@@ -166,6 +166,13 @@ test_scope_rules() {
     assert_output_contains "$rules" "$item" "the rules should include '$item'" || ok=1
   done
 
+  # The branch is settled before the answer: the commit skill is loaded in Step 7 only (#187).
+  assert_output_contains "$rules" \
+    "- **コミット先のブランチも、ここで決める**: 提案を書く前に \`.claude/skills/kaizen-committing-project/COMMIT_CASES.md § ブランチ\` を読み、名前と根拠を範囲に書く。いまのブランチに続けてコミットする回も同じである（確かめずに、いまのブランチの名前を書かない）" || ok=1
+  if ! bash "$EXTRACT" "$(dirname "$COMMITTING")/COMMIT_CASES.md" 'ブランチ' >/dev/null 2>&1; then
+    echo "  FAIL: the section on the branch that Step 3 points at should exist"
+    ok=1
+  fi
   assert_output_contains "$rules" "push は、どの承認にも含めない（行わない）。" || ok=1
   assert_output_contains "$rules" "コミットを範囲に入れた回は、「はい（コミットは見送り）」の選択肢を必ず並べる" \
     "a commit is in the range only next to the answer that leaves it out" || ok=1
@@ -515,6 +522,8 @@ test_commit_step() {
   assert_output_contains "$step7" "ほかの未コミットの変更が見えても、足さない（足すなら、ユーザーに確認する）" || ok=1
   assert_output_contains "$step7" "コミットの分け方は、Step 3 で決めたとおりにする。ここで分け直さない" || ok=1
   assert_output_contains "$step7" \
+    "コミット先のブランチは、Step 3 で決めたとおりにする。\`stage\` の前に \`git branch --show-current\` で確かめ、違っていれば、切り替えるか、新しく切る。切り替えられなければ、コミットせずにユーザーに確認する" || ok=1
+  assert_output_contains "$step7" \
     "「レジストリのずれ確認」が \`drift\` を返したら、Step 5 のあとで \`docs/\` を編集し直している。Step 5〜6 をやり直してから、コミットする" || ok=1
   assert_output_contains "$step7" "（Step 5 で、同期しないと決まった回は、\`drift\` のまま進む）" || ok=1
   assert_output_contains "$step7" "コミットの出力の \`remaining:\` の行に、列挙したファイルが残っていないことを確かめる" || ok=1
@@ -561,6 +570,8 @@ test_two_way_link() {
   assert_file_contains "$COMMITTING" "ここで決め直さない。" || ok=1
   assert_file_contains "$COMMITTING" "- \`stage\` に渡すのは、Step 3 に列挙したファイルと、選ばれた別枠の項目の「コミットに加わるファイル」だけ。ほかの未コミットの変更が見えても、足さない" || ok=1
   assert_file_contains "$COMMITTING" "- コミットの分け方は、Step 3 で決めたとおりにする" || ok=1
+  assert_file_contains "$COMMITTING" \
+    "- コミット先のブランチも、Step 3 で決めたとおりにする（「条件つきの確認」の表のブランチの行は、Step 3 の範囲にブランチが書かれていない回だけ当たる）。\`stage\` の前に、いまのブランチが同じかを確かめる" || ok=1
   assert_file_contains "$COMMITTING" "- 「コミットは見送り」が選ばれた回は、コミットしない" || ok=1
   assert_file_contains "$COMMITTING" \
     "- [ ] **push しない**: コミットの依頼・承認は、push を含まない。push は、ユーザーが求めたときだけ行う" || ok=1

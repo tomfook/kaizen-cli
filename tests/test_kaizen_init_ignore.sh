@@ -238,9 +238,10 @@ test_templates_explain_knowledge() {
 test_no_pointer_only_entries() {
   local test_name="update-docs: neither a duplicate nor a graduated lesson leaves a pointer without its body"
   setup_test_env "$test_name"
-  local ok=0 s
+  local ok=0 s d
   s="$(bash "$EXTRACT" "$UPDATE_SKILL" 'Step 2: 作業履歴から更新候補を抽出')" || ok=1
-  assert_output_contains "$(grep -F '| **完全重複** |' <<<"$s")" '参照だけの行も書かない' "a full duplicate" || ok=1
+  d="$(bash "$EXTRACT" "$(dirname "$UPDATE_SKILL")/CASES.md" '新規教訓の重複チェック')" || ok=1
+  assert_output_contains "$(grep -F '| **完全重複** |' <<<"$d")" '参照だけの行も書かない' "a full duplicate" || ok=1
   assert_output_contains "$(grep -F '| 卒業 | エントリを削除する' <<<"$s")" '本文はそのままにして' "a graduated entry that stays" || ok=1
   record_result "$test_name" "$ok"
   teardown_test_env
