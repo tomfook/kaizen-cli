@@ -1007,6 +1007,65 @@ test_doc_size() {
   record_result "$test_name" "$ok"
 }
 
+# --- Test 9e: a summary that is not one any more ---
+test_summary_lines() {
+  local test_name="docs inventory: a long line of docs/PROJECT_SUMMARY.md and a long list of decisions are named, and the frontmatter is not"
+  setup_test_env "$test_name"
+  local ok=0 p="$TEST_HOME/proj" f x1999 i lang
+  make_project "$p"
+  f="$p/docs/PROJECT_SUMMARY.md"
+  x1999="$(awk 'BEGIN { for (i = 0; i < 1999; i++) printf "x" }')"
+
+  # 2000 bytes with the newline is listed, 1999 is not. The mark is in bytes:
+  # 700 characters of three bytes each are over it.
+  {
+    printf '%s\n' '---' 'project:' "  keywords: [$x1999]" '---' '# P' '' '## Overview' '' "$x1999" "${x1999%x}" '' '## メモ' ''
+    awk 'BEGIN { for (i = 0; i < 700; i++) printf "経"; print "" }'
+    printf '%s\n' '<!--' "$x1999" '-->' '```' "$x1999" '```'
+  } > "$f"
+  run_doc --project "$p"
+  rc_is 0 "a mark to consider is not a finding by itself" || ok=1
+  has "summary_long: L9 2000 byte(s) ## Overview" || ok=1
+  has "summary_long: L14 2101 byte(s) ## メモ" || ok=1
+  [ "$(grep -c '^summary_long:' <<<"$DOC_OUT")" -eq 2 ] || { echo "  FAIL: exactly two lines should be named"; ok=1; }
+
+  # A frontmatter that is never closed is text, not a reason to say nothing.
+  printf '%s\n' '---' "$x1999" > "$f"
+  run_doc --project "$p"
+  has "summary_long: L2 2000 byte(s)" || ok=1
+
+  # The same line elsewhere is not a summary.
+  mv "$f" "$p/docs/GUIDE.md"
+  run_doc --project "$p"
+  hasnt "summary_long:" || ok=1
+  hasnt "No such file" || ok=1
+
+  # 15 numbered decisions are not over the mark, 16 are; a line without a number
+  # has no original and is not counted.
+  mkdir -p "$p/docs/decisions"
+  printf '%s\n' '## Design Decisions' '- **no number** — x' > "$f"
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    echo "- **D$i. a** — x" >> "$f"; echo "# D$i. a" > "$p/docs/decisions/D$i.md"
+  done
+  run_doc --project "$p"
+  has "15 in the summary" || ok=1
+  hasnt "summary_decisions:" || ok=1
+  echo '- **D16. a** — x' >> "$f"; echo '# D16. a' > "$p/docs/decisions/D16.md"
+  run_doc --project "$p"
+  rc_is 0 || ok=1
+  has "summary_decisions: 16 line(s) in docs/PROJECT_SUMMARY.md (over 15)" || ok=1
+
+  # A new project starts with nothing to name.
+  for lang in en ja; do
+    cp "$KAIZEN_CLI_DIR/framework/templates/$lang/docs/PROJECT_SUMMARY.md.template" "$f"
+    run_doc --project "$p"
+    hasnt "summary_" "the $lang template has nothing to shorten" || ok=1
+  done
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 test_no_second_count() {
   local test_name="docs inventory: it does not search knowledge/, read the registry, or count entries itself"
   setup_test_env "$test_name"
@@ -1054,6 +1113,8 @@ EOF
   echo x > "$p/docs/decisions/README.md"
   echo x > "$p/docs/decisions.md"
   echo '- **D1. a** — x' >> "$p/docs/PROJECT_SUMMARY.md"
+  awk 'BEGIN { for (i = 2; i < 18; i++) print "- **D" i ". a** — x"; for (i = 0; i < 2000; i++) printf "x"; print "" }' \
+    >> "$p/docs/PROJECT_SUMMARY.md"
 
   run_doc --project "$p" --memory "$m"
   all="$DOC_OUT"
@@ -1066,7 +1127,7 @@ EOF
              "memory=" "memory:" "memory_unindexed:" "memory_missing:" "memory_unresolved:" "memory_refs=" \
              "memory=not-given" "memory=no-dir" "next_steps=" "next_steps_fold:" \
              "next_steps_ids=" "next_steps_no_id:" "next_steps_twice:" \
-             "doc_large:" "docs_scan=" "next_steps_long:" \
+             "doc_large:" "docs_scan=" "next_steps_long:" "summary_long:" "summary_decisions:" \
              "decisions=" "decisions_other=" "decisions_file:" "decision_no_original:" "decision_replaced:" \
              "entries=" "bloat=" "new_entries=" "new_entry:" "scope=" "record=" "status="; do
     assert_output_contains "$all" "$key" "the scripts should print a line with '$key'" || ok=1
@@ -1216,6 +1277,7 @@ test_next_steps_observations
 test_next_steps_ids
 test_decisions
 test_doc_size
+test_summary_lines
 test_no_second_count
 test_command_names_real_lines
 test_command_evidence

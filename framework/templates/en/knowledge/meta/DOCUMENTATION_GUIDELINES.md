@@ -270,6 +270,8 @@ Project-specific `docs/` files have distinct, non-overlapping roles. Keep each f
 
 **Size**: `/kaizen-update-docs` reads the files directly under `docs/` in full on every run. The marks are those of `knowledge/`: a warning at 60KB, the limit at 100KB. Past them, move what does not have to be read every time, verbatim, into a subdirectory of `docs/` (what concerns one deliverable only: one file per deliverable; `docs/NEXT_STEPS.md` alone is shortened, not split, as above). Size alone is no reason to delete what is written.
 
+**The current state in `docs/PROJECT_SUMMARY.md`**: rewrite it, do not add to it. Dated progress does not go there: keep it in a subdirectory of `docs/`, or leave it to the git history.
+
 ---
 
 ## Auto Memory (~/.claude/projects/)

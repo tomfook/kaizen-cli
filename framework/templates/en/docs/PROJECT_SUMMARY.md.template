@@ -18,6 +18,8 @@ project:
 
 (Describe the project overview)
 
+<!-- Current state: rewrite it, do not add to it. No dated progress here: keep it in a subdirectory of docs/, or leave it to the git history. -->
+
 ## Tech Stack
 
 - (Languages, frameworks, services, etc.)

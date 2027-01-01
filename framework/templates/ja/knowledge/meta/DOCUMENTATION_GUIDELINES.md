@@ -270,6 +270,8 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --also . "FILENA
 
 **サイズ**: `docs/` の直下のファイルは、`/kaizen-update-docs` が毎回、全文を読む。目安は `knowledge/` と同じで、60KB 超で注意、100KB が上限である。超えたら、毎回は読まなくてよい部分を、`docs/` のサブディレクトリへ逐語で移す（1 つの成果物だけに関わる記述は、成果物ごとに 1 ファイル。`docs/NEXT_STEPS.md` だけは、上のとおり、分けずに縮める）。サイズだけを理由に、書いてあることを消さない。
 
+**`docs/PROJECT_SUMMARY.md` の現在の状態**: 足さずに書き換える。日付つきの経過は書かない（残すなら `docs/` のサブディレクトリ、残さないなら git の履歴）。
+
 ---
 
 ## Auto Memory（~/.claude/projects/）の位置づけ

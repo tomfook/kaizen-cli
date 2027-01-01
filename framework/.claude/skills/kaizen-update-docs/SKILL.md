@@ -37,6 +37,7 @@ description: >-
 | `docs_scan=yes` である（計測の直後、`docs/` を読む前に読む） | `.claude/skills/kaizen-update-docs/CASES.md § docs/ の走査を任せる` |
 | `claude_md=` が `consider` か `over` | `.claude/skills/kaizen-update-docs/CASES.md § CLAUDE.md の見直し` |
 | `doc_large:` の行がある | `.claude/skills/kaizen-update-docs/CASES.md § docs/ の大きいファイルを分ける` |
+| `summary_long:` か `summary_decisions:` の行がある | `.claude/skills/kaizen-update-docs/CASES.md § PROJECT_SUMMARY を要約に戻す` |
 | `next_steps_long:` の行がある。要約に `全文: git show …` とある項目に着手する・閉じる | `.claude/skills/kaizen-update-docs/CASES.md § 長い項目をその場で縮める` |
 | `next_steps_fold:` の行がある | `.claude/skills/kaizen-update-docs/CASES.md § 観測を畳む` |
 | `next_steps_no_id:` の行がある | `.claude/skills/kaizen-update-docs/CASES.md § 番号の無い項目に番号を振る` |
@@ -84,6 +85,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-docs-inventory.sh" --memory "<この�
 | `next_steps=` / `next_steps_fold:` | Step 2 の「NEXT_STEPS の棚卸し」。`next_steps_fold:` は、畳んでいない観測が 5 件以上ある項目（行番号、件数、件名）。`no-file` はファイルが無い。`not-counted` は 0 件ではない（読めていない） |
 | `next_steps_ids=` / `next_steps_no_id:` / `next_steps_twice:` | Step 2 の「項目の番号」。新しい項目の番号は、`next` から採る。`next_steps_no_id:` は番号の無い項目、`next_steps_twice:` は 2 つ以上の項目に付いている番号 |
 | `next_steps_long:` | Step 2 の「`docs/` の大きさ」。`docs/NEXT_STEPS.md` が目安を超えた回にだけ出る、1,000 バイト以上の項目（行の範囲、バイト、件名） |
+| `summary_long:` / `summary_decisions:` | Step 2 の「PROJECT_SUMMARY.md 専用チェック」。`docs/PROJECT_SUMMARY.md` の 2,000 バイト以上の行（行番号、バイト、節）と、15 件を超えた番号つきの決定の行 |
 | `decisions=` / `decisions_other=` / `decisions_file:` / `decision_no_original:` / `decision_replaced:` | Step 2 の「判断の仕分け」。新しい決定の番号は、`next` から採る。`decision_no_original:` は、書かれているのに原本の無い番号、`decision_replaced:` は、置き換え済みなのに要約に残っている決定。`decisions_file:` は、名前から見て、決定を 1 ファイルに書きためている `docs/` 直下のファイル（中身は見ていない）。新しい決定をそこに書き足さない。`doc_large:` にも出た回は、「`docs/` の大きさ」で分ける。`not-counted` と `summary not read` は 0 件ではない |
 | `memory=` / `memory:` / `memory_unindexed:` / `memory_missing:` / `memory_refs=` | Step 2 の「auto memoryの棚卸し」 |
 | `[kaizen-learnings-inventory]` のブロック | Step 2 の「教訓の棚卸し」 |
@@ -351,6 +353,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 **PROJECT_SUMMARY.md 専用チェック**:
 
 - ステータス変更があれば `status` を更新（planning → developing → released → completed、一時停止は on-hold）。**`completed` に変える回は、`.claude/skills/kaizen-update-docs/CASES.md § プロジェクト完了時チェックリスト` を読んで実施する**
+- **現在の状態は、足さずに書き換える**: 日付つきの経過を書かない（残すなら `docs/` のサブディレクトリ、残さないなら git の履歴）。`summary_long:` か `summary_decisions:` の行がある回は、`.claude/skills/kaizen-update-docs/CASES.md § PROJECT_SUMMARY を要約に戻す` を読み、行ごとに直すか残すかを決める
 - キーワードとなる技術・概念が増えた → `keywords` に追加
 - 技術スタックに変更があれば「Tech Stack」セクションを更新
 - このファイルを更新する回は、`updated` の日付も更新する。新しく作る回と、`updated` 以外の frontmatter か節の見出しを変える回は、先に `.claude/skills/kaizen-update-docs/CASES.md § PROJECT_SUMMARY.md フォーマット維持ルール` を読む
@@ -459,6 +462,7 @@ bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-search-knowledge.sh" --max-files 100 
 - **監査からの訂正依頼**: [N 件（済み N / 訂正 N / 採らない N / 起票 N） / なし / 未確認（理由） / 対象外（`knowledge/` か `docs/LEARNINGS.md` が無い）]
 - **肥大化**: [`bloat=` の行を転記]
 - **`docs/` の大きさ**: [`doc_large:` の行を転記し、ファイルごとに、分ける（移す先、移すもの） / 縮める（項目の番号、全文のあるコミット） / 残す（理由） / なし]
+- **PROJECT_SUMMARY の要約**: [`summary_long:`・`summary_decisions:` の行を転記し、縮める（経過の移し先） / 削る（番号） / 残す（理由） / なし]
 - **セッション中に書いた教訓（遡及）**: 対象 N 件（`new_entries=` の値と、会話履歴から足した件数） / 重複チェックを通した M 件
 - **NEXT_STEPS の観測**: `next_steps=` の行を転記。足す観測: [項目（モデル） / なし]。畳む項目: [`next_steps_fold:` の N 件のうち M 件 — 畳まない項目（理由） / なし]。閉じる項目: [項目（続けて n 回 / 条件 N 回） / なし]（`docs/NEXT_STEPS.md` が無ければ「なし」と書く）
 - **NEXT_STEPS の番号**: `next_steps_ids=` の行を転記。新しく付ける番号: [N◯ 件名 / なし]。番号の無い項目: [N 件（別枠の項目 / 今回付ける） / なし]
@@ -577,6 +581,7 @@ python3 "$KAIZEN_CLI_DIR/framework/bin/kaizen-ref-grep.py" --project . --memory 
 - 棚卸しの記録: 書いた行と、`[kaizen-learnings-inventory]` の `status=`・`warning:` の件数。この出力の `record=` で、行を書き換えない（写す値は、Step 2 の「棚卸しの記録を書く」で決まっている）。`knowledge@<commit>` を書いた回は、この出力の `baseline=`（書いた行の値）と `knowledge_head=` を比べ、結果を添える: 同じなら `knowledge の基準: <baseline= の値> — 最後の計測でも同じ`、違えば `knowledge の基準: <baseline= の値> — 最後の計測では <knowledge_head= の値>`（コマンドの途中で、knowledge のリポジトリが進んだ。次回の棚卸しは、書いた値からの差分を見る）
 - `claude_md=` と `bloat=` の行（提案に書いた予想と違っていれば、その旨）
 - `docs/` のファイルを分けた・縮めた回は、`doc_large:` の行（そのファイルが残っていれば、いまの大きさと理由）と、`next_steps_long:` の行（縮めた項目が残っていないこと）
+- 要約を直した回は、`summary_long:` と `summary_decisions:` の行（残っていれば、その理由）
 - 観測を畳んだ回は、`next_steps=` の行（畳んだ項目が、`next_steps_fold:` に残っていないこと）
 - 項目を足した・消した・番号を付けた回は、`next_steps_ids=` の行（足した項目に番号があり、`used twice` が 0 であること）
 - 決定を書いた・改めた回は、`decisions=` の行（書いた番号が原本に数えられ、`decision_no_original:` と `decision_replaced:` が無いこと）
