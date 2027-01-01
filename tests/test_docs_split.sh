@@ -160,6 +160,7 @@ test_summary_text() {
   has_in "$s" "置き場として \`docs/PROJECT_SUMMARY.md\` を案内していれば" || ok=1
   has_in "$s" "件数を合わせるために削らない" || ok=1
   has_in "$s" "**削る前に、原本（\`docs/decisions/D<番号>.md\`）があることを確かめる**" || ok=1
+  has_in "$s" "番号の無い行は、原本が無いまま削らない（\`$CASES_REF § 決定の原本と要約\` の 7 と 8 で扱う）。そこで原本を作った行は、ほかの行と同じに扱う" || ok=1
 
   assert_file_contains "$t/ja/docs/PROJECT_SUMMARY.md.template" "現在の状態は、足さずに書き換えます" || ok=1
   assert_file_contains "$t/en/docs/PROJECT_SUMMARY.md.template" "Current state: rewrite it, do not add to it." || ok=1
