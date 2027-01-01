@@ -2,9 +2,9 @@
 # kaizen-docs-inventory.sh — Measure what /kaizen-update-docs would otherwise
 # count by eye: how much there is to read, how large CLAUDE.md and the files under
 # docs/ are, which items of docs/NEXT_STEPS.md have observations to fold or are
-# too long, which number its next item and the next decision get, and whether the
-# auto memory directory and its index agree. Then print the inventory of
-# docs/LEARNINGS.md (kaizen-learnings-inventory.sh), so one call is enough.
+# too long, which lines of docs/PROJECT_SUMMARY.md are, which number its next item
+# and the next decision get, and whether the auto memory directory and its index
+# agree. Then print the inventory of docs/LEARNINGS.md (kaizen-learnings-inventory.sh), so one call is enough.
 #
 # Usage:
 #   kaizen-docs-inventory.sh [--project <dir>] [--memory <dir>] [--knowledge <dir>]
@@ -64,6 +64,12 @@
 #                             its size alone does not say that the decisions in
 #                             it have no originals. The name is all that is
 #                             looked at; what is in it is for the reader.
+#   - docs/PROJECT_SUMMARY.md the lines of SUMMARY_LONG bytes or more, outside the
+#                             frontmatter, comments and code fences: a "current
+#                             state" that every update adds to grows in one line,
+#                             while the file stays far below 60KB. A log that is
+#                             spread over several lines is not seen. And more
+#                             than SUMMARY_DECISIONS numbered decisions in it.
 #   - docs/LEARNINGS.md       left to kaizen-learnings-inventory.sh, whose block
 #                             follows this one unchanged
 #   Not here: the search of knowledge/ (kaizen-search-knowledge.sh) and the
@@ -90,6 +96,7 @@
 #   next_steps_no_id: L<line> [**<title>**]   (the title only when the item starts with it)
 #   next_steps_twice: N<x> L<line> L<line>
 #   next_steps_long: L<first>[-L<last>] <b> byte(s) <**N<x>. title** | N<x>>
+#   summary_long: L<line> <b> byte(s) [## <section>]   a line of docs/PROJECT_SUMMARY.md with 2000 bytes or more
 #   decisions=<n> original(s), <k> in the summary; next D<x> (<what was looked at>)
 #   decisions=<n> original(s), summary not read; next D<x> (<what was looked at>)
 #   decisions=not-counted (<why>)
@@ -97,6 +104,7 @@
 #   decisions_file: docs/<file>.md <b> byte(s) (by its name: decisions kept in one file)
 #   decision_no_original: D<x> <file> L<line>     named there, and there is no such file
 #   decision_replaced: D<x> docs/PROJECT_SUMMARY.md L<line> (replaced by D<y>)
+#   summary_decisions: <k> line(s) in docs/PROJECT_SUMMARY.md (over 15)
 #   memory=<n> file(s) | not-given | no-dir (<path>) | not-counted (<why>)
 #                                 none of the last three is zero; no-dir is a path
 #                                 to check (attention)
@@ -168,6 +176,17 @@ DOC_MUST_BYTES=102400
 # listed for shortening. The summary that takes its place is about 500 bytes, so
 # shortening a shorter item saves less than half of it.
 ITEM_LONG=1000
+
+# From this many bytes, a line of docs/PROJECT_SUMMARY.md is listed. Over ten
+# projects, the two lines that had turned into a log had 5276 and 5788 bytes, one
+# in Japanese and one in English, and the longest of the other lines had 1610. So
+# one mark serves both, and it is in bytes like every other mark here.
+SUMMARY_LONG=2000
+
+# Over this many numbered decisions in the summary, each is held against the
+# condition for being listed. Of 30 in one project, 8 met it; the other projects
+# list 12 or fewer.
+SUMMARY_DECISIONS=15
 
 usage() {
     cat >&2 <<'EOF'
@@ -560,6 +579,17 @@ fi
 DECISIONS="docs/decisions"
 SUMMARY="docs/PROJECT_SUMMARY.md"
 
+# A file that cannot be read has its unread: line above. A frontmatter that is
+# never closed is text: its rows are kept until the closing line is seen.
+if [ -f "$SUMMARY" ] && [ -r "$SUMMARY" ]; then
+    awk -v long="$SUMMARY_LONG" '
+        NR == 1 && /^---[ \t\r]*$/ { front = 1; next }
+        front && /^---[ \t\r]*$/ { front = 0; list = ""; section = ""; next }'"$NOT_TEXT"'
+        /^## / { section = " " $0; sub(/[ \t\r]+$/, "", section) }
+        length($0) + 1 >= long { list = list "summary_long: L" NR " " length($0) + 1 " byte(s)" section "\n" }
+        END { printf "%s", list }' "$SUMMARY" 2>/dev/null
+fi
+
 # highest_name — the highest number among the file names on stdin (0 = none).
 # D12-title.md is not an original, but its number is taken.
 highest_name() {
@@ -652,6 +682,8 @@ else
     echo "decisions=$DEC_N original(s), $SUMMARY_SAYS; next D$((DEC_MAX + 1)) ($BASIS)"
     [ "$DEC_OTHER" -gt 0 ] && echo "decisions_other=$DEC_OTHER file(s) directly under $DECISIONS/ that are not D<number>.md"
     printf '%s' "$DEC_LIST"
+    [ "$IN_SUMMARY" -gt "$SUMMARY_DECISIONS" ] \
+        && echo "summary_decisions: $IN_SUMMARY line(s) in $SUMMARY (over $SUMMARY_DECISIONS)"
 fi
 printf '%s' "$DEC_FILES"
 

@@ -136,6 +136,40 @@ test_lost_lines() {
   record_result "$test_name" "$ok"
 }
 
+# --- What a summary that has become a log is turned back into ---
+test_summary_text() {
+  local test_name="docs split: the current state is rewritten, not added to, and a decision leaves the summary only when it has an original"
+  setup_test_env "$test_name"
+  local ok=0 s step2 step3 step4 name='PROJECT_SUMMARY を要約に戻す' t="$KAIZEN_CLI_DIR/framework/templates"
+  s="$(section "$CASES" "$name")"
+  step2="$(section "$SKILL" 'Step 2: 作業履歴から更新候補を抽出')"
+  step3="$(section "$SKILL" 'Step 3: 更新提案を一括表示')"
+  step4="$(section "$SKILL" 'Step 4: 承認後に更新実行')"
+
+  has_in "$(section "$SKILL" '分冊と読む条件')" "| \`summary_long:\` か \`summary_decisions:\` の行がある | \`$CASES_REF § $name\` |" || ok=1
+  has_in "$step2" "**現在の状態は、足さずに書き換える**: 日付つきの経過を書かない" "the rule stands without the supporting file" || ok=1
+  has_in "$step3" "- **PROJECT_SUMMARY の要約**: [" || ok=1
+  has_in "$step4" "- 要約を直した回は、\`summary_long:\` と \`summary_decisions:\` の行" || ok=1
+
+  has_in "$s" "見直しのきっかけであって上限ではない" || ok=1
+  has_in "$s" "| 経過ではない（仕様、制約、結果の説明など） | 残す。" || ok=1
+  has_in "$s" "行を逐語で \`docs/\` のサブディレクトリに移す" || ok=1
+  has_in "$s" "\`git show HEAD:./docs/PROJECT_SUMMARY.md | cmp - docs/PROJECT_SUMMARY.md\` が何も出さない" || ok=1
+  has_in "$s" "**経過に紛れたものを拾う**" || ok=1
+  has_in "$s" "経過を複数の行や箇条書きに分けるだけにしない" "that only silences the script" || ok=1
+  has_in "$s" "置き場として \`docs/PROJECT_SUMMARY.md\` を案内していれば" || ok=1
+  has_in "$s" "件数を合わせるために削らない" || ok=1
+  has_in "$s" "**削る前に、原本（\`docs/decisions/D<番号>.md\`）があることを確かめる**" || ok=1
+
+  assert_file_contains "$t/ja/docs/PROJECT_SUMMARY.md.template" "現在の状態は、足さずに書き換えます" || ok=1
+  assert_file_contains "$t/en/docs/PROJECT_SUMMARY.md.template" "Current state: rewrite it, do not add to it." || ok=1
+  assert_file_contains "$t/ja/knowledge/meta/DOCUMENTATION_GUIDELINES.md" "の現在の状態**: 足さずに書き換える" || ok=1
+  assert_file_contains "$t/en/knowledge/meta/DOCUMENTATION_GUIDELINES.md" "**: rewrite it, do not add to it." || ok=1
+
+  teardown_test_env
+  record_result "$test_name" "$ok"
+}
+
 # --- Test 3: what the text says ---
 test_text() {
   local test_name="docs split: the text says when to split, where to, and that size is no reason to delete"
@@ -210,6 +244,7 @@ echo "=== docs split tests ==="
 echo ""
 test_shorten_item
 test_lost_lines
+test_summary_text
 test_text
 
 print_results
