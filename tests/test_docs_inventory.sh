@@ -1142,7 +1142,7 @@ EOF
 test_command_evidence() {
   local test_name="update-docs: the measurement comes first, and the proposal carries the evidence"
   setup_test_env "$test_name"
-  local ok=0 step1 step2 step3 item
+  local ok=0 step1 step2 step3 dup item
 
   step1="$(bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" "$UPDATE_DOCS" 'Step 1: 現状把握')" || ok=1
   assert_output_contains "$step1" 'bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-docs-inventory.sh" --memory ' \
@@ -1213,7 +1213,15 @@ test_command_evidence() {
   # Both searches say what to do with a keyword that found nothing: the
   # duplicate check of a new lesson and the graduation check of an old one.
   step2="$(bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" "$UPDATE_DOCS" 'Step 2: 作業履歴から更新候補を抽出')" || ok=1
-  assert_output_contains "$step2" "0 件だった語は、表記を変えた語でもう一度試し、結果を Step 3 の「0 件だった語」に書く。試さなかった語は、そこに「未確認」と書く（0 件のまま「重複なし」と判定しない）" \
+  # What only a new lesson needs is in CASES.md; the command and how to read its
+  # output stay in Step 2, where the graduation check uses them on most runs.
+  dup="$(bash "$KAIZEN_CLI_DIR/framework/bin/kaizen-extract-section.sh" "$(dirname "$UPDATE_DOCS")/CASES.md" '新規教訓の重複チェック')" || ok=1
+  assert_output_contains "$dup" "Step 2 の「卒業の照合方法」の 2 にある" "the section says where the command is" || ok=1
+  assert_output_contains "$step2" "2. その語を、次のコマンドに渡す（新規教訓の重複チェックも、同じコマンド、同じ読み方で行う）" || ok=1
+  assert_output_contains "$step2" '**新規教訓の重複チェック（必須。`knowledge/` の無いプロジェクトでは省く）**: 「教訓を `docs/LEARNINGS.md` に追加する」候補が出た場合、追加前に必ず `.claude/skills/kaizen-update-docs/CASES.md § 新規教訓の重複チェック` を読み' || ok=1
+  assert_file_contains "$UPDATE_DOCS" '| 教訓を `docs/LEARNINGS.md` に足す候補が出た。`new_entry:` の行があるか、このセッションで書いた教訓がほかにある | ' \
+    "a lesson written before the command reaches the section too" || ok=1
+  assert_output_contains "$dup" "0 件だった語は、表記を変えた語でもう一度試し、結果を Step 3 の「0 件だった語」に書く。試さなかった語は、そこに「未確認」と書く（0 件のまま「重複なし」と判定しない）" \
     "the duplicate check of a new lesson records an untried keyword" || ok=1
   assert_output_contains "$step2" "4. 0 件だった語は、表記を変えた語でもう一度試す。試さなかった語は「未確認」として Step 3 に書く" \
     "the graduation check records an untried keyword" || ok=1
@@ -1226,11 +1234,14 @@ test_command_evidence() {
   assert_output_contains "$step3" "完全重複 / 部分重複 / 重複なし / 重複なし（未読 N 節）" || ok=1
   assert_output_contains "$step3" "ヒットした節 N 件のうち、読んだ M 件" "the graduation table carries the same count" || ok=1
   assert_output_contains "$step3" "残す / 残す（未読 N 節）" || ok=1
-  assert_output_contains "$step2" '**`[R]` に並んだ節を読んでから、重複かどうかを判定する**' || ok=1
-  assert_output_contains "$step2" "「載っていない」は、読んだ節の範囲でしか言えない" || ok=1
+  assert_output_contains "$dup" '**`[R]` に並んだ節を読んでから、重複かどうかを判定する**' || ok=1
+  assert_output_contains "$dup" "「載っていない」は、読んだ節の範囲でしか言えない" || ok=1
   assert_output_contains "$step2" "節の最後までが、切れずに出たものだけである" || ok=1
-  assert_output_contains "$step2" '判定を `重複なし（未読 N 節）` と書く' || ok=1
-  assert_output_contains "$step2" "ヒットがあるのに 1 節も読んでいない教訓は、判定していないので、この形でも書けない" || ok=1
+  assert_output_contains "$dup" '判定を `重複なし（未読 N 節）` と書く' || ok=1
+  # Two gaps a trial run had to guess at: an entry already written, and the body until reflect has run.
+  assert_output_contains "$dup" '| **完全重複** | docs/ への追加を取りやめる（このコマンドより前に書いたエントリなら、エントリを削除する提案にする）。' || ok=1
+  assert_output_contains "$dup" '補強が済むまでは、`knowledge/` に無い教訓の本文もエントリに残し（先に削ると、どこにも残らない）、昇格候補のマーカーを付ける' || ok=1
+  assert_output_contains "$dup" "ヒットがあるのに 1 節も読んでいない教訓は、判定していないので、この形でも書けない" || ok=1
   # Narrower words can lose the very section that already says it, so the
   # headings of the first list come first (tests/test_suggest_next.sh has the
   # same order for /kaizen-suggest-next).
